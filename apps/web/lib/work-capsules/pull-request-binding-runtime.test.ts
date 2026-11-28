@@ -365,7 +365,12 @@ describe("FLOW-PR-1 open PR custody adoption and lapsed-lease reconciliation", (
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it("does not count a reviewer-only bot custody room as owned when no admitted actor can recover it", async () => {
+  it.each([
+    { duty: "current", dutyCapsuleId: standingRoom.capsuleId, currentDutyAvailable: true },
+    { duty: "retired", dutyCapsuleId: "WC-RETIRED", currentDutyAvailable: false },
+  ])("rechecks exact-head reviewer-only bot custody bound to a $duty standing duty", async ({
+    dutyCapsuleId, currentDutyAvailable,
+  }) => {
     const reviewer = { principalId: "principal-reviewer", roles: ["coordinator"], principal: { kind: "agent", status: "active" } };
     mocks.organization.mockResolvedValue({ topAccountablePrincipalId: null });
     const reviewerOnly = {
@@ -374,7 +379,7 @@ describe("FLOW-PR-1 open PR custody adoption and lapsed-lease reconciliation", (
       pullRequestNumber: observation.number,
       pullRequestUrl: observation.url,
       executorKind: "build-studio",
-      executorRef: "standing-room:WC-PRFLOW",
+      executorRef: `standing-room:${dutyCapsuleId}`,
       featureBuildId: null,
       leaseHolderPrincipalId: reviewer.principalId,
       leaseExpiresAt: null,
@@ -393,42 +398,55 @@ describe("FLOW-PR-1 open PR custody adoption and lapsed-lease reconciliation", (
           authorLogin: openRow.custodySource.authorLogin,
           authorType: openRow.custodySource.authorType,
           accountableOwnerPrincipalId: reviewer.principalId,
-          standingRoomCapsuleId: standingRoom.capsuleId,
+          standingRoomCapsuleId: dutyCapsuleId,
         },
       },
     };
     const sweep = async (custody: object) => {
-      mocks.roomFindFirst.mockResolvedValueOnce({ ...standingRoom, participants: [reviewer] });
+      mocks.roomFindFirst.mockResolvedValueOnce(currentDutyAvailable ? { ...standingRoom, participants: [reviewer] } : null);
       mocks.rooms.mockResolvedValueOnce([]).mockResolvedValueOnce([custody]);
       return reconcileInventoryPullRequestBindings("current-run", now, { ok: true, rows: [openRow] }, { reconcileCustody: true });
     };
+
+    const live = await sweep({ ...reviewerOnly, leaseExpiresAt: new Date(now.getTime() + 60_000) });
+    expect(live.custody).toMatchObject({ alreadyOwned: 1, handedOff: 0, awaitingAuthorization: 0 });
+    const stale = await sweep({ ...reviewerOnly, headSha: "f".repeat(40) });
+    expect(stale.custody).toMatchObject({ staleSkipped: 1, handedOff: 0, awaitingAuthorization: 0 });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
 
     const result = await sweep(reviewerOnly);
     expect(result.custody).toMatchObject({ adopted: 0, handedOff: 0, alreadyOwned: 0, awaitingAuthorization: 1 });
     expect(mocks.roomCreate).not.toHaveBeenCalled();
     expect(mocks.participantCreate).not.toHaveBeenCalled();
-    const held = mocks.update.mock.calls[0][0].data.workspaceState;
+    const holdWrite = mocks.update.mock.calls[0][0].data;
+    const held = holdWrite.workspaceState;
     expect(held.prCustody).toMatchObject({
       mode: "observe-only", recoveryReason: "accountable-owner-not-admitted", headSha: observation.headSha,
+      standingRoomCapsuleId: dutyCapsuleId,
       hold: { role: "pull-request-flow coordinator", nextCheck: "next-complete-pr-inventory-sweep" },
     });
+    expect(holdWrite).not.toHaveProperty("executorRef");
     expect(mocks.journal).toHaveBeenCalledTimes(1);
-    const replay = await sweep({ ...reviewerOnly, workspaceState: held });
+    const replay = await sweep({ ...reviewerOnly, ...holdWrite });
     expect(replay.custody).toMatchObject({ alreadyOwned: 0, awaitingAuthorization: 1 });
     expect(mocks.journal).toHaveBeenCalledTimes(1);
     expect(mocks.update).toHaveBeenCalledTimes(1);
 
-    const resumed = await sweep({ ...reviewerOnly, workspaceState: held,
+    const resumed = await sweep({ ...reviewerOnly, ...holdWrite,
       participants: [{ principalId: "principal-owner", lifecycle: "active" }] });
     expect(resumed.custody).toMatchObject({ adopted: 0, handedOff: 1, awaitingAuthorization: 0 });
     const resumeWrite = mocks.update.mock.calls[1][0];
     expect(resumeWrite.where).toMatchObject({ id: reviewerOnly.id, headSha: observation.headSha,
       participants: { some: { principalId: "principal-owner", lifecycle: "active" } } });
     expect(resumeWrite.data).not.toHaveProperty("leaseHolderPrincipalId");
+    expect(resumeWrite.data.executorRef).toBe(currentDutyAvailable
+      ? reviewerOnly.executorRef : "standing-duty:pull-request-flow");
     const resumedState = resumeWrite.data.workspaceState;
-    expect(resumedState.prCustody).toMatchObject({ mode: "build-studio-custody", accountableOwnerPrincipalId: "principal-owner" });
+    expect(resumedState.prCustody).toMatchObject({ mode: "build-studio-custody", accountableOwnerPrincipalId: "principal-owner",
+      standingRoomCapsuleId: currentDutyAvailable ? standingRoom.capsuleId : null });
     expect(resumedState.prCustody).not.toHaveProperty("hold");
-    expect((await sweep({ ...reviewerOnly, workspaceState: resumedState,
+    expect((await sweep({ ...reviewerOnly, ...holdWrite, ...resumeWrite.data,
       participants: [{ principalId: "principal-owner", lifecycle: "active" }] })).custody)
       .toMatchObject({ alreadyOwned: 1, handedOff: 0, awaitingAuthorization: 0 });
     expect(mocks.update).toHaveBeenCalledTimes(2);
