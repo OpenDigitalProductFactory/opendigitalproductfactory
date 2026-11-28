@@ -278,6 +278,7 @@ export const TOOL_TO_GRANTS: Record<string, string[]> = {
   // tool above.
   get_queue_status: ["work_capsule_read"],
   list_at_risk_queues: ["work_capsule_read"],
+  list_job_runs: ["work_capsule_read"],
   ...SURFACE_READINESS_TOOL_GRANTS,
   register_runtime_target: ["work_capsule_write"],
   verify_archetype_projection: ["sandbox_execute"],

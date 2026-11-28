@@ -128,3 +128,32 @@ model JobCronState {
 
   @@index([nextFireAt])
 }
+
+/// How one run of a platform job finished, whichever engine ran it (BI-DDA6E7A3).
+/// Written by the jobs facade when a handler returns or throws, so a missing row
+/// means the run did not finish or did not happen. Read by `list_job_runs`.
+/// Retention is bounded by the recorder (apps/web/lib/jobs/run-record.ts).
+/// @dpf lifecycle=operational retention=domain sensitivity=internal categories=operational owner=platform-owner steward=data-steward
+model JobFunctionRun {
+  id          String               @id @default(cuid())
+  functionKey String
+  /// The triggering event id. A retry of the same run reuses it.
+  eventId     String
+  /// When the trigger fired; for a cron, the scheduled tick time.
+  scheduledAt DateTime
+  finishedAt  DateTime             @default(now())
+  outcome     JobFunctionRunOutcome
+  /// Skip reason, or the error message for a failed attempt.
+  detail      String?
+  attempt     Int                  @default(0)
+
+  @@unique([functionKey, eventId])
+  @@index([functionKey, scheduledAt])
+  @@index([finishedAt])
+}
+
+enum JobFunctionRunOutcome {
+  completed
+  skipped
+  failed
+}

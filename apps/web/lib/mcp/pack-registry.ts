@@ -54,6 +54,7 @@ import { contributorInventoryPack } from "./packs/contributor-inventory-pack";
 import { payablesPack } from "./packs/payables-pack";
 import { stockCoveragePack } from "./packs/stock-coverage-pack";
 import { queueAwarenessPack } from "./packs/queue-awareness-pack";
+import { jobRunHistoryPack } from "./packs/job-run-history-pack";
 import { documentPack } from "./packs/document-pack";
 import { screenPack } from "./packs/screen-pack";
 import { surfacePack } from "./packs/surface-pack";
@@ -157,6 +158,7 @@ export const TOOL_PACK_REGISTRY = composeToolPacks([
   payablesPack,
   stockCoveragePack,
   queueAwarenessPack,
+  jobRunHistoryPack,
   documentPack,
   screenPack,
   surfacePack,

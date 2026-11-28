@@ -44,7 +44,7 @@ The installed acceptance in **VERIFY-PR-3** still requires an eligible dependenc
 
 ## 4. Provability
 
-**FLOW-PR-4** adds run records for scheduled jobs through the shared job entry, a read-only tool over them, and a silence heartbeat. It is delivered by BI-DDA6E7A3 and covers AC-PR-5. **FLOW-PR-5** adds the on-demand probe for AC-PR-6. **VERIFY-PR-4** covers completed, gate-skipped and thrown runs, a window before recording began, a typed refusal for a caller without the grant, and a CI check that fails when a catalog job bypasses recording. Slices 1 to 3 remain accepted on their own checks and need not wait on this one, but their live acceptance rests on it.
+**FLOW-PR-4** adds run records written by the jobs facade for every job (`JobFunctionRun`, `apps/web/lib/jobs/run-record.ts`) and the read-only `list_job_runs` tool. The silence heartbeat follows as its own item once records exist. It is delivered by BI-DDA6E7A3 and covers AC-PR-5. **FLOW-PR-5** adds the on-demand probe for AC-PR-6. **VERIFY-PR-4** covers completed, gate-skipped and thrown runs, a window before recording began, and a typed refusal for a caller without the grant. Bypass is prevented by the facade-only import guard. Slices 1 to 3 remain accepted on their own checks and need not wait on this one, but their live acceptance rests on it.
 
 ## Admission and rollback
 

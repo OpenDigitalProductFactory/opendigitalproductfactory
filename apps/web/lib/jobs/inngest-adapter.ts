@@ -15,6 +15,7 @@ import { Inngest } from "inngest";
 
 import { createOffThreadpoolFetchTransport } from "@/lib/network/off-threadpool-fetch";
 
+import { withRunRecord } from "./run-record";
 import type { JobFunction, JobsClient } from "./types";
 
 const inngestTransport = createOffThreadpoolFetchTransport();
@@ -31,9 +32,11 @@ export const inngestJobsClient: JobsClient = {
   createFunction(options, handler) {
     // `recovery` is enforced by the Postgres engine only; Inngest has no such option.
     const { recovery, ...inngestOptions } = options;
+    // Every job's outcome is recorded here, once, for all callers (BI-DDA6E7A3).
+    const recorded = withRunRecord(options.id, handler as never);
     return inngestClient.createFunction(
       (recovery === undefined ? options : inngestOptions) as unknown as InngestCreateFunctionArgs[0],
-      handler as unknown as InngestCreateFunctionArgs[1],
+      recorded as unknown as InngestCreateFunctionArgs[1],
     ) as unknown as JobFunction;
   },
   send(payload) {

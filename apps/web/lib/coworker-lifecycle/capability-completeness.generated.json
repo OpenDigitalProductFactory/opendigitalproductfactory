@@ -1963,7 +1963,7 @@
           "level": 1,
           "directSkills": 0,
           "wildcardSkills": 10,
-          "reachableTools": 168,
+          "reachableTools": 169,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -1981,7 +1981,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "no skill authored for it (10 wildcard only), 168 reachable tool(s)",
+          "detail": "no skill authored for it (10 wildcard only), 169 reachable tool(s)",
           "levelKey": "declared",
           "ceiling": 3,
           "atCeiling": false
@@ -2017,7 +2017,7 @@
           "plane": "toolsAndSkills",
           "level": 1,
           "ceiling": 3,
-          "detail": "no skill authored for it (10 wildcard only), 168 reachable tool(s)"
+          "detail": "no skill authored for it (10 wildcard only), 169 reachable tool(s)"
         },
         {
           "plane": "evidence",
@@ -4720,7 +4720,7 @@
           "level": 1,
           "directSkills": 0,
           "wildcardSkills": 10,
-          "reachableTools": 149,
+          "reachableTools": 150,
           "heldGrants": [
             "registry_read",
             "sandbox_execute",
@@ -4731,7 +4731,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)",
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)",
           "levelKey": "declared",
           "ceiling": 3,
           "atCeiling": false
@@ -4767,7 +4767,7 @@
           "plane": "toolsAndSkills",
           "level": 1,
           "ceiling": 3,
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)"
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)"
         },
         {
           "plane": "evidence",
@@ -4857,7 +4857,7 @@
           "level": 1,
           "directSkills": 0,
           "wildcardSkills": 10,
-          "reachableTools": 149,
+          "reachableTools": 150,
           "heldGrants": [
             "registry_read",
             "sandbox_execute",
@@ -4868,7 +4868,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)",
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)",
           "levelKey": "declared",
           "ceiling": 3,
           "atCeiling": false
@@ -4904,7 +4904,7 @@
           "plane": "toolsAndSkills",
           "level": 1,
           "ceiling": 3,
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)"
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)"
         },
         {
           "plane": "evidence",
@@ -4994,7 +4994,7 @@
           "level": 1,
           "directSkills": 0,
           "wildcardSkills": 10,
-          "reachableTools": 143,
+          "reachableTools": 144,
           "heldGrants": [
             "registry_read",
             "sandbox_execute",
@@ -5004,7 +5004,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "no skill authored for it (10 wildcard only), 143 reachable tool(s)",
+          "detail": "no skill authored for it (10 wildcard only), 144 reachable tool(s)",
           "levelKey": "declared",
           "ceiling": 3,
           "atCeiling": false
@@ -5040,7 +5040,7 @@
           "plane": "toolsAndSkills",
           "level": 1,
           "ceiling": 3,
-          "detail": "no skill authored for it (10 wildcard only), 143 reachable tool(s)"
+          "detail": "no skill authored for it (10 wildcard only), 144 reachable tool(s)"
         },
         {
           "plane": "evidence",
@@ -5130,7 +5130,7 @@
           "level": 1,
           "directSkills": 0,
           "wildcardSkills": 10,
-          "reachableTools": 149,
+          "reachableTools": 150,
           "heldGrants": [
             "registry_read",
             "sandbox_execute",
@@ -5141,7 +5141,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)",
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)",
           "levelKey": "declared",
           "ceiling": 3,
           "atCeiling": false
@@ -5177,7 +5177,7 @@
           "plane": "toolsAndSkills",
           "level": 1,
           "ceiling": 3,
-          "detail": "no skill authored for it (10 wildcard only), 149 reachable tool(s)"
+          "detail": "no skill authored for it (10 wildcard only), 150 reachable tool(s)"
         },
         {
           "plane": "evidence",
@@ -7198,7 +7198,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 231,
+          "reachableTools": 232,
           "heldGrants": [
             "file_read",
             "sandbox_execute",
@@ -7213,7 +7213,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 231 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 232 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7419,7 +7419,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 278,
+          "reachableTools": 279,
           "heldGrants": [
             "work_room_read",
             "work_room_write",
@@ -7444,7 +7444,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 278 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 279 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7539,7 +7539,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 278,
+          "reachableTools": 279,
           "heldGrants": [
             "work_room_read",
             "work_room_write",
@@ -7564,7 +7564,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 278 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 279 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7659,7 +7659,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 278,
+          "reachableTools": 279,
           "heldGrants": [
             "work_room_read",
             "work_room_write",
@@ -7684,7 +7684,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 278 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 279 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7885,7 +7885,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 179,
+          "reachableTools": 180,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -7901,7 +7901,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 179 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 180 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7996,7 +7996,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 182,
+          "reachableTools": 183,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8013,7 +8013,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 182 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 183 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
