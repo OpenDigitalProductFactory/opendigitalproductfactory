@@ -6,7 +6,7 @@ backlogItem: BI-C3EBDCEC
 
 # Software Platform PR ownership implementation plan
 
-This plan implements the [PR ownership design](../specs/2026-11-24-software-platform-pr-ownership-design.md) and tracks delivery in BI-C3EBDCEC and WC-40C49642. The phases are internal sequencing for a single change. Adoption needs a repair route, and either path needs terminal settlement to avoid leaving another live room with no next action.
+This plan implements the [PR ownership design](../specs/2026-11-24-software-platform-pr-ownership-design.md) and tracks delivery in BI-C3EBDCEC and WC-40C49642. Each phase below is an independently shippable slice with its own backlog item and acceptance check. A large item that stays open until its last piece lands hid stalled work, so slices are filed and closed separately. Adoption needs a repair route, and either path needs terminal settlement to avoid leaving another live room with no next action.
 
 ## 1. Inventory and ownership
 
@@ -42,6 +42,10 @@ The installed acceptance in **VERIFY-PR-3** still requires an eligible dependenc
 
 **VERIFY-PR-3** covers AC-PR-4 using merged, closed, closed with outstanding local work, and stale or out-of-order observations. Verify that a successor never reuses the old PR identity. In the canonical installed runtime verify open PR coverage, autonomous handling of an eligible red dependency PR, protected merge, and the correct terminal Workroom readback.
 
+## 4. Provability
+
+**FLOW-PR-4** adds run records for scheduled jobs through the shared job entry, a read-only tool over them, and a silence heartbeat. It is delivered by BI-DDA6E7A3 and covers AC-PR-5. **FLOW-PR-5** adds the on-demand probe for AC-PR-6. **VERIFY-PR-4** covers completed, gate-skipped and thrown runs, a window before recording began, a typed refusal for a caller without the grant, and a CI check that fails when a catalog job bypasses recording. Slices 1 to 3 remain accepted on their own checks and need not wait on this one, but their live acceptance rests on it.
+
 ## Admission and rollback
 
 Record the source impact contract before code edits and add its required tests, guards, and documentation dispositions to the appropriate phase. Begin with focused inventory, ownership, delivery, and closeout tests. Run package typecheck and the exact-tree gate before publication. Use the canonical shared environment for runtime effects and verify live behavior only after the matching install is available.
@@ -50,10 +54,11 @@ If activation causes a regression, suspend the new adoption and repair effects t
 
 ## Backlog coverage
 
-The phases below deliver BI-C3EBDCEC as one change. The independent design review approved the objectives and acceptance criteria. The plan coverage receipt is pending.
+The slices below are tracked separately. BI-C3EBDCEC carries slices 1 to 3. BI-DDA6E7A3 carries slice 4. The independent design review approved the objectives and acceptance criteria. The plan coverage receipt is pending.
 
 | Phase | Objective | Acceptance | Contract | Flow | Verification |
 | --- | --- | --- | --- | --- | --- |
 | Inventory and ownership | OBJ-PR-OWN | AC-PR-1 | CONTRACT-PR-IDENTITY | FLOW-PR-1 | VERIFY-PR-1 |
 | Bounded repair and protected publication | OBJ-PR-REPAIR | AC-PR-2, AC-PR-3 | CONTRACT-PR-REPAIR | FLOW-PR-2 | VERIFY-PR-2 |
 | Closeout and installed verification | OBJ-PR-CLOSE | AC-PR-4 | CONTRACT-PR-CLOSE | FLOW-PR-3 | VERIFY-PR-3 |
+| Provability (BI-DDA6E7A3) | OBJ-PR-PROVE | AC-PR-5, AC-PR-6 | none | FLOW-PR-4, FLOW-PR-5 | VERIFY-PR-4 |
