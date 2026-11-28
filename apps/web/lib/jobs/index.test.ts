@@ -18,7 +18,7 @@ import { cron as cronFromTriggers } from "./triggers";
 // ─── Runtime: the Inngest adapter is a pass-through ─────────────────────
 
 describe("jobs facade over the Inngest adapter", () => {
-  it("hands the same options and handler objects to Inngest's createFunction", () => {
+  it("hands the same options object, and a run-recording wrapper of the handler, to Inngest's createFunction", async () => {
     const sentinel = { sentinel: true };
     const spy = vi
       .spyOn(inngestClient, "createFunction")
@@ -36,7 +36,9 @@ describe("jobs facade over the Inngest adapter", () => {
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0]![0]).toBe(options);
-    expect(spy.mock.calls[0]![1]).toBe(handler);
+    // BI-DDA6E7A3: the handler is wrapped to record each run's outcome; its result is unchanged.
+    const wrapped = spy.mock.calls[0]![1] as unknown as (ctx: unknown) => Promise<unknown>;
+    await expect(wrapped({ event: {} })).resolves.toBe("done");
     expect(fn).toBe(sentinel);
     spy.mockRestore();
   });
