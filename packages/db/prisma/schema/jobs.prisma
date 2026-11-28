@@ -1,9 +1,8 @@
 // Owned durable-job engine (plan 2026-09-08 M3 phase 2, BI-85E6EF14).
 // Spec: docs/superpowers/specs/2026-09-25-postgres-durable-job-engine-design.md §5.2.
 //
-// Engine state, plus the per-run outcome record the jobs facade writes for every
-// job on any engine (apps/web/lib/jobs/run-record.ts, BI-DDA6E7A3), read by
-// list_job_runs. Reporting stays on TaskRun. Retention is the engine's own: finished
+// Engine state only. Reporting stays on TaskRun; nothing reads these tables
+// except apps/web/lib/jobs/postgres. Retention is the engine's own: finished
 // runs and their orphaned events are pruned by the worker
 // (apps/web/lib/jobs/postgres/store.ts pruneFinished), which is why the
 // lifecycle is `domain`.
