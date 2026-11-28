@@ -9,6 +9,8 @@
  * did not finish or did not happen. It is not proof of either.
  */
 
+import { getErrorMessage } from "@/lib/shared/get-error-message";
+
 export const RUN_RECORD_RETENTION_DAYS = 30;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 let lastPruneAt = 0;
@@ -99,7 +101,7 @@ export function withRunRecord<TCtx extends RecordableCtx>(
           scheduledAt: ts,
           attempt,
           outcome: "failed",
-          detail: error instanceof Error ? error.message : String(error),
+          detail: getErrorMessage(error),
         });
       }
       throw error;
