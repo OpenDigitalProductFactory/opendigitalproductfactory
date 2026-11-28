@@ -1,8 +1,9 @@
 // Owned durable-job engine (plan 2026-09-08 M3 phase 2, BI-85E6EF14).
 // Spec: docs/superpowers/specs/2026-09-25-postgres-durable-job-engine-design.md §5.2.
 //
-// Engine state only. Reporting stays on TaskRun; nothing reads these tables
-// except apps/web/lib/jobs/postgres. Retention is the engine's own: finished
+// Engine state, plus the per-run outcome record the jobs facade writes for every
+// job on any engine (apps/web/lib/jobs/run-record.ts, BI-DDA6E7A3), read by
+// list_job_runs. Reporting stays on TaskRun. Retention is the engine's own: finished
 // runs and their orphaned events are pruned by the worker
 // (apps/web/lib/jobs/postgres/store.ts pruneFinished), which is why the
 // lifecycle is `domain`.
@@ -127,33 +128,4 @@ model JobCronState {
   updatedAt  DateTime @updatedAt
 
   @@index([nextFireAt])
-}
-
-/// How one run of a platform job finished, whichever engine ran it (BI-DDA6E7A3).
-/// Written by the jobs facade when a handler returns or throws, so a missing row
-/// means the run did not finish or did not happen. Read by `list_job_runs`.
-/// Retention is bounded by the recorder (apps/web/lib/jobs/run-record.ts).
-/// @dpf lifecycle=operational retention=domain sensitivity=internal categories=operational owner=platform-owner steward=data-steward
-model JobFunctionRun {
-  id          String               @id @default(cuid())
-  functionKey String
-  /// The triggering event id. A retry of the same run reuses it.
-  eventId     String
-  /// When the trigger fired; for a cron, the scheduled tick time.
-  scheduledAt DateTime
-  finishedAt  DateTime             @default(now())
-  outcome     JobFunctionRunOutcome
-  /// Skip reason, or the error message for a failed attempt.
-  detail      String?
-  attempt     Int                  @default(0)
-
-  @@unique([functionKey, eventId])
-  @@index([functionKey, scheduledAt])
-  @@index([finishedAt])
-}
-
-enum JobFunctionRunOutcome {
-  completed
-  skipped
-  failed
 }

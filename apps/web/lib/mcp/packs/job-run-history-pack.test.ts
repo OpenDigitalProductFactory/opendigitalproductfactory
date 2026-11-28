@@ -42,8 +42,8 @@ describe("list_job_runs", () => {
       ...empty("x"),
       noRecord: false,
       runs: [
-        { runId: "1", source: "run-record", scheduledAt: new Date(), finishedAt: new Date(), outcome: "failed", detail: "boom" },
-        { runId: "2", source: "run-record", scheduledAt: new Date(), finishedAt: new Date(), outcome: "skipped", detail: "disabled-by-operator" },
+        { runId: "1", scheduledAt: new Date(), finishedAt: new Date(), outcome: "failed", detail: "boom" },
+        { runId: "2", scheduledAt: new Date(), finishedAt: new Date(), outcome: "skipped", detail: "disabled-by-operator" },
       ],
     });
     const r = await listJobRunsHandler({ job: "x" });

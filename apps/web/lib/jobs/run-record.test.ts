@@ -47,3 +47,26 @@ describe("withRunRecord", () => {
     expect(record).not.toHaveBeenCalled();
   });
 });
+
+describe("recordJobRun", () => {
+  it("stores the run on the durable-engine tables, already fanned out, and survives a db failure", async () => {
+    vi.resetModules();
+    const jobEventUpsert = vi.fn(async (_args: { create: { fannedOutAt: unknown } }) => ({}));
+    const jobRunUpsert = vi.fn(async (_args: { create: Record<string, unknown> }) => ({}));
+    vi.doMock("@dpf/db", () => ({
+      prisma: {
+        jobEvent: { upsert: jobEventUpsert, deleteMany: vi.fn(async () => ({})) },
+        jobRun: { upsert: jobRunUpsert, deleteMany: vi.fn(async () => ({})) },
+      },
+    }));
+    const { recordJobRun } = await import("./run-record");
+    await recordJobRun({ functionKey: "f", eventId: "e1", scheduledAt: new Date("2026-11-28T14:27:00Z"), outcome: "skipped", detail: "disabled-by-operator" });
+    expect(jobEventUpsert.mock.calls[0]![0].create.fannedOutAt).toBeInstanceOf(Date);
+    const run = jobRunUpsert.mock.calls[0]![0].create;
+    expect(run).toMatchObject({ functionKey: "f", eventId: "e1", status: "completed", output: { skipped: true, reason: "disabled-by-operator" } });
+
+    jobEventUpsert.mockRejectedValueOnce(new Error("db down"));
+    await expect(recordJobRun({ functionKey: "f", eventId: "e2", scheduledAt: new Date(), outcome: "failed", detail: "x" })).resolves.toBeUndefined();
+    vi.doUnmock("@dpf/db");
+  });
+});

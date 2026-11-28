@@ -1,8 +1,9 @@
 /**
  * Read side of the job run record (BI-DDA6E7A3, AC-PR-5).
  *
- * Merges the facade's `JobFunctionRun` rows with `JobRun` rows for functions on
- * the Postgres engine. Never infers a run: an empty window is "no record".
+ * Reads `JobRun` rows, written by the facade for every job and by the Postgres
+ * engine for functions routed to it. Never infers a run: an empty window is
+ * "no record".
  */
 
 export const RUN_HISTORY_DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -10,7 +11,6 @@ export const RUN_HISTORY_MAX_LIMIT = 200;
 
 export type JobRunView = {
   runId: string;
-  source: "run-record" | "postgres-engine";
   scheduledAt: Date;
   finishedAt: Date | null;
   outcome: "completed" | "skipped" | "failed" | "running" | "cancelled";
@@ -22,16 +22,18 @@ export type JobRunHistory = {
   since: Date;
   until: Date;
   runs: JobRunView[];
-  /** Earliest run record held for this function, so a caller can tell "before recording began". */
+  /** Earliest scheduled time held for this function, so a caller can tell "before recording began". */
   earliestRecordedAt: Date | null;
   noRecord: boolean;
 };
 
-const ENGINE_STATUS: Record<string, JobRunView["outcome"]> = {
-  completed: "completed",
-  failed: "failed",
-  cancelled: "cancelled",
-};
+function skipReason(output: unknown): { skipped: boolean; reason: string | null } {
+  if (output && typeof output === "object" && (output as { skipped?: unknown }).skipped === true) {
+    const reason = (output as { reason?: unknown }).reason;
+    return { skipped: true, reason: typeof reason === "string" ? reason : null };
+  }
+  return { skipped: false, reason: null };
+}
 
 export async function readJobRuns(input: {
   functionKey: string;
@@ -44,52 +46,42 @@ export async function readJobRuns(input: {
   const since = input.since ?? new Date(until.getTime() - RUN_HISTORY_DEFAULT_WINDOW_MS);
   const limit = Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), RUN_HISTORY_MAX_LIMIT);
 
-  const [records, engineRuns, earliest] = await Promise.all([
-    prisma.jobFunctionRun.findMany({
-      where: { functionKey: input.functionKey, scheduledAt: { gte: since, lte: until } },
-      orderBy: { scheduledAt: "desc" },
-      take: limit,
-    }),
+  const [rows, earliest] = await Promise.all([
     prisma.jobRun.findMany({
-      where: { functionKey: input.functionKey, createdAt: { gte: since, lte: until } },
-      orderBy: { createdAt: "desc" },
+      where: { functionKey: input.functionKey, trigger: { ts: { gte: since, lte: until } } },
+      orderBy: { trigger: { ts: "desc" } },
       take: limit,
-      select: { id: true, createdAt: true, finishedAt: true, status: true, error: true },
+      select: { id: true, status: true, output: true, error: true, finishedAt: true, trigger: { select: { ts: true } } },
     }),
-    prisma.jobFunctionRun.findFirst({
+    prisma.jobRun.findFirst({
       where: { functionKey: input.functionKey },
-      orderBy: { scheduledAt: "asc" },
-      select: { scheduledAt: true },
+      orderBy: { trigger: { ts: "asc" } },
+      select: { trigger: { select: { ts: true } } },
     }),
   ]);
 
-  const runs: JobRunView[] = [
-    ...records.map((r): JobRunView => ({
-      runId: r.eventId,
-      source: "run-record",
-      scheduledAt: r.scheduledAt,
-      finishedAt: r.finishedAt,
-      outcome: r.outcome,
-      detail: r.detail,
-    })),
-    ...engineRuns.map((r): JobRunView => ({
+  const runs = rows.map((r): JobRunView => {
+    const skip = skipReason(r.output);
+    const outcome: JobRunView["outcome"] = skip.skipped
+      ? "skipped"
+      : r.status === "completed" || r.status === "failed" || r.status === "cancelled"
+        ? r.status
+        : "running";
+    return {
       runId: r.id,
-      source: "postgres-engine",
-      scheduledAt: r.createdAt,
+      scheduledAt: r.trigger.ts,
       finishedAt: r.finishedAt,
-      outcome: ENGINE_STATUS[r.status] ?? "running",
-      detail: r.error,
-    })),
-  ]
-    .sort((a, b) => b.scheduledAt.getTime() - a.scheduledAt.getTime())
-    .slice(0, limit);
+      outcome,
+      detail: skip.skipped ? skip.reason : r.error,
+    };
+  });
 
   return {
     functionKey: input.functionKey,
     since,
     until,
     runs,
-    earliestRecordedAt: earliest?.scheduledAt ?? null,
+    earliestRecordedAt: earliest?.trigger.ts ?? null,
     noRecord: runs.length === 0,
   };
 }

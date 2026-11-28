@@ -2,7 +2,8 @@
  * Run records for platform jobs (BI-DDA6E7A3, AC-PR-5).
  *
  * The jobs facade wraps every registered handler with `withRunRecord`, so every
- * job on every engine leaves one row per triggering event saying how it ended.
+ * job leaves one JobRun row per triggering event saying how it ended (the
+ * durable engine's own tables, so no new model).
  * Recording never changes a job's result or error: a failed write is swallowed.
  * A row is written when the handler returns or throws, so no row means the run
  * did not finish or did not happen. It is not proof of either.
@@ -26,23 +27,37 @@ export interface RunRecordInput {
 export async function recordJobRun(input: RunRecordInput): Promise<void> {
   try {
     const { prisma } = await import("@dpf/db");
+    const now = new Date();
+    const attempt = input.attempt ?? 0;
+    const failed = input.outcome === "failed";
+    // Reuses the durable-engine tables (no new model). The event is stored already
+    // fanned out so the Postgres worker never starts runs from this row.
+    await prisma.jobEvent.upsert({
+      where: { id: input.eventId },
+      create: { id: input.eventId, name: "dpf/job-run-record", ts: input.scheduledAt, fannedOutAt: now },
+      update: {},
+    });
     const data = {
-      scheduledAt: input.scheduledAt,
-      finishedAt: new Date(),
-      outcome: input.outcome,
-      detail: input.detail?.slice(0, 500) ?? null,
-      attempt: input.attempt ?? 0,
+      status: failed ? ("failed" as const) : ("completed" as const),
+      attempt,
+      finishedAt: now,
+      output: input.outcome === "skipped" ? { skipped: true, reason: input.detail ?? null } : undefined,
+      error: failed ? (input.detail?.slice(0, 500) ?? null) : null,
     };
-    await prisma.jobFunctionRun.upsert({
+    await prisma.jobRun.upsert({
       where: { functionKey_eventId: { functionKey: input.functionKey, eventId: input.eventId } },
-      create: { functionKey: input.functionKey, eventId: input.eventId, ...data },
+      create: { functionKey: input.functionKey, eventId: input.eventId, event: {}, maxAttempts: attempt + 1, ...data },
       update: data,
     });
-    const now = Date.now();
-    if (now - lastPruneAt > PRUNE_INTERVAL_MS) {
-      lastPruneAt = now;
-      await prisma.jobFunctionRun.deleteMany({
-        where: { finishedAt: { lt: new Date(now - RUN_RECORD_RETENTION_DAYS * 86_400_000) } },
+    const t = now.getTime();
+    if (t - lastPruneAt > PRUNE_INTERVAL_MS) {
+      lastPruneAt = t;
+      const cutoff = new Date(t - RUN_RECORD_RETENTION_DAYS * 86_400_000);
+      await prisma.jobRun.deleteMany({
+        where: { status: { in: ["completed", "failed", "cancelled"] }, finishedAt: { lt: cutoff } },
+      });
+      await prisma.jobEvent.deleteMany({
+        where: { fannedOutAt: { not: null }, receivedAt: { lt: cutoff }, runs: { none: {} } },
       });
     }
   } catch {
