@@ -177,7 +177,20 @@ const CLASS_RULES: readonly ClassRule[] = [
     dataClass: "employee-records",
     reason: "employee-record-text",
     confidence: "inferred",
-    textPattern: EMPLOYEE_RECORD_VALUE_PATTERN,
+    textPattern: {
+      test(text: string) {
+        // A schema/workflow/template is a design noun, not an employee record.
+        // Remove only that noun phrase, never the rest of the payload. Keep
+        // personal/labelled/value-bearing contexts conservative, and let every
+        // remaining precise occurrence independently retain the boundary.
+        const personalOrValueContext = /(?:\b(?:her|his|their|my|your|our)\b|['’]s\b|[:=]|\d)/i.test(text);
+        const evidence = personalOrValueContext ? text : text.replace(
+          /\b(?:employee records?|performance reviews?|personnel files?)\s+(?:schemas?|workflows?|templates?)\b/gi,
+          " ",
+        );
+        return EMPLOYEE_RECORD_VALUE_PATTERN.test(evidence);
+      },
+    },
   },
   {
     // Same class, weaker evidence: these words carry employment meaning in an HR
