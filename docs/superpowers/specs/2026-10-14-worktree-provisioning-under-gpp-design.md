@@ -160,6 +160,47 @@ by the caller's `sessionRef`). It runs before any write. A refusal is an ordinar
 tool error with the source-read tools named in `nextAction`. External callers are gated
 here even though no `roomAuthority` reaches them.
 
+#### Proposed amendment for an idle DEV fixture (BI-8E153310)
+
+This proposal adds a narrow witnessed use of the existing provisioning contract
+for the BI-FCEB5C22 attachment regression. It is not a runtime admission or a
+new route around source-inquiry. AC-WPG-1 and AC-WPG-2 remain unchanged.
+
+**Issuance.** The accountable Workroom/GPP provisioning authority must issue a
+one-use, expiring reservation. Bind the current issuer and operator principals,
+authenticated DEV installation, public repository identity, canonical checkout
+path, branch, base and head, and the single provision-and-idle-attach purpose.
+Recheck the current role and grants and all pins before provisioning. The
+standard grant intersection still applies. Unknown, stale, production, foreign,
+changed-source, or broader scope fails before mutation. Neither an ordinary
+delivery claim nor an unshaped legacy room can satisfy the fixture contract.
+
+**Consumption and recovery.** Reuse the existing Workroom command receipt and
+provision gate if they can reserve the exact operation and return its durable
+outcome. Verify authority before returning a replay receipt. Serialize
+consumption for the exact reservation and canonical path. Treat the filesystem
+write as an external effect, not part of a database transaction. After an
+interruption, reconcile the exact existing checkout and Git inventory against
+the pins before resuming or completing the original attempt. An ambiguous or
+foreign checkout remains held. Never add a second checkout to recover a receipt.
+
+**No execution.** The fixture path must mechanically exclude ordinary room setup
+that can schedule work. It must not create a task, queue an event, request a
+provider, or dispatch execution, even when the receipt is replayed or settlement
+is resumed after restart. An idle client or a no-op prompt is not a server-side
+guarantee. Do not add broad grants, a general tool, or a parallel persistence
+lane to meet this contract.
+
+**Proof.** Under the same BI, reproduce the unavailable fixture admission and
+the unchanged source-inquiry refusal. Verify one exact provision receipt and
+read-only replay, refusal before mutation for mismatched bindings, and zero
+queue, task and provider changes across retry and restart. After normal delivery
+and exact admission on Windows DEV, attach that one checkout through T3's
+supported existing-worktree path with no message or provider run. Read back the
+actual idle thread, path, branch, and Git inventory and record it against
+BI-FCEB5C22. The result does not establish S8 acceptance or reattach any existing
+delivery thread.
+
 ### 4. Bind-before-create, failing closed (DI-F603138224BB)
 
 `scripts/lib/worktree-provision.mjs` (new, built on `workroom-bind.mjs`) exposes one
