@@ -13,11 +13,11 @@
 // the review routes as "development" (code clearance), exactly as Build
 // Studio's code turns do. Any other ceiling passes through; anything unproven
 // is `internal`. Payload screening still runs on every review, so a secret,
-// personal record or financial identifier inside a platform diff is still
-// classified and kept local.
+// personal record or financial identifier outside an attested public span is
+// screened and must fit the room boundary before dispatch.
 
 import type { RepositoryVisibility } from "@/lib/forge/managed-repository-access";
-import type { SourceCodeProvenance } from "@/lib/inference/data-screening/types";
+import type { InferencePayloadSensitivity, SourceCodeProvenance } from "@/lib/inference/data-screening/types";
 
 export type SemanticReviewRouteSensitivity = "development" | "internal" | "confidential" | "restricted";
 
@@ -64,34 +64,44 @@ export type ServerReadReviewArtifact = {
  */
 export type SemanticReviewRoute = {
   sensitivity: SemanticReviewRouteSensitivity;
+  workroomPayloadCeiling: InferencePayloadSensitivity;
   sourceCodeProvenance?: SourceCodeProvenance;
 };
 
-/** The reviewed room's route; anything unreadable is `internal` with no provenance. */
+/** Internal review scaffolding is allowed even in a public room, but private evidence cannot promote its review. */
+export const INTERNAL_SEMANTIC_REVIEW_ROUTE: SemanticReviewRoute = {
+  sensitivity: "internal", workroomPayloadCeiling: "internal",
+};
+
+/** The reviewed room's route; anything unreadable is internal with no provenance. */
 export async function resolveSemanticReviewRoute(
   capsuleId: string | undefined,
   deps: SemanticReviewRoomDeps = {},
   serverRead?: ServerReadReviewArtifact,
 ): Promise<SemanticReviewRoute> {
-  if (!capsuleId) return { sensitivity: "internal" };
+  if (!capsuleId) return INTERNAL_SEMANTIC_REVIEW_ROUTE;
   try {
     const room = await (deps.readRoom ?? readRoom)(capsuleId);
-    if (!room) return { sensitivity: "internal" };
+    if (!room) return INTERNAL_SEMANTIC_REVIEW_ROUTE;
     const ceiling = await (deps.ceiling ?? roomCeiling)(room);
     // Visibility is asked only for a public room; it never lowers any other ceiling.
-    if (ceiling !== "public") return { sensitivity: semanticReviewRouteSensitivity(ceiling, "unknown") };
+    if (ceiling === "confidential" || ceiling === "restricted") {
+      return { sensitivity: ceiling, workroomPayloadCeiling: ceiling };
+    }
+    if (ceiling !== "public") return INTERNAL_SEMANTIC_REVIEW_ROUTE;
     // A room that names no repository has no visibility to prove.
     const repository = room.repositoryFullName?.trim();
-    if (!repository) return { sensitivity: semanticReviewRouteSensitivity(ceiling, "unknown") };
+    if (!repository) return INTERNAL_SEMANTIC_REVIEW_ROUTE;
     const visibility = await (deps.visibility ?? repositoryVisibility)(repository);
     const published = visibility === "public" && serverRead
       && await forgeServesReviewedTrees(repository, serverRead, deps.servedTree ?? publicCommitTree);
     return {
       sensitivity: semanticReviewRouteSensitivity(ceiling, visibility),
+      workroomPayloadCeiling: "internal",
       sourceCodeProvenance: { repository, visibility, ...(published ? { publishedText: [serverRead.artifact] } : {}) },
     };
   } catch {
-    return { sensitivity: "internal" };
+    return INTERNAL_SEMANTIC_REVIEW_ROUTE;
   }
 }
 

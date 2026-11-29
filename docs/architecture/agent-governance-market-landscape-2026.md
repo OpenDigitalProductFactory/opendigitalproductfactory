@@ -2,10 +2,13 @@
 
 **Status:** informative companion · **Evidence date:** 2026-09-30 · **Owner:** EP-B932453F / BI-2C3B3AC9
 
-This brief records what the market, the research community and incident reports say about one
-question: how should AI agents be governed when they use tools and resources? It is the
-evidence base behind the [Gated Permissions Process (GPP)](gated-permissions-process.md) and
-the public positioning of the [standards family](agent-standards-family.md).
+A repair shop manager can authorize an AI coworker to prepare invoices while reserving disputed
+charges for review. How does that decision reach the tool that sends the invoice? When the next
+shift takes over, how can it tell who authorized a charge and whether the invoice went out?
+
+This brief examines the identity, delegation, and execution controls behind those questions.
+It provides the evidence behind the [Gated Permissions Process (GPP)](gated-permissions-process.md)
+and the public positioning of the [standards family](agent-standards-family.md).
 
 The brief is a dated snapshot, not a normative standard. Every figure carries its publisher and date.
 Figures published only by a vendor about its own product are labelled **vendor-reported**.
@@ -15,13 +18,11 @@ elsewhere. Re-check every figure against its source before reusing it in a publi
 
 ## 1. The problem in one paragraph
 
-Most agent tools offer two ways to govern tool use. One is to approve each call: the agent stops
-and asks before it runs a command, writes a file or calls an API. The other is to approve
-nothing, using the "YOLO", `--yolo`, "always allow" or `--dangerously-skip-permissions` modes
-that most agent CLIs ship. Per-call approval does not hold up, because people stop reading the
-prompts. Once they stop reading, the second option becomes the actual operating mode, and the
-agent is effectively unsupervised. The 2025–2026 incident record (§3) is largely a record of
-agents that held broad credentials and met no gate at the moment a damaging action happened.
+Repeated prompts make it hard for a person to give each request adequate attention (§2).
+Broad standing credentials can let one mistaken action exceed the assignment (§3).
+The approaches reviewed below include scoped credentials, sandboxes, classifiers and
+deterministic gateway policies. The question for GPP is whether the permission at the point of
+action can be traced to the person or role entitled to make that decision for this job.
 
 ## 2. Evidence that per-call approval fails
 
@@ -133,9 +134,7 @@ governance:
   names decision rights and owners, and explicitly leaves tool binding to identity systems and
   gateways. GPP is that missing binding.
 
-**GPP's position, stated narrowly.** The industry's current answer to approval fatigue is
-probabilistic: sandboxes plus a classifier that decides which calls to let through. Those
-controls have published false-negative rates and a published bypass. GPP proposes a
+**GPP's position.** The approaches in §5 address different parts of the problem. GPP proposes a
 deterministic, policy-compiled binding in which each consequential tool's reachability traces
 to a named, recorded decision authority. That is the evidence an Article 14 oversight review or
 an ISO/IEC 42001 audit can examine. GPP does not replace sandboxing, egress control or credential

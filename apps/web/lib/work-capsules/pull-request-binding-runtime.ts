@@ -199,6 +199,10 @@ async function resolveAccountableStandingDuty(
   return { standingRoom, accountableOwnerPrincipalId: await canRecover(owner) ? owner : null };
 }
 
+function standingDutyRef(capsuleId: string | null): string {
+  return capsuleId ? `standing-room:${capsuleId}` : "standing-duty:pull-request-flow";
+}
+
 async function reconcileOpenPullRequestCustody(input: {
   prisma: typeof import("@dpf/db").prisma;
   syncRunId: string;
@@ -224,7 +228,8 @@ async function reconcileOpenPullRequestCustody(input: {
   const managedRepoFullName = `${managedRepo.owner}/${managedRepo.name}`.toLowerCase();
   const canRecover = custodyActorLookup(prisma);
   const { standingRoom, accountableOwnerPrincipalId } = await resolveAccountableStandingDuty(prisma, canRecover);
-  const standingRoomRef = standingRoom ? `standing-room:${standingRoom.capsuleId}` : "standing-duty:pull-request-flow";
+  const standingRoomId = standingRoom?.capsuleId ?? null;
+  const standingRoomRef = standingDutyRef(standingRoomId);
 
   const openEntries: Array<{ key: string; observation: PullRequestObservation; source?: PullRequestCustodySource | null }> = [];
   for (const [key, entry] of open) {
@@ -312,11 +317,16 @@ async function reconcileOpenPullRequestCustody(input: {
       }
       const state = isRecord(existing.workspaceState) ? existing.workspaceState : {};
       const recordedCustody = isRecord(state.prCustody) ? state.prCustody : null;
+      const priorDutyId = recordedCustody?.standingRoomCapsuleId;
+      // A completed or replaced duty changes the current ref, not the
+      // provenance of the PR-only room. Accept only the persisted pairing.
+      const matchesRecordedDuty = (priorDutyId === null || (typeof priorDutyId === "string" && priorDutyId.length > 0))
+        && existing.executorRef === standingDutyRef(priorDutyId);
       const roomOwner = existing.leaseHolderPrincipalId ?? existing.requestedByPrincipalId ?? existing.createdByPrincipalId;
       const exact = Boolean(matchedByPr) && existing.headSha?.toLowerCase() === observation.headSha.toLowerCase()
         && (recordedCustody !== null && !sameRepo || (sameRepo && existing.headBranch === observation.headBranch))
         && existing.baseBranch === (source?.baseBranch ?? null);
-      if (recordedCustody && !existing.worktreePath && existing.executorRef === standingRoomRef) {
+      if (recordedCustody && !existing.worktreePath && (existing.executorRef === standingRoomRef || matchesRecordedDuty)) {
         if (!exact) {
           summary.staleSkipped += 1;
           continue;
@@ -332,11 +342,15 @@ async function reconcileOpenPullRequestCustody(input: {
         const recoveryReason = reason === "accountable-owner-missing" ? "accountable-owner-not-admitted" : reason
           ?? (readWorkroomPostureClaim(existing.scopeClaims)?.actionBoundary === "advise" ? "custody-posture-advisory" : null);
         const recoveryOwner = actor ?? accountableOwnerPrincipalId;
+        // Keep a held room's old identity paired for the next sweep. Rebind it
+        // atomically with the custody record only once a legitimate actor can act.
+        const nextDutyId = recoveryReason && matchesRecordedDuty ? priorDutyId : standingRoomId;
         const metadata = buildPrCustodyMetadata({ observation, source, accountableOwnerPrincipalId: actor,
-          standingRoomCapsuleId: standingRoom?.capsuleId ?? null, recoveryReason, recoveryOwnerPrincipalId: recoveryOwner, now });
+          standingRoomCapsuleId: nextDutyId, recoveryReason, recoveryOwnerPrincipalId: recoveryOwner, now });
         const oldHold = isRecord(recordedCustody.hold) ? recordedCustody.hold : null;
         if (recordedCustody.mode === metadata.mode && recordedCustody.recoveryReason === recoveryReason
           && owner === actor && recordedCustody.headSha === metadata.headSha
+          && recordedCustody.standingRoomCapsuleId === nextDutyId && (recoveryReason || existing.executorRef === standingRoomRef)
           && (!recoveryReason || (oldHold?.principalId === recoveryOwner && oldHold.nextCheck === "next-complete-pr-inventory-sweep"))) {
           if (recoveryReason) summary.awaitingAuthorization += 1;
           else summary.alreadyOwned += 1;
@@ -353,7 +367,7 @@ async function reconcileOpenPullRequestCustody(input: {
                 : {}),
             },
             data: {
-              ...(!recoveryReason ? { executorKind: "build-studio" as const } : {}),
+              ...(!recoveryReason ? { executorKind: "build-studio" as const, executorRef: standingRoomRef } : {}),
               workspaceState: mergeCustodyWorkspaceState(state, observation, metadata),
             },
           });

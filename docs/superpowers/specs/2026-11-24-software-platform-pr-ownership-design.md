@@ -20,12 +20,20 @@ This design applies the existing [PR convergence contract](2026-09-03-local-firs
 
 **OBJ-PR-CLOSE:** End PR-only custody from verified provider evidence while preserving undelivered work and recording the actual outcome.
 
+**OBJ-PR-PROVE:** The automation that owns, repairs and closes PRs can prove it is running. Anyone can learn whether each scheduled job ran, was skipped or failed, and acceptance does not wait for a naturally occurring failure.
+
 | Acceptance | Objective | Statement |
 | --- | --- | --- |
 | AC-PR-1 | OBJ-PR-OWN | A complete sweep of open PRs on the managed repository leaves one live owning Workroom per PR, including a named owner and reason when a PR awaits authorization. Repeated and concurrent observations converge on the same custody. |
 | AC-PR-2 | OBJ-PR-REPAIR | A same-repository dependency PR with a reproducible source-policy failure is repaired and merged through the protected queue on the live install without a chat session or manual takeover. |
 | AC-PR-3 | OBJ-PR-REPAIR | A room remaining escalated across two sweeps has a recorded routeToHuman disposition. A cleared stop resumes on fresh evidence and an obsolete head cannot publish. |
 | AC-PR-4 | OBJ-PR-CLOSE | A merged PR records delivered custody. A closed-unmerged PR ends eligible PR-only custody as undelivered, preserves source and evidence, and lets an independently observed replacement proceed on its own identity. |
+| AC-PR-5 | OBJ-PR-PROVE | Every scheduled job in this flow writes a run record (run id, start, end, completed, skipped with reason, or failed with error). One read-only tool returns the runs for a job and time window, or an explicit "no record". Recording happens once in the jobs facade, which the existing direct-import guard makes the only way to register a job, so no job can skip it. A row is written when a run returns or throws; no row means the run did not finish or did not happen. Delivered by BI-DDA6E7A3. |
+| AC-PR-6 | OBJ-PR-PROVE | A synthetic red dependency PR in a nonproduction repository, or an equivalent fixture, exercises adoption, repair, queue and closeout on demand and reports a pass or a named failing step. AC-PR-2 and AC-PR-3 accept on this probe, with live observation of a real bot PR as confirming evidence only. |
+
+## Provability
+
+The first version assumed its scheduled jobs could be observed and that a real red bot PR would eventually arrive to prove them. Neither held. On 2026-11-28 nobody could say whether the 14:27 UTC reconcile tick ran, because the catalog stores schedules but no run rows. Acceptance had also waited weeks for an event that cannot be made to happen. Any design for behaviour that acts without a person needs a run record, a heartbeat that raises an owner when a job is silent for longer than twice its cadence (tracked separately, after run records land), and an on-demand probe.
 
 ## Custody and repair
 

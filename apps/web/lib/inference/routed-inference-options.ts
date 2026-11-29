@@ -1,3 +1,7 @@
+import type { ToolCallEntry } from "@/lib/routing/chat-message-types";
+import type { ResponseProducer } from "@/lib/routing/response-producer";
+import type { RouteDecision } from "@/lib/routing/types";
+import type { DowngradeCause } from "./downgrade-explanation";
 import type { ActivityContract } from "@/lib/routing/activity-contract";
 import type { GoldenTrianglePreference } from "@/lib/golden-triangle/types";
 import type { ModelClass } from "@/lib/routing/model-card-types";
@@ -10,6 +14,8 @@ import type {
 
 /** Caller-owned constraints and preferences for canonical routing plus dispatch. */
 export interface RouteAndCallOptions {
+  /** Server-resolved Workroom boundary for the screened dispatch payload. Never accepted from model tool input. */
+  workroomPayloadCeiling?: import("./data-screening/types").InferencePayloadSensitivity;
   /**
    * Exact spans of `systemPrompt` that are platform-authored INSTRUCTION rather
    * than the turn's data (BI-463BE12A / BI-9C14CB5D). Supplied by whoever knows
@@ -143,4 +149,49 @@ export interface RouteAndCallOptions {
   activityContract?: ActivityContract;
   agentDisplayName?: string;
   mcpSession?: import("@/lib/routing/adapter-types").AdapterMcpSession;
+}
+
+/** Unified inference result — flat token fields, V2 metadata included. */
+export interface RoutedInferenceResult {
+  responseProducer?: ResponseProducer;
+  providerId: string;
+  providerConnectionId?: string;
+  quotaScopeKey?: string;
+  modelId: string;
+  content: string;
+  toolCalls: ToolCallEntry[];
+  inputTokens: number;
+  outputTokens: number;
+  downgraded: boolean;
+  downgradeMessage: string | null;
+  /**
+   * WHY this turn left the preferred route: "provider-unavailable" = a real
+   * dispatch failed; "not-eligible" = ranking ruled every configured route out
+   * before dispatch and nothing was down. Owner-facing copy MUST branch on this
+   * rather than on `downgraded`, which conflated the two and let one reply
+   * assert both at once. See ./downgrade-explanation.ts (BI-F4D3B9E9d).
+   */
+  downgradeReason: "provider-unavailable" | "not-eligible" | null;
+  downgradeCause?: DowngradeCause | null;
+  /** True when tools were stripped due to capability degradation (local model). */
+  toolsStripped: boolean;
+  /**
+   * True when the provider stopped generation at the output-token ceiling
+   * (Anthropic max_tokens / OpenAI length / Gemini MAX_TOKENS / Responses
+   * incomplete). The agentic loop continues generation on a truncated turn
+   * rather than returning the partial as a final answer (BI-1D144CC1).
+   */
+  truncated?: boolean;
+  /** Responses API: the response ID for chaining subsequent calls. */
+  responseId?: string;
+  /** The V2 route decision that selected this endpoint (for audit/metadata). */
+  routeDecision: RouteDecision;
+  /** EP-INF-009d: Set when interactionMode is "background". Poll via pollAsyncOperation(). */
+  asyncOperationId?: string;
+  /** Opaque handle for the later actor/surface-authorized rehydration gate. */
+  rehydrationHandle?: string;
+  /** Resolved endpoint's context window (tokens) when known; null for local /
+   *  unknown. The agentic loop learns this from the first dispatch to size
+   *  compaction + the context-pressure gauge to the real window (BI-9679EB1A). */
+  resolvedMaxContextTokens?: number | null;
 }

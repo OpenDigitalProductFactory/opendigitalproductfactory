@@ -225,8 +225,6 @@ export function rescreenRoutedInferencePayload(
   },
 ) {
   const screenInput = { ...input, ...payload } satisfies ScreenInferencePayloadInput;
-  return {
-    screenInput,
-    receipt: screenInferencePayload(screenInput).receipt,
-  };
+  const { receipt, routeContext } = screenInferencePayload(screenInput);
+  return { screenInput, receipt, routeContext };
 }
