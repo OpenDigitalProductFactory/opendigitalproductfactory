@@ -1,3 +1,7 @@
+---
+status: active
+---
+
 # Tokenized cloud routing for coworker work
 
 Status: author-submitted canonical design candidate; independent approval,

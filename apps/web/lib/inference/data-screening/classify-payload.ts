@@ -181,10 +181,8 @@ const CLASS_RULES: readonly ClassRule[] = [
     confidence: "inferred",
     textPattern: {
       test(text: string) {
-        // Only a complete generic design question can qualify. Free-form
-        // clauses can carry personnel facts without amounts or possessives.
-        if (!EMPLOYEE_RECORD_VALUE_PATTERN.test(text)) return false;
-        return !GENERIC_EMPLOYMENT_DESIGN_REQUEST.test(text.trim());
+        return EMPLOYEE_RECORD_VALUE_PATTERN.test(text)
+          && !GENERIC_EMPLOYMENT_DESIGN_REQUEST.test(text.trim());
       },
     },
   },
