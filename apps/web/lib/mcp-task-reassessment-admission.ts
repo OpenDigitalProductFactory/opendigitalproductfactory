@@ -1,4 +1,4 @@
-import { validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { reassessmentRelationMatchesProof, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { prisma, type Prisma } from "@dpf/db";
@@ -53,8 +53,7 @@ function validatePacket(input: Pick<PresentReassessmentAdmissionInput, "parsed" 
     || originals.some(row => row.readback.replayAllowed !== false || row.readback.classification === "receipt-complete"
       || row.readback.binding?.requestDigest !== row.requestDigest || row.readback.binding.itemId !== binding.itemId || row.readback.binding.gate !== row.gate)
     || !equal(binding.artifactRef, original.readback.binding?.artifactRef) || relation.originalTaskRunId !== original.taskRunId || relation.originalRequestDigest !== original.requestDigest
-    || relation.authorizationItemId !== proof.authorizationItemId || relation.baselineId !== proof.baselineId || relation.policyDigest !== proof.policyDigest
-    || !equal(relation.authorityArtifact, proof.authorityArtifact)) return refuse("reassessment-policy-unproven");
+    || !reassessmentRelationMatchesProof(relation, proof)) return refuse("reassessment-policy-unproven");
   const key = hash({ itemId: binding.itemId, gate: binding.gate, artifactRef: binding.artifactRef, present: relation });
   if (parsed.idempotencyKey !== `review-reassessment-v1-${key}`) refuse("reassessment-packet-changed");
 }

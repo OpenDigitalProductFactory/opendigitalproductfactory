@@ -12,16 +12,34 @@ export type ReassessmentPolicy = ReassessmentPolicyCommon & (
   | { schemaVersion: 2; subjectItemId: "BI-348CC53B"; maxAssessments: 1 }
 );
 
-export type PresentReassessmentRelation = {
-  schemaVersion: 1; authorizationItemId: string; baselineId: string; policyDigest: string;
+type PresentReassessmentCommon = {
+  authorizationItemId: string; baselineId: string; policyDigest: string;
   originalTaskRunId: string; originalRequestDigest: string; predecessorTaskRunIds: string[];
-  authorityArtifact: { kind: "repo-blob-at-commit"; repositoryFullName: string; commitSha: string; path: string; providerBlobId: string };
 };
+export type PrivateReassessmentArtifact = { kind: "document-version"; versionId: string };
+export type PresentReassessmentRelation = PresentReassessmentCommon & (
+  | { schemaVersion: 1; authorityArtifact: { kind: "repo-blob-at-commit"; repositoryFullName: string; commitSha: string; path: string; providerBlobId: string } }
+  | { schemaVersion: 2; authorityArtifact: PrivateReassessmentArtifact; authorityArtifactDigest: string }
+);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 500 && v.trim() === v;
 const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 const keys = (v: Record<string, unknown>, expected: string[]) => Object.keys(v).length === expected.length && expected.every(k => Object.hasOwn(v, k));
 const unique = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= max && v.every(text) && new Set(v).size === v.length;
+
+export function parsePrivateReassessmentArtifact(v: unknown): PrivateReassessmentArtifact | null {
+  return object(v) && keys(v, ["kind", "versionId"]) && v.kind === "document-version" && text(v.versionId)
+    ? { kind: "document-version", versionId: v.versionId } : null;
+}
+
+export function reassessmentRelationMatchesProof(relation: PresentReassessmentRelation, proof: {
+  authorizationItemId: string; baselineId: string; policyDigest: string; policy: ReassessmentPolicy; artifactDigest: string;
+  authorityArtifact: PresentReassessmentRelation["authorityArtifact"];
+}): boolean {
+  return relation.authorizationItemId === proof.authorizationItemId && relation.baselineId === proof.baselineId
+    && relation.policyDigest === proof.policyDigest && canonicalJson(relation.authorityArtifact) === canonicalJson(proof.authorityArtifact)
+    && (relation.schemaVersion === 1 || proof.policy.schemaVersion === 2 && relation.authorityArtifactDigest === proof.artifactDigest);
+}
 
 /** JSON.parse accepts duplicate member names. Authority must not depend on
  * which duplicate a parser happens to retain, including escaped key names. */
@@ -57,12 +75,21 @@ export function validReassessmentPolicyShape(v: unknown): v is ReassessmentPolic
 /** All additive relation bytes survive request digest reconstruction. An older
  * decoder dropping this relation obtains a different digest and must refuse. */
 export function parsePresentReassessmentRelation(v: unknown): PresentReassessmentRelation | null {
-  if (!object(v) || !keys(v, ["schemaVersion", "authorizationItemId", "baselineId", "policyDigest", "originalTaskRunId", "originalRequestDigest", "predecessorTaskRunIds", "authorityArtifact"])
-    || v.schemaVersion !== 1 || !text(v.authorizationItemId) || !/^BI-[A-F0-9]{8}$/.test(v.authorizationItemId)
+  const commonKeys = ["schemaVersion", "authorizationItemId", "baselineId", "policyDigest", "originalTaskRunId", "originalRequestDigest", "predecessorTaskRunIds", "authorityArtifact"];
+  if (!object(v) || !(v.schemaVersion === 1 && keys(v, commonKeys) || v.schemaVersion === 2 && keys(v, [...commonKeys, "authorityArtifactDigest"]))
+    || !text(v.authorizationItemId) || !/^BI-[A-F0-9]{8}$/.test(v.authorizationItemId)
     || !text(v.baselineId) || !v.baselineId.startsWith("baseline-") || !digest(v.policyDigest) || !digest(v.originalRequestDigest)
     || !text(v.originalTaskRunId) || !v.originalTaskRunId.startsWith("TR-") || !unique(v.predecessorTaskRunIds, 100)
     || !v.predecessorTaskRunIds.includes(v.originalTaskRunId) || !v.predecessorTaskRunIds.every(id => id.startsWith("TR-"))) return null;
   const a = v.authorityArtifact;
+  // Rebuild both objects in the accepted field order after JSONB readback.
+  const common = { authorizationItemId: v.authorizationItemId, baselineId: v.baselineId, policyDigest: v.policyDigest,
+    originalTaskRunId: v.originalTaskRunId, originalRequestDigest: v.originalRequestDigest, predecessorTaskRunIds: [...v.predecessorTaskRunIds] };
+  if (v.schemaVersion === 2) {
+    const authorityArtifact = parsePrivateReassessmentArtifact(a);
+    return authorityArtifact && typeof v.authorityArtifactDigest === "string" && /^sha256:[a-f0-9]{64}$/.test(v.authorityArtifactDigest)
+      ? { schemaVersion: 2, ...common, authorityArtifact, authorityArtifactDigest: v.authorityArtifactDigest } : null;
+  }
   if (!object(a) || !keys(a, ["kind", "repositoryFullName", "commitSha", "path", "providerBlobId"])
     || a.kind !== "repo-blob-at-commit" || !text(a.repositoryFullName) || !/^[^/\s]+\/[^/\s]+$/.test(a.repositoryFullName)
     || typeof a.commitSha !== "string" || !/^[a-f0-9]{40}$/.test(a.commitSha)
@@ -71,9 +98,7 @@ export function parsePresentReassessmentRelation(v: unknown): PresentReassessmen
   // The accepted request digest uses the decoder's field order. JSONB may
   // reorder stored object keys, so reconstruct both objects rather than
   // returning the database representation with a different digest.
-  return { schemaVersion: 1, authorizationItemId: v.authorizationItemId, baselineId: v.baselineId,
-    policyDigest: v.policyDigest, originalTaskRunId: v.originalTaskRunId, originalRequestDigest: v.originalRequestDigest,
-    predecessorTaskRunIds: [...v.predecessorTaskRunIds], authorityArtifact: { kind: "repo-blob-at-commit",
+  return { schemaVersion: 1, ...common, authorityArtifact: { kind: "repo-blob-at-commit",
       repositoryFullName: a.repositoryFullName, commitSha: a.commitSha, path: a.path, providerBlobId: a.providerBlobId } };
 }
 

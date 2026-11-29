@@ -42,7 +42,8 @@ function fixture(persisted = false) {
     taskRun: { findUnique: vi.fn(async (): Promise<typeof task | null> => task) },
     coworkerActionEnvelope: { findMany: vi.fn(async (): Promise<Array<{ taskRunId: string | null }>> => []) },
     backlogItemActivity: { findMany: vi.fn(async (): Promise<Array<{ id: string; payload: Record<string, unknown> }>> => []) } };
-  const proof = { subjectRowId: "subject", authorizationRowId: "authorization", authorizationItemId: "BI-7906C73E", policy: { subjectItemId: "BI-285EF102" } };
+  const proof = { subjectRowId: "subject", authorizationRowId: "authorization", authorizationItemId: "BI-7906C73E",
+    baselineId: "baseline-fixture", policyDigest: "c".repeat(64), authorityArtifact: artifactRef, policy: { subjectItemId: "BI-285EF102" } };
   const context = { parsed: { agentId: "AGT-WS-REVIEW", authorityScope: [...scopes, "backlog-item:BI-285EF102",
     "tool:read_source_at_version", "tool:record_initiative_design_review"], initiativeReviewBinding: binding }, proof,
     originals: [{ taskRunId: "TR-original", requestDigest: "1".repeat(64) }, { taskRunId: "TR-original-approval", requestDigest: "2".repeat(64) }],
@@ -80,6 +81,25 @@ function exhaustedProgress(kind: "wait" | "escalation" = "wait") {
         action: "select-different-reviewer-provider", attempt: 3, observedAt: "2026-10-22T12:00:00.000Z" } };
 }
 describe("closed S5 authority allocation", () => {
+  it("refuses a different private version or digest before native authority can authorize an effect", async () => {
+    const f = fixture();
+    const authorityArtifact = { kind: "document-version", versionId: "synthetic-version" };
+    const digest = `sha256:${"d".repeat(64)}`;
+    const proof = { ...f.context.proof, authorityArtifact, artifactDigest: digest, policy: { ...f.context.proof.policy, schemaVersion: 2 } };
+    const binding = f.context.parsed.initiativeReviewBinding;
+    const privateRelation = { ...binding.presentReassessment, schemaVersion: 2, authorityArtifact, authorityArtifactDigest: digest };
+    const context = { ...f.context, proof, parsed: { ...f.context.parsed, initiativeReviewBinding: { ...binding, presentReassessment: privateRelation } } };
+    await expect(f.validate(f.tx as never, context as never)).resolves.toBeUndefined();
+    expect(mocks.policy).toHaveBeenCalledOnce();
+    for (const changed of [
+      { ...privateRelation, authorityArtifact: { ...authorityArtifact, versionId: "changed-version" } },
+      { ...privateRelation, authorityArtifactDigest: `sha256:${"f".repeat(64)}` },
+    ]) {
+      context.parsed.initiativeReviewBinding.presentReassessment = changed;
+      await expect(f.validate(f.tx as never, context as never)).rejects.toMatchObject({ code: "reassessment-authority-unproven" });
+    }
+    expect(mocks.policy).toHaveBeenCalledOnce();
+  });
   it("refuses a second accepted subject allocation on a different artifact", async () => {
     const f = freshLineageFixture();
     Object.assign(f.context.proof.policy, { schemaVersion: 2, maxAssessments: 1 });

@@ -7,6 +7,7 @@ import { expandGrants, isToolAllowedByGrants, persistedAgentToolGrants } from ".
 import { OAUTH_EXECUTION_AUTHORITY_SELECT, isCurrentOAuthExecutionAuthority } from "./auth/oauth-tokens";
 import { resolveAgentWorkroomAccess } from "./work-management/workroom-agent-access.server";
 import { revalidateApprovedReassessmentPolicy } from "./mcp-task-review-reassessment";
+import { reassessmentRelationMatchesProof } from "./mcp-task-reassessment-policy";
 import { readReassessmentBudgetConfiguration, checkReassessmentBudget } from "./inference/budget-gate";
 import { assertCurrentReassessmentContract } from "./mcp-task-reassessment-contract";
 import { parseTerminalWriterWait } from "./mcp-task-replay-projection";
@@ -58,7 +59,8 @@ export function createPresentReassessmentAuthority(input: {
   if (token.source !== "oauth" || token.capability !== "write" || !requestAuthority) refuse();
   return async (tx, context) => {
     const { parsed, proof, root } = context, binding = parsed.initiativeReviewBinding;
-    if (!binding?.workroomRef || binding.writerToolName !== "record_initiative_design_review"
+    if (!binding?.workroomRef || !binding.presentReassessment || !reassessmentRelationMatchesProof(binding.presentReassessment, proof)
+      || binding.writerToolName !== "record_initiative_design_review"
       || validateInitiativeReviewAuthorityScope(binding, parsed.authorityScope)) refuse();
     assertCurrentReassessmentContract(root?.compatibility ?? input.compatibility);
     if (root && !equal(root.compatibility, input.compatibility)) refuse("reassessment-compatibility-changed");

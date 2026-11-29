@@ -38,7 +38,8 @@ describe.skipIf(!url)("atomic production reassessment hooks on PostgreSQL", () =
   });
   function packet(gate: "design-spec" | "spec-approval", presentReassessment?: unknown, subject = "BI-285EF102") {
     const binding = parseInitiativeReviewBinding({ itemId: subject, gate, writerToolName: "record_initiative_design_review", expectedCurrentBaselineId: null,
-      artifactRef, workroomRef, ...(presentReassessment ? { presentReassessment } : {}) })!;
+      artifactRef, workroomRef, ...(presentReassessment ? { presentReassessment } : {}) });
+    if (!binding) throw new Error("Invalid synthetic review binding");
     const key = presentReassessment ? `review-reassessment-v1-${hash({ itemId: binding.itemId, gate, artifactRef, present: binding.presentReassessment })}` : `fixture-original-${gate}`;
     const parsed = parseRemoteTaskSubmitParams({ agentId: "reviewer", routeContext: "/build", title: "Synthetic exact assessment",
       objective: "Synthetic exact assessment only", prompt: "Synthetic exact assessment only", riskClass: "bounded-write", idempotencyKey: key,
@@ -70,7 +71,9 @@ describe.skipIf(!url)("atomic production reassessment hooks on PostgreSQL", () =
   }
   function inputFor(f: Awaited<ReturnType<typeof setup>>, taskRunId: string, gate: "design-spec" | "spec-approval" = "design-spec"): PresentReassessmentAdmissionInput {
     const original = f.originals.find(original => original.gate === gate)!;
-    const parsed = packet(gate, { schemaVersion: 1, authorizationItemId: f.proof.authorizationItemId, baselineId: f.proof.baselineId, policyDigest: f.proof.policyDigest,
+    const source = f.proof.authorityArtifact.kind === "document-version"
+      ? { schemaVersion: 2, authorityArtifactDigest: f.proof.artifactDigest } : { schemaVersion: 1 };
+    const parsed = packet(gate, { ...source, authorizationItemId: f.proof.authorizationItemId, baselineId: f.proof.baselineId, policyDigest: f.proof.policyDigest,
       originalTaskRunId: original.taskRunId, originalRequestDigest: original.requestDigest, predecessorTaskRunIds: [original.taskRunId], authorityArtifact: f.proof.authorityArtifact }, f.proof.policy.subjectItemId);
     const budget = reassessmentBudgetFixture(); budget.registryLimits.perTaskTokenLimit = 50_000; budget.executionConfigLimits.perTaskTokenLimit = 50_000; budget.configuredPerTaskLimit = 50_000;
     const { configurationDigest: _digest, ...unsigned } = budget; budget.configurationDigest = hash(unsigned);
@@ -170,13 +173,23 @@ describe.skipIf(!url)("atomic production reassessment hooks on PostgreSQL", () =
     expect(await fixture.db.taskRun.count()).toBe(3);
     expect(await fixture.db.toolExecution.count()).toBe(0);
   });
-  it("conserves S5 total one across concurrent keys and terminal outcomes", async () => {
-    const f = await setup(true), left = inputFor(f, "TR-S5-left", "spec-approval"), right = inputFor(f, "TR-S5-right", "spec-approval");
-    right.parsed = { ...right.parsed, title: "Different accepted request" };
+  it("conserves S5 total one across concurrent private/repository policies and terminal outcomes", async () => {
+    const f = await setup(true), left = inputFor(f, "TR-S5-left", "spec-approval");
+    const privateProof = { ...f.proof, baselineId: "baseline-private",
+      authorityArtifact: { kind: "document-version" as const, versionId: "synthetic-private-version" } };
+    const right = inputFor({ ...f, proof: privateProof }, "TR-S5-right", "spec-approval");
+    right.parsed = { ...right.parsed, agentId: "different-fixture-reviewer", title: "Different accepted request" };
+    const budget = right.candidate.budgetConfiguration;
+    budget.agentId = right.parsed.agentId;
+    budget.registryAgentId = right.parsed.agentId;
+    budget.registryAgentName = right.parsed.agentId;
+    const { configurationDigest: _digest, ...unsigned } = budget;
+    budget.configurationDigest = hash(unsigned);
     const results = await Promise.allSettled([admit(left), admit(right)]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     const winner = results[0]!.status === "fulfilled" ? left : right;
     const loser = winner === left ? right : left;
+    await expect(admit(winner)).rejects.toMatchObject({ code: "reassessment-existing-assessment", taskRunId: winner.taskRunId });
     for (const status of ["working", "failed", "canceled", "input-required"] as const) {
       await fixture.db.taskRun.update({ where: { taskRunId: winner.taskRunId }, data: { status } });
       await expect(admit(loser)).rejects.toMatchObject({ code: "reassessment-allocation-limit-exhausted" });
@@ -184,6 +197,8 @@ describe.skipIf(!url)("atomic production reassessment hooks on PostgreSQL", () =
     expect(await fixture.db.taskRun.count()).toBe(2);
     expect(await fixture.db.taskArtifact.count()).toBe(1);
     expect(await fixture.db.toolExecution.count()).toBe(0);
+    const original = await fixture.db.taskRun.findUniqueOrThrow({ where: { taskRunId: f.originals[0]!.taskRunId } });
+    expect(original.progressPayload).toEqual(progress);
   });
   it.each(["TaskArtifact", "TaskMessage"])("rolls back every allocation byte when %s persistence fails", async table => {
     const f = await setup();

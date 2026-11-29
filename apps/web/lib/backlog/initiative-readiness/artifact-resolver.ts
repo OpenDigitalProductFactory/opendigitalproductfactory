@@ -103,7 +103,7 @@ export function initiativeTextFromBuildValue(value: unknown): string | null {
   return renderBuildPlanText(value) ?? renderBuildDesignText(value);
 }
 
-function externalLocatorMatchesSubject(locator: unknown, subject: InitiativeSubject): boolean {
+export function externalLocatorMatchesSubject(locator: unknown, subject: InitiativeSubject): boolean {
   if (!locator || typeof locator !== "object" || Array.isArray(locator)) return false;
   const value = locator as Record<string, unknown>;
   const linked = value.subject;

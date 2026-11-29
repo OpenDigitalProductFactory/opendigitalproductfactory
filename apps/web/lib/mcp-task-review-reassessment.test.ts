@@ -59,3 +59,70 @@ describe("current retained independent policy source", () => {
       .rejects.toThrow(/reassessment-policy-unproven/);
   });
 });
+
+function privateFixture() {
+  const f = fixture();
+  const privatePolicy = { ...policy, schemaVersion: 2, subjectItemId: "BI-348CC53B", maxAssessments: 1,
+    requirements: [policy.requirements[1]] };
+  const content = Buffer.from(`\`\`\`review-reassessment-policy-v2\n${JSON.stringify(privatePolicy)}\n\`\`\`\n`);
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const ref = { kind: "document-version", versionId: "fixture-version" };
+  Object.assign(f.baseline, { artifactRef: ref, artifactDigest: `sha256:${sha256}` });
+  Object.assign(f.receipt, { artifactRef: ref, artifactDigest: `sha256:${sha256}` });
+  const blob = { id: "private-blob", sha256, sizeBytes: content.length, storageKey: "private-content-addressed" };
+  const pin = { sourceKind: "document_version", documentVersionId: ref.versionId, documentBlobId: blob.id,
+    artifactLocator: ref, artifactDigest: `sha256:${sha256}`, documentBlob: blob };
+  const document = { currentVersionId: ref.versionId, archivedAt: null, organizationId: "platform", documentKind: "initiative-design",
+    externalLocator: { kind: "initiative-subject", subject: { kind: "backlog-item", id: input.authorizationItemId } },
+    accessScope: "restricted", ownerPrincipalId: "owner-row", createdByPrincipalId: "author-row", accessGrants: [] };
+  const version = { id: ref.versionId, contentSha256: sha256, contentBlobId: blob.id,
+    createdByPrincipal: { principalId: "author" }, document };
+  const db = { ...f.db, initiativeArtifactRetentionPin: { findUnique: vi.fn(async () => pin) },
+    backlogItem: { findUnique: vi.fn(async ({ where }: { where: { itemId: string } }) => ({
+      id: where.itemId === input.authorizationItemId ? "authorization" : "subject", itemId: where.itemId, organizationId: "platform",
+    })) },
+    documentVersion: { findUnique: vi.fn(async () => version) },
+    principalAlias: { findFirst: vi.fn(async () => ({ principal: { id: "owner-row" } })),
+      findMany: vi.fn(async () => [{ aliasValue: "author" }]) },
+  };
+  return { ...f, db, ref, pin, version, document, privatePolicy, readBlob: vi.fn(async () => content) };
+}
+
+describe("current retained private version", () => {
+  const privateInput = { ...input, subjectItemId: "BI-348CC53B" };
+  it("proves the approved exact bytes and revalidates the current private version without blob I/O", async () => {
+    const f = privateFixture();
+    const result = await readApprovedReassessmentPolicy(privateInput, { database: f.db as never, readBlob: f.readBlob });
+    expect(result).toMatchObject({ authorityArtifact: f.ref, artifactDigest: f.pin.artifactDigest, policy: f.privatePolicy });
+    await revalidateApprovedReassessmentPolicy(f.db as never, result, privateInput.userId);
+    expect(f.readBlob).toHaveBeenCalledOnce();
+    f.document.currentVersionId = "new-version-same-bytes";
+    await expect(revalidateApprovedReassessmentPolicy(f.db as never, result, privateInput.userId)).rejects.toThrow("reassessment-policy-unproven");
+  });
+  it.each([
+    ["pin-kind", f => { f.pin.sourceKind = "repository_blob_archive"; }],
+    ["pin-version", f => { f.pin.documentVersionId = "other-version"; }],
+    ["pin-blob", f => { f.pin.documentBlobId = "other-blob"; }],
+    ["receipt-digest", f => { f.receipt.artifactDigest = `sha256:${"a".repeat(64)}`; }],
+    ["receipt-organization", f => { f.receipt.authoritySnapshot.organizationId = "different-organization"; }],
+    ["organization", f => { f.document.organizationId = "different-organization"; }],
+    ["document-subject", f => { f.document.externalLocator.subject.id = "BI-00000000"; }],
+    ["public-scope", f => { f.document.accessScope = "organization"; }],
+    ["actor", f => { f.db.principalAlias.findFirst.mockResolvedValue({ principal: { id: "different-row" } }); }],
+    ["self-review", f => { f.receipt.reviewerPrincipalId = "author"; }],
+    ["self-review-agent", f => { f.receipt.reviewerAgentId = "author"; }],
+  ] satisfies Array<[string, (f: ReturnType<typeof privateFixture>) => void]>)("refuses %s before reading private bytes", async (_name, modify) => {
+    const f = privateFixture();
+    modify(f);
+    await expect(readApprovedReassessmentPolicy(privateInput, { database: f.db as never, readBlob: f.readBlob }))
+      .rejects.toThrow("reassessment-policy-unproven");
+    expect(f.readBlob).not.toHaveBeenCalled();
+  });
+  it("refuses changed retained bytes", async () => {
+    const f = privateFixture();
+    f.readBlob.mockResolvedValue(Buffer.from("changed"));
+    await expect(readApprovedReassessmentPolicy(privateInput, { database: f.db as never, readBlob: f.readBlob }))
+      .rejects.toThrow("reassessment-policy-unproven");
+    expect(f.readBlob).toHaveBeenCalledOnce();
+  });
+});

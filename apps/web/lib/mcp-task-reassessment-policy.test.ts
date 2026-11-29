@@ -112,7 +112,27 @@ describe("server-issued present relation decoder", () => {
   });
 });
 
-function reviewRequest(presentReassessment?: typeof relation) {
+describe("private present relation decoder", () => {
+  const privateRelation = { ...relation, schemaVersion: 2, authorityArtifact: { kind: "document-version", versionId: "fixture-version" },
+    authorityArtifactDigest: `sha256:${"e".repeat(64)}` };
+  it("round-trips the private variant and its exact raw digest through persisted requests", () => {
+    expect(JSON.stringify(parsePresentReassessmentRelation(privateRelation))).toBe(JSON.stringify(privateRelation));
+    const issued = reviewRequest(privateRelation);
+    const decoded = parseRemoteTaskSubmitParams(reorderObjectKeys(issued));
+    if (typeof decoded === "string") throw new Error(decoded);
+    expect(decoded.initiativeReviewBinding?.presentReassessment).toEqual(privateRelation);
+    expect(remoteTaskRequestDigest(decoded)).toBe(remoteTaskRequestDigest(issued));
+  });
+  it.each([
+    { ...privateRelation, schemaVersion: 1 },
+    { ...relation, schemaVersion: 2, authorityArtifactDigest: privateRelation.authorityArtifactDigest },
+    { ...privateRelation, authorityArtifactDigest: undefined },
+    { ...privateRelation, authorityArtifactDigest: digest },
+    { ...privateRelation, authorityArtifact: { ...privateRelation.authorityArtifact, url: "https://example.test" } },
+  ])("refuses mixed or incomplete private proof", value => expect(parsePresentReassessmentRelation(value)).toBeNull());
+});
+
+function reviewRequest(presentReassessment?: { [key: string]: unknown }) {
   const parsed = parseRemoteTaskSubmitParams({ agentId: "fixture-reviewer", routeContext: "/build", title: "Exact review",
     objective: "Review immutable artifact", prompt: "Read then review", idempotencyKey: "fixture-original", riskClass: "bounded-write",
     threadId: null, collaborationKind: "handoff", authorityScope: ["backlog-item:BI-285EF102", "tool:read_source_at_version", "tool:record_initiative_design_review"],
