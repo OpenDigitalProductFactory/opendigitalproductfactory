@@ -8,6 +8,7 @@ import {
   requestDeviceCode,
 } from "@/lib/build/github-oauth";
 import { validateGitHubToken } from "@/lib/actions/platform-dev-config";
+import { revalidateContributionSetup } from "@/lib/actions/shared/revalidate-contribution-setup";
 import { encryptSecret } from "@/lib/credential-crypto";
 import {
   DEVICE_FLOW_PURPOSE_DB,
@@ -211,6 +212,7 @@ export async function pollDeviceFlow(sessionId: string): Promise<PollActionResul
     data: { consumed: true },
   });
   if (providerId !== "hive-contribution") invalidateManagedRepositoryStatus();
+  revalidateContributionSetup();
 
   return { status: "success", username: validation.username ?? "unknown" };
 }
@@ -262,5 +264,6 @@ export async function disconnectGitHub(): Promise<{ success: boolean; error?: st
     },
   });
 
+  revalidateContributionSetup();
   return { success: true };
 }

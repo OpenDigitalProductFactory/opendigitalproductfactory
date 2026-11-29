@@ -12,6 +12,7 @@ vi.mock("@/lib/forge/managed-repository-access", async (importOriginal) => ({
 }));
 
 import { prisma } from "@dpf/db";
+import { revalidatePath } from "next/cache";
 import { requireCapability } from "@/lib/actions/shared/guards";
 import { invalidateManagedRepositoryStatus, loadManagedRepositoryStatus } from "@/lib/forge/managed-repository-access";
 import { checkManagedRepository, saveManagedRepository } from "./managed-repository";
@@ -47,6 +48,7 @@ describe("saveManagedRepository", () => {
     const call = vi.mocked(prisma.platformDevConfig.upsert).mock.calls[0]![0];
     expect(call.create).not.toHaveProperty("configuredById");
     expect(invalidateManagedRepositoryStatus).toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/workspace/inbox");
   });
 });
 
@@ -56,11 +58,14 @@ describe("checkManagedRepository", () => {
     vi.mocked(loadManagedRepositoryStatus).mockResolvedValueOnce(view);
     expect(await checkManagedRepository()).toEqual({ ok: true, data: view });
     expect(loadManagedRepositoryStatus).toHaveBeenCalledWith(prisma, { force: true });
+    expect(revalidatePath).toHaveBeenCalledWith("/workspace/inbox");
+    expect(revalidatePath).toHaveBeenCalledWith("/workspace");
   });
 
   it("is gated by manage_platform", async () => {
     vi.mocked(requireCapability).mockRejectedValueOnce(new Error("Unauthorized"));
     expect(await checkManagedRepository()).toEqual({ ok: false, error: "Unauthorized" });
     expect(loadManagedRepositoryStatus).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });

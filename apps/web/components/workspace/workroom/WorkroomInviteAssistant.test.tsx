@@ -15,7 +15,7 @@ it("shows the existing contributor choice without downgrading on reopen", async 
 });
 it("loads approved choices on demand and saves only the selected room", async () => {
   m.choices.mockResolvedValue({ ok: true, data: [{ agentId: "codex", name: "Codex" }] });
-  m.save.mockResolvedValue({ ok: true });
+  m.save.mockResolvedValue({ ok: true, data: { agentId: "codex", role: "contributor", effectiveAdmission: "available" } });
   render(<WorkroomInviteAssistant workroomId="room-one" />);
   expect(m.choices).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Assistant access"));
@@ -24,7 +24,17 @@ it("loads approved choices on demand and saves only the selected room", async ()
   fireEvent.change(screen.getByLabelText("Access"), { target: { value: "contributor" } });
   fireEvent.submit(screen.getByText("Save room access").closest("form")!);
   await waitFor(() => expect(m.save).toHaveBeenCalledWith({ workroomId: "room-one", agentId: "codex", role: "contributor" }));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("without signing in again"));
+  await screen.findByText("The assistant can use this room access.");
+});
+it("does not tell the owner to continue when the saved role is still blocked", async () => {
+  m.choices.mockResolvedValue({ ok: true, data: [{ agentId: "codex", name: "Codex", role: "contributor" }] });
+  m.save.mockResolvedValue({ ok: true, data: { agentId: "codex", role: "contributor", effectiveAdmission: "blocked" } });
+  render(<WorkroomInviteAssistant workroomId="room-one" />);
+  fireEvent.click(screen.getByText("Assistant access"));
+  await screen.findByLabelText("Access");
+  fireEvent.click(screen.getByText("Save room access"));
+  await screen.findByText("Role saved, but access is still blocked. Review the room’s access policy.");
+  expect(screen.getByRole("status").textContent).not.toContain("Continue");
 });
 it("explains denied or unavailable setup without asking for repeated authentication", async () => {
   m.choices.mockResolvedValue({ ok: false, error: "Only the room owner can invite an assistant." });

@@ -35,8 +35,12 @@ function AssistantAccess({ workroomId }: { workroomId: string }) {
     try {
       const result = await saveWorkroomAssistantInvitation({ workroomId, agentId, role });
       if (!result.ok) { setMessage(result.error); return; }
-      setChoices((current) => current?.map((choice) => choice.agentId === agentId ? { ...choice, role } : choice) ?? null);
-      setMessage("Saved for this room. Continue without signing in again."); router.refresh();
+      const saved = result.data;
+      setChoices((current) => current?.map((choice) => choice.agentId === saved.agentId ? { ...choice, role: saved.role } : choice) ?? null);
+      setMessage(saved.effectiveAdmission === "available"
+        ? "The assistant can use this room access."
+        : "Role saved, but access is still blocked. Review the room’s access policy.");
+      router.refresh();
     } catch { setMessage("Access was not saved. Try again."); }
     finally { setBusy(false); }
   }
@@ -44,7 +48,7 @@ function AssistantAccess({ workroomId }: { workroomId: string }) {
     <Button variant="secondary" disabled={busy} aria-expanded={open} aria-controls={id} onClick={show}>Assistant access</Button>
     {open ? <div id={id} className="mt-3 space-y-3" aria-busy={busy}>
       {choices?.length ? <form onSubmit={save} className="space-y-3">
-        <p className="text-sm text-[var(--dpf-muted)]">Applies to this room. Your permissions and data access still apply.</p>
+        <p className="text-sm text-[var(--dpf-muted)]">Your permissions still apply.</p>
         <SelectField name={`${id}-assistant`} label="Assistant" value={agentId} disabled={busy} onValueChange={(value) => { setAgentId(value); setRole(choices.find((choice) => choice.agentId === value)?.role ?? "observer"); setMessage(""); }}
           options={choices.map((choice) => ({ value: choice.agentId,
             label: choices.filter((other) => other.name === choice.name).length > 1 ? `${choice.name} (${choice.agentId})` : choice.name }))} />
