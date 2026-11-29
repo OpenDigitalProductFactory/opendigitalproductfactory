@@ -1,5 +1,6 @@
 import { cron } from "@/lib/jobs/triggers";
 import { jobs } from "@/lib/jobs";
+import type { PrDeliveryCaseOutcome } from "@/lib/jobs/run-history";
 import { gateAtEntry } from "../quiescence-gates";
 import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
@@ -9,6 +10,16 @@ import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "@/lib/build/pr-ci-
 import { isRecord } from "@/lib/shared/coerce";
 
 export const BUILD_PR_DELIVERY_RECONCILE_CRON = "2,7,12,17,22,27,32,37,42,47,52,57 * * * *";
+
+const FOLLOW_THROUGH_HOLD_ACTIONS = {
+  "repair-identity-unavailable": "workroom-coordinator-confirm-eligible-repair-identity",
+  "repair-identity-refused": "workroom-coordinator-resolve-authorization-refusal",
+  "repair-propose": "workroom-owner-decide-staged-repair",
+  "repair-budget-exhausted": "process-overseer-resolve-exhausted-repair-budget",
+  "unclassified-check-failure": "process-overseer-classify-failing-check",
+  "infrastructure-not-rerunnable": "platform-operator-restore-infrastructure-check",
+  "infrastructure-persists": "platform-operator-resolve-persistent-infrastructure-failure",
+} as const;
 
 const PR_DELIVERY_CLOSEOUT_ACTOR = {
   userId: "system:build-pr-delivery-reconcile",
@@ -117,6 +128,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   actuated: number;
   escalated: number;
   compareAndSwapLost: number;
+  caseOutcomes?: PrDeliveryCaseOutcome[];
 }> {
   const { prisma } = await import("@dpf/db");
   const {
@@ -170,6 +182,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   let actuated = 0;
   let escalated = 0;
   let compareAndSwapLost = 0;
+  const caseOutcomes = new Map<string, PrDeliveryCaseOutcome>();
 
   for (const capsule of capsules) {
     const prNumber = capsule.pullRequestNumber;
@@ -351,6 +364,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       // authority unless quiet or advise-only. Other rooms keep their posture.
       const repairAuthority = (capsule.featureBuildId || prCustodyEligible) && posture.authority !== "record"
         ? "dispatch" : posture.authority;
+      const repairReceipt: { ref?: string } = {};
       const outcome = await executeBuildPrDeliveryAction({
         state,
         observation,
@@ -442,6 +456,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                     authorType: custody?.authorType ?? null,
                     packet,
                     github: { owner, repo, token },
+                    onAcceptedReceipt: (ref) => { repairReceipt.ref = ref; },
                   });
                 },
               }
@@ -502,6 +517,54 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       if (saved.count === 0) {
         compareAndSwapLost += 1;
         continue;
+      }
+
+      const exactOpen = observation.state === "OPEN" && !observation.merged && headSha
+        && headSha === outcome.state.lastObservedHeadSha && observation.number === prNumber && observation.url === prUrl;
+      if (exactOpen) {
+        const subject = { repository, prNumber, headSha };
+        const hold = outcome.state.queueHold ?? outcome.state.conversationHold;
+        const custodyMatches = custody?.headSha === headSha && custody.repositoryFullName === repository
+          && custody.prNumber === prNumber && custody.prUrl === prUrl;
+        const custodyPayload = isRecord(capsule.workspaceState) && isRecord(capsule.workspaceState.prCustody)
+          ? capsule.workspaceState.prCustody : null;
+        const custodyHold = custodyPayload && isRecord(custodyPayload.hold) ? custodyPayload.hold : null;
+        const key = `${repository.toLowerCase()}:${prNumber}:${headSha.toLowerCase()}`;
+        let outcomeReceipt: PrDeliveryCaseOutcome = { ...subject, kind: "unknown", reason: "no-case-disposition" };
+        if (repairReceipt.ref && outcome.followThrough.kind === "repair"
+          && outcome.followThrough.mode === "dispatch" && outcome.followThrough.headSha === headSha) {
+          outcomeReceipt = { ...subject, kind: "repair-accepted", receiptRef: repairReceipt.ref };
+        } else if (hold?.headSha === headSha) {
+          outcomeReceipt = {
+            ...subject, kind: "held", reason: hold.reason,
+            accountableAction: hold.owner === "hosted-ci-owner" ? "hosted-ci-owner-resolve-queue-failure" : "workroom-owner-resolve-hold",
+            recheck: "next-delivery-reconcile",
+          };
+        } else if (custodyMatches && custody.recoveryReason && !outcome.actuated
+          && custodyHold?.role === "pull-request-flow coordinator" && custodyHold.nextCheck === "next-complete-pr-inventory-sweep"
+          && custodyHold.principalId != null && custody.recoveryReason !== "fork-pull-request" && !custody.isDraft) {
+          outcomeReceipt = {
+            ...subject, kind: "held", reason: custody.recoveryReason,
+            accountableAction: "pull-request-flow-coordinator-resolve-custody-hold", recheck: custodyHold.nextCheck,
+          };
+        } else if (custodyMatches && custody.mode === "observe-only" && custody.recoveryReason && !outcome.actuated) {
+          outcomeReceipt = { ...subject, kind: "observation-only", reason: custody.recoveryReason };
+        } else if (outcome.followThrough.kind !== "none" && outcome.state.followThrough.hold === "awaiting-person"
+          && outcome.state.followThrough.judgedHeadSha === headSha) {
+          const namedHold = Object.entries(FOLLOW_THROUGH_HOLD_ACTIONS).find(([reason]) =>
+            outcome.state.followThrough.attentionKey === `follow-through:${reason}:${headSha}`);
+          if (namedHold) {
+            const [reason, accountableAction] = namedHold;
+            outcomeReceipt = {
+              ...subject, kind: "held", reason, accountableAction,
+              recheck: reason === "repair-identity-unavailable" ? "next-delivery-reconcile" : "owner-action-or-new-head",
+            };
+          }
+        }
+        const previous = caseOutcomes.get(key);
+        if (!previous || previous.kind === "unknown" || outcomeReceipt.kind === "repair-accepted") {
+          caseOutcomes.set(key, outcomeReceipt);
+        }
       }
 
       if (closeoutPlan.kind === "close") {
@@ -665,7 +728,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     }
   }
 
-  return { observed, actuated, escalated, compareAndSwapLost };
+  return { observed, actuated, escalated, compareAndSwapLost, ...(caseOutcomes.size ? { caseOutcomes: [...caseOutcomes.values()] } : {}) };
 }
 
 export const buildPrDeliveryReconcile = jobs.createFunction(

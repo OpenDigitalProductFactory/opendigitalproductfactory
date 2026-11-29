@@ -741,6 +741,90 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
+  it("returns an exact-head observation-only outcome for the scheduled run to retain", async () => {
+    mocks.findMany.mockResolvedValue([custodyRoom({
+      executorKind: "human",
+      scopeClaims: [{ workroomPosture: { proactivityLevel: "balanced", actionBoundary: "advise" }, recordedAt: "2026-11-24T00:00:00Z" }],
+      workspaceState: prCustody({ mode: "observe-only", recoveryReason: "fork-pull-request", headRepositoryFullName: "fork/r" }),
+    })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+
+    const result = await runBuildPrDeliveryReconcile();
+
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ caseOutcomes: [{
+      repository: "o/r", prNumber: 7184, headSha: "sha1", kind: "observation-only", reason: "fork-pull-request",
+    }] });
+  });
+
+  it.each([1, 0])("publishes a repair receipt only after the exact room write succeeds (count %i)", async (count) => {
+    mocks.findMany.mockResolvedValue([custodyRoom()]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.updateMany.mockResolvedValue({ count });
+    mocks.dispatchWorkroom.mockImplementationOnce(async ({ onAcceptedReceipt }) => {
+      onAcceptedReceipt("activity-42");
+      return "dispatched";
+    });
+
+    const result = await runBuildPrDeliveryReconcile();
+
+    expect(mocks.dispatchWorkroom).toHaveBeenCalledTimes(1);
+    expect(result.caseOutcomes).toEqual(count === 1 ? [{
+      repository: "o/r", prNumber: 7184, headSha: "sha1", kind: "repair-accepted", receiptRef: "activity-42",
+    }] : undefined);
+  });
+
+  it.each(["sha1", "old-head"])("only projects a custody hold for its own head (%s)", async (custodyHead) => {
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: prCustody({
+      headSha: custodyHead, mode: "observe-only", recoveryReason: "accountable-owner-not-admitted",
+      hold: { principalId: "prin-coordinator", role: "pull-request-flow coordinator", nextCheck: "next-complete-pr-inventory-sweep" },
+    }) })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+
+    const result = await runBuildPrDeliveryReconcile();
+
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(result.caseOutcomes).toEqual([{
+      repository: "o/r", prNumber: 7184, headSha: "sha1",
+      ...(custodyHead === "sha1" ? {
+        kind: "held", reason: "accountable-owner-not-admitted",
+        accountableAction: "pull-request-flow-coordinator-resolve-custody-hold", recheck: "next-complete-pr-inventory-sweep",
+      } : {
+        kind: "held", reason: "repair-propose",
+        accountableAction: "workroom-owner-decide-staged-repair", recheck: "owner-action-or-new-head",
+      }),
+    }]);
+  });
+
+  it("does not report an old custody hold when the current head has no repair disposition", async () => {
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: prCustody({
+      headSha: "old-head", mode: "observe-only", recoveryReason: "accountable-owner-not-admitted",
+      hold: { principalId: "prin-coordinator", role: "pull-request-flow coordinator", nextCheck: "next-complete-pr-inventory-sweep" },
+    }) })]);
+    mocks.observe.mockResolvedValue({ ...observation([]), number: 7184, url: PR_URL, headSha: "sha1" });
+
+    const result = await runBuildPrDeliveryReconcile();
+
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(result.caseOutcomes).toEqual([{
+      repository: "o/r", prNumber: 7184, headSha: "sha1", kind: "unknown", reason: "no-case-disposition",
+    }]);
+  });
+
+  it("reports the actionable same-head hold when repair identity is unavailable", async () => {
+    mocks.findMany.mockResolvedValue([custodyRoom()]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.dispatchWorkroom.mockResolvedValueOnce("repair-identity-unavailable");
+
+    const result = await runBuildPrDeliveryReconcile();
+
+    expect(result.caseOutcomes).toEqual([{
+      repository: "o/r", prNumber: 7184, headSha: "sha1", kind: "held",
+      reason: "repair-identity-unavailable", accountableAction: "workroom-coordinator-confirm-eligible-repair-identity",
+      recheck: "next-delivery-reconcile",
+    }]);
+  });
+
   it("follows a newly pushed repair head without transferring old enqueue authority", async () => {
     mocks.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: { enablePullRequestAutoMerge: { pullRequest: { number: 7184 } } } }) });
     const repairing = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl: PR_URL });

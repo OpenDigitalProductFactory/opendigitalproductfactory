@@ -10,6 +10,7 @@
  */
 
 import { getErrorMessage } from "@/lib/shared/get-error-message";
+import { readPrDeliveryCaseOutcomes, type JobRunView } from "./run-history";
 
 export const RUN_RECORD_RETENTION_DAYS = 30;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -24,6 +25,7 @@ export interface RunRecordInput {
   outcome: RunOutcome;
   detail?: string | null;
   attempt?: number;
+  caseOutcomes?: JobRunView["caseOutcomes"];
 }
 
 export async function recordJobRun(input: RunRecordInput): Promise<void> {
@@ -43,7 +45,9 @@ export async function recordJobRun(input: RunRecordInput): Promise<void> {
       status: failed ? ("failed" as const) : ("completed" as const),
       attempt,
       finishedAt: now,
-      output: input.outcome === "skipped" ? { skipped: true, reason: input.detail ?? null } : undefined,
+      output: input.outcome === "skipped" ? { skipped: true, reason: input.detail ?? null }
+        : input.outcome === "completed" && input.functionKey === "build/pr-delivery-reconcile" && input.caseOutcomes
+          ? { caseOutcomes: input.caseOutcomes } : undefined,
       error: failed ? (input.detail?.slice(0, 500) ?? null) : null,
     };
     await prisma.jobRun.upsert({
@@ -89,7 +93,15 @@ export function withRunRecord<TCtx extends RecordableCtx>(
     const attempt = typeof ctx?.attempt === "number" ? ctx.attempt : 0;
     try {
       const result = await handler(ctx);
-      if (eventId) await record({ functionKey, eventId, scheduledAt: ts, attempt, ...outcomeOfResult(result) });
+      if (eventId) {
+        const disposition = outcomeOfResult(result);
+        const caseOutcomes = disposition.outcome === "completed" && functionKey === "build/pr-delivery-reconcile"
+          ? readPrDeliveryCaseOutcomes(result) : undefined;
+        await record({
+          functionKey, eventId, scheduledAt: ts, attempt, ...disposition,
+          ...(caseOutcomes ? { caseOutcomes } : {}),
+        });
+      }
       return result;
     } catch (error) {
       // Engine control flow (a step pausing the run) is not a failure.

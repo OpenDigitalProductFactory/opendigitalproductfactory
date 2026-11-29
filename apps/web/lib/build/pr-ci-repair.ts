@@ -225,7 +225,7 @@ export type WorkroomPrCiRepairDeps = {
     roomId: string;
     summary: string;
     payload: Record<string, unknown>;
-  }): Promise<void>;
+  }): Promise<string | void>;
 };
 
 export type WorkroomPrCiRepairInput = {
@@ -241,6 +241,7 @@ export type WorkroomPrCiRepairInput = {
   authorType?: string | null;
   packet: PrRepairPacket;
   github?: PrCiRepairGithub;
+  onAcceptedReceipt?: (activityId: string) => void;
 };
 
 /**
@@ -374,7 +375,7 @@ export async function dispatchWorkroomPrCiRepair(
       : "unavailable";
   }
 
-  await deps.recordActivity({
+  const activityId = await deps.recordActivity({
     roomId: room.id,
     summary: `[dispatched head=${input.packet.headSha}] attempt ${input.packet.attempt} of ${input.packet.bound}: handed PR #${input.prNumber} (${names.join(", ")}) to the Workroom runtime.`,
     payload: {
@@ -394,6 +395,7 @@ export async function dispatchWorkroomPrCiRepair(
       } : {}),
     },
   });
+  if (activityId) input.onAcceptedReceipt?.(activityId);
   return "dispatched";
 }
 
@@ -486,14 +488,16 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
       return (await runtime()).turn({ capsuleId: input.capsuleId, prompt: input.prompt, steer: false });
     },
     async recordActivity(input) {
-      await (await db()).workroomActivity.create({
+      const activity = await (await db()).workroomActivity.create({
         data: {
           workCapsuleId: input.roomId,
           kind: "evidence",
           summary: input.summary.slice(0, 1000),
           payload: input.payload as import("@dpf/db").Prisma.InputJsonValue,
         },
-      }).catch(() => {});
+        select: { id: true },
+      }).catch(() => null);
+      return activity?.id;
     },
   };
 }
