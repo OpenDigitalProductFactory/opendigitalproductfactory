@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ current: vi.fn(), alias: vi.fn(), room: vi.fn(), bindings: vi.fn(), consent: vi.fn(), save: vi.fn(), audit: vi.fn(), tx: vi.fn() }));
+const m = vi.hoisted(() => ({ current: vi.fn(), alias: vi.fn(), agent: vi.fn(), room: vi.fn(), bindings: vi.fn(), consent: vi.fn(), save: vi.fn(), audit: vi.fn(), tx: vi.fn() }));
 vi.mock("@/lib/govern/current-user-context", () => ({ currentUserContext: m.current }));
 vi.mock("@/lib/auth/oauth-identity-binding", () => ({ resolveOAuthConsent: m.consent }));
 vi.mock("./room-participant-assignment.server", () => ({ persistWorkroomParticipantAssignment: m.save }));
 vi.mock("@dpf/db", () => { const db = {
-  principalAlias: { findFirst: m.alias }, workroom: { findUnique: m.room }, authorityBinding: { findMany: m.bindings }, authorizationDecisionLog: { create: m.audit },
+  principalAlias: { findFirst: m.alias }, agent: { findUnique: m.agent }, workroom: { findUnique: m.room }, authorityBinding: { findMany: m.bindings }, authorizationDecisionLog: { create: m.audit },
 }; return { prisma: { ...db, $transaction: (fn: (tx: unknown) => unknown, options: unknown) => { m.tx(options); return fn(db); } } }; });
 import { listWorkroomAssistantChoices, inviteWorkroomAssistant } from "./workroom-assistant-invitation";
 const human = { id: "human", principalId: "PRN-human", kind: "human", status: "active", sensitivityClearance: ["internal"] };
@@ -16,8 +16,36 @@ beforeEach(() => {
   vi.resetAllMocks();
   m.current.mockResolvedValue({ userId: "alice", isSuperuser: false });
   m.alias.mockImplementation(async ({ where }) => ({ principal: where.aliasType === "user" ? human : assistant }));
+  m.agent.mockResolvedValue({ status: "active", archived: false });
   m.room.mockResolvedValue(room()); m.bindings.mockResolvedValue([binding]);
-  m.consent.mockResolvedValue({ agentId: "codex" }); m.save.mockResolvedValue({ workroomId: "room-one", principalId: "assistant" });
+  m.consent.mockResolvedValue({ agentId: "codex" });
+  m.save.mockImplementation(async ({ roles }) => {
+    const current = await m.room.mock.results.at(-1)?.value;
+    m.room.mockResolvedValue({ ...current, participants: [
+      ...current.participants.filter((row: { principalId: string }) => row.principalId !== assistant.id),
+      { principalId: assistant.id, lifecycle: "active", roles },
+    ] });
+    return { workroomId: "room-one", principalId: assistant.id };
+  });
+});
+it("reports a saved contributor assignment as blocked when only the human may act", async () => {
+  m.room.mockResolvedValue({ ...room(), workItem: { evidence: [{ workroomPolicy: {
+    admittedPrincipalRefs: [human.principalId, assistant.principalId],
+    actionPrincipalRefs: [human.principalId],
+  } }] } });
+  await expect(inviteWorkroomAssistant("alice", input)).resolves.toMatchObject({ effectiveAdmission: "blocked" });
+  expect(m.save).toHaveBeenCalledOnce();
+  expect(m.audit).toHaveBeenCalledWith({ data: expect.objectContaining({
+    rationale: expect.objectContaining({ effectiveAdmission: "blocked" }),
+  }) });
+});
+it("confirms a read-only assignment without requiring case action access for the assistant", async () => {
+  m.room.mockResolvedValue({ ...room(), workItem: { evidence: [{ workroomPolicy: {
+    admittedPrincipalRefs: [human.principalId, assistant.principalId],
+    actionPrincipalRefs: [human.principalId],
+  } }] } });
+  await expect(inviteWorkroomAssistant("alice", { ...input, role: "observer" }))
+    .resolves.toMatchObject({ effectiveAdmission: "available" });
 });
 it("lists only the current human's still-authorized OAuth assistants", async () => {
   expect(await listWorkroomAssistantChoices("alice", "room-one")).toEqual([{ agentId: "codex", name: "Codex", role: null }]);
@@ -30,7 +58,9 @@ it("loads a contributor's current assignment instead of silently offering a down
   expect(await listWorkroomAssistantChoices("alice", "room-one")).toEqual([{ agentId: "codex", name: "Codex", role: "contributor" }]);
 });
 it("invites only the selected room with an atomic actor/before/after audit", async () => {
-  await expect(inviteWorkroomAssistant("alice", input)).resolves.toEqual({ agentId: "codex", role: "contributor" });
+  await expect(inviteWorkroomAssistant("alice", input)).resolves.toEqual({
+    agentId: "codex", role: "contributor", effectiveAdmission: "available",
+  });
   expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ workroomId: "room-one", principalRef: "PRN-assistant", roles: ["contributor"] }), expect.anything());
   expect(m.audit).toHaveBeenCalledWith({ data: expect.objectContaining({ actorRef: "alice", objectRef: "WC-ONE", agentContextRef: "codex", rationale: expect.objectContaining({ before: null, after: { lifecycle: "active", roles: ["contributor"] } }) }) });
   expect(m.tx).toHaveBeenCalledWith({ isolationLevel: "Serializable" });
@@ -50,7 +80,7 @@ it("does not let a non-owner or disabled human manage the room", async () => {
 it.each(["coordinator", "accountable"])("recognizes a current %s after ownership moved from historical holders", async (role) => {
   m.room.mockResolvedValue({ ...room(), requestedByPrincipalId: "legacy", createdByPrincipalId: "legacy", leaseHolderPrincipalId: "legacy",
     participants: [{ principalId: human.id, lifecycle: "active", roles: [role], principal: { kind: "human" } }] });
-  await expect(inviteWorkroomAssistant("alice", input)).resolves.toEqual({ agentId: "codex", role: "contributor" });
+  await expect(inviteWorkroomAssistant("alice", input)).resolves.toMatchObject({ effectiveAdmission: "available" });
 });
 it.each(["observer", "contributor"])("does not treat a current %s as owner despite historical ownership", async (role) => {
   m.room.mockResolvedValue({ ...room(), participants: [{ principalId: human.id, lifecycle: "active", roles: [role], principal: { kind: "human" } }] });
