@@ -1,7 +1,56 @@
 # Tokenized cloud routing for coworker work
 
-Status: draft; implementation and live validation not approved or complete.
+Status: author-submitted canonical design candidate; independent approval,
+implementation and live validation remain outstanding.
 Owner: BI-7903B3E2 / WC-6D8EAB3F.
+
+## Author disposition of IF-E9AB5D82B2B469BC
+
+The author selects this document as the single design candidate for this item,
+replacing its earlier exploratory draft status. This is an author submission,
+not a passing review or an approved scope baseline. The independent design-spec
+gate evaluates whether this is a complete canonical design; the subsequent
+spec-approval gate approves its scope and mints the baseline. Neither depends on
+the author claiming that approval already exists. The finding remains open until
+an eligible reviewer disposes it against this corrected immutable artifact.
+
+The decisions below bind the candidate: use existing classifier/PDP/PEP and
+recipient-authorized restoration; no new router, no unconditional cloud escape,
+no authority from request prose, no real-data pilot. AC-1 through AC-5 remain
+unchanged. Prior failed writes and the completed FAIL receipt are retained.
+
+## Concrete integration contract
+
+The first workflow is a private authenticated coworker drafting turn with one
+authorized synthetic account/contact subject. The server resolves the acting
+human and coworker from the authenticated invocation and resolves the subject
+from the authorized retrieval result. A subject-free arbitrary text turn cannot
+invent an account binding merely because it contains an email address.
+
+The input owner passes responseRehydration with that actor, coworker-assistance
+purpose, private-customer surface, subject and exact covered message paths.
+createRoutedInferenceScreen performs the existing authorized transform and
+re-screens its result; provider dispatch uses only that returned payload.
+The output owner invokes the existing response-rehydration PEP with fresh actor,
+subject access and policy-version evidence before rendering or retaining the
+restored reply. A changed recipient or policy, missing map or failed provider
+cannot restore. No plaintext or token map enters a route receipt. Streaming must
+buffer protected output until this response check; partial tokens are not
+rendered or restored incrementally. Follow-up history uses authorized restored
+text and receives a new screen rather than reusing a prior permit.
+
+Classifier repair must require evidence of an actual value/fact for the three
+generic design cases, while preserving genuine possessive employee facts,
+structured hints and mixed data. It must not exempt a request on the presence of
+words such as template or synthetic. Existing semantic-memory masking and all
+four routing constraints must use the same evidence distinction. Any broader
+policy change requires a separate scope decision.
+
+DPF2 EQ/ES supplies comparison cases, not runtime authority: its current contract
+describes synthetic outgoing/restore fixtures, versioned company rules and
+residue limitations; ES does not lower restricted data. No DPF2 fixture success
+is counted as DPF adapter acceptance. This pilot tests the DPF path above under
+its own PDP with synthetic data only.
 
 ## Objective and evidence
 
