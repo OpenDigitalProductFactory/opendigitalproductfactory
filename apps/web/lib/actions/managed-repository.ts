@@ -10,9 +10,8 @@
 // saves the repository and re-checks its status on request.
 
 import { prisma } from "@dpf/db";
-import { revalidatePath } from "next/cache";
-
 import { requireCapability } from "@/lib/actions/shared/guards";
+import { revalidateContributionSetup } from "@/lib/actions/shared/revalidate-contribution-setup";
 import {
   invalidateManagedRepositoryStatus,
   loadManagedRepositoryStatus,
@@ -21,7 +20,6 @@ import {
   type ManagedRepositoryStatusView,
 } from "@/lib/forge/managed-repository-access";
 import { err, ok, type ActionResult } from "@/lib/shared/action-result";
-import { ROUTES } from "@/lib/routes";
 
 async function authorize(): Promise<string | null> {
   try {
@@ -51,12 +49,14 @@ export async function saveManagedRepository(
     create: { id: "singleton", contributionMode: "private", upstreamRemoteUrl },
   });
   invalidateManagedRepositoryStatus();
-  revalidatePath(ROUTES.adminPlatformDevelopment);
+  revalidateContributionSetup();
   return ok({ fullName: repository.fullName });
 }
 
 /** Check the managed repository with the controller login now ("Check again"). */
 export async function checkManagedRepository(): Promise<ActionResult<ManagedRepositoryStatusView>> {
   if (!(await authorize())) return err("Unauthorized");
-  return ok(await loadManagedRepositoryStatus(prisma, { force: true }));
+  const view = await loadManagedRepositoryStatus(prisma, { force: true });
+  revalidateContributionSetup();
+  return ok(view);
 }

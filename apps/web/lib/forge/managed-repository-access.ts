@@ -10,6 +10,7 @@
 // The token never leaves this module's callers: no status, error or log line
 // carries the token, a prefix of it, or anything but scope names.
 
+import { createHash } from "node:crypto";
 import type { ForgeRepository } from "./types";
 import { parseGitHubRepositoryUrl } from "./github-adapter";
 
@@ -132,7 +133,7 @@ export function statusFromRepositoryResponse(response: GitHubRepoResponse): Mana
   return canTriage ? "connected" : "read-only";
 }
 
-type FetchLike = (input: string, init?: { headers?: Record<string, string> }) => Promise<{
+type FetchLike = (input: string, init?: { headers?: Record<string, string>; cache?: "no-store" }) => Promise<{
   status: number;
   headers: { get(name: string): string | null };
   json(): Promise<unknown>;
@@ -150,7 +151,7 @@ async function getRepository(
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetchImpl(
     `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}`,
-    { headers },
+    { headers, cache: "no-store" },
   );
   let body: unknown;
   try {
@@ -240,25 +241,12 @@ export type ManagedRepositoryDb = {
 
 type CacheEntry = { key: string; view: ManagedRepositoryStatusView; at: number };
 let statusCache: CacheEntry | null = null;
-let lastAnswered: { key: string; at: string } | null = null;
+let newestCheck = 0;
 
 /** Drop the cached status (after a login, logout or repository change). */
 export function invalidateManagedRepositoryStatus(): void {
   statusCache = null;
-}
-
-async function readControllerToken(db: ManagedRepositoryDb): Promise<string | null> {
-  const cred = await db.credentialEntry.findUnique({
-    where: { providerId: REPOSITORY_CONTROLLER_PROVIDER_ID },
-    select: { secretRef: true, status: true },
-  });
-  if (!cred || cred.status !== "active" || !cred.secretRef) return null;
-  try {
-    const { decryptSecret } = await import("@/lib/credential-crypto");
-    return cred.secretRef.startsWith("enc:") ? decryptSecret(cred.secretRef) : cred.secretRef;
-  } catch {
-    return null;
-  }
+  newestCheck += 1;
 }
 
 /**
@@ -271,31 +259,46 @@ export async function loadManagedRepositoryStatus(
   options: { force?: boolean; now?: Date; fetchImpl?: FetchLike } = {},
 ): Promise<ManagedRepositoryStatusView> {
   const now = options.now ?? new Date();
-  const cfg = await db.platformDevConfig.findUnique({ where: { id: "singleton" }, select: { upstreamRemoteUrl: true } });
+  const [cfg, credential] = await Promise.all([
+    db.platformDevConfig.findUnique({ where: { id: "singleton" }, select: { upstreamRemoteUrl: true } }),
+    db.credentialEntry.findUnique({
+      where: { providerId: REPOSITORY_CONTROLLER_PROVIDER_ID },
+      select: { secretRef: true, status: true },
+    }),
+  ]);
   const repository = parseManagedRepositoryInput(cfg?.upstreamRemoteUrl ?? null);
-  const token = await readControllerToken(db);
+  const unchecked = { repository, status: "not-connected" as const, checkedAt: now.toISOString(), lastAnsweredAt: null };
+  const secretRef = credential?.status === "active" ? credential.secretRef : null;
+  if (!repository || !secretRef) return unchecked;
 
-  if (!token) {
-    return { repository, status: "not-connected", checkedAt: now.toISOString(), lastAnsweredAt: null };
-  }
-  if (!repository) {
-    // A login with no repository to check is not a connection to anything.
-    return { repository: null, status: "not-connected", checkedAt: now.toISOString(), lastAnsweredAt: null };
+  // A different OAuth grant must not inherit an old check for the same repo,
+  // including when another server process wrote the credential.
+  const binding = createHash("sha256").update(secretRef).digest("hex");
+  const key = `${repository.fullName.toLowerCase()}:${binding}`;
+  const prior = statusCache?.key === key ? statusCache : null;
+  if (!options.force && prior && now.getTime() - prior.at < MANAGED_REPOSITORY_STATUS_TTL_MS) {
+    return prior.view;
   }
 
-  const key = repository.fullName.toLowerCase();
-  if (!options.force && statusCache && statusCache.key === key && now.getTime() - statusCache.at < MANAGED_REPOSITORY_STATUS_TTL_MS) {
-    return statusCache.view;
+  const check = ++newestCheck;
+  let token: string | null;
+  try {
+    const { decryptSecret } = await import("@/lib/credential-crypto");
+    token = secretRef.startsWith("enc:") ? decryptSecret(secretRef) : secretRef;
+  } catch {
+    return unchecked;
   }
+  if (!token) return unchecked;
 
   const status = await checkRepositoryAccess(repository, token, options.fetchImpl);
-  if (status !== "check-failed") lastAnswered = { key, at: now.toISOString() };
   const view: ManagedRepositoryStatusView = {
     repository,
     status,
     checkedAt: now.toISOString(),
-    lastAnsweredAt: lastAnswered?.key === key ? lastAnswered.at : null,
+    lastAnsweredAt: status === "check-failed" ? prior?.view.lastAnsweredAt ?? null : now.toISOString(),
   };
-  statusCache = { key, view, at: now.getTime() };
+  // A slower check must not overwrite a later explicit recheck or invalidation.
+  if (check === newestCheck) statusCache = { key, view, at: now.getTime() };
+  else if (statusCache?.key === key && statusCache !== prior) return statusCache.view;
   return view;
 }

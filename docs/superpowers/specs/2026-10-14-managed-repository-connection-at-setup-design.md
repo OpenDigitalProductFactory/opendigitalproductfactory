@@ -164,6 +164,38 @@ status is not **Connected** cannot be commissioned; the refusal names the status
 - Theme-aware tokens only; keyboard reachable; works at 375 px width; empty,
   error and expired states each say what to do next.
 
+### 4.1 Owner reminder follows verified access (BI-8E6EA8E9)
+
+The Workspace owner inbox is a shortcut to the Managed repository section, not
+a second setup surface. The operator should not have to distinguish two OAuth
+grants from generic “Connect” buttons. When no repository is saved, offer
+**Set repository**. When login is absent or expired, offer **Connect GitHub**.
+If GitHub reports insufficient permission, explain what access is needed.
+If a check is inconclusive, offer **Check access**, not another login.
+Keep the contribution decision and its login separate.
+
+Design grounding: extend §2’s device grant and explicit access readback, §3.4’s
+`loadManagedRepositoryStatus`, the contribution-setup attention source, and the
+existing Owner Decision and Managed Repository components. No new navigation,
+controls, data model, scopes, or manual dismissal; reuse the existing settings
+link, badge, and live status feedback. The owner-facing title describes the
+missing issue-intake task, while contribution-specific cards keep their own
+title and link.
+
+Ordered fix:
+1. Cover missing repository, missing controller login, insufficient access,
+   inconclusive checks, and verified access in projection tests. Assert that a
+   contribution-only login does not close the managed repository reminder.
+2. Bind reuse of checked access to the saved repository and controller
+   credential version. A prior in-flight check may not replace a more recent
+   cached verification for the same binding. Preserve current expiry and
+   provider-error distinctions; never project the credential.
+3. On a canonical settings mutation or explicit recheck, invalidate the
+   settings return and owner-attention route projections. Clear the reminder
+   when the shared status is Connected, without a local “done” flag.
+4. Verify the managed-settings-to-inbox and workspace return journey in the
+   served installation and run the affected unit, UI, and type checks.
+
 ## 5. Data
 
 One additive nullable column, `DeviceCodeSession.purpose`, with a migration. No
