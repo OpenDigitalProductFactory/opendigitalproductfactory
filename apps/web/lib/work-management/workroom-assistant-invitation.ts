@@ -6,7 +6,7 @@ import { authorizeWorkroomAccess } from "./room-participation";
 import { persistWorkroomParticipantAssignment } from "./room-participant-assignment.server";
 import { resolveRoomSensitivityCeiling } from "./room-sensitivity-ceiling.server";
 import { readWorkspaceRoomPolicy } from "./workspace-room-access";
-import { ownsRoom } from "./workroom-agent-access.server";
+import { ownsRoom, resolveAgentWorkroomAccess } from "./workroom-agent-access.server";
 
 export class WorkroomAssistantInvitationError extends Error {}
 export type WorkroomAssistantInvitation = { workroomId: string; agentId: string; role: "observer" | "contributor" };
@@ -89,14 +89,19 @@ export async function inviteWorkroomAssistant(userId: string, input: WorkroomAss
     const saved = await persistWorkroomParticipantAssignment({ workroomId: room.id, principalRef: assistant.principalId,
       roles: [input.role], assignmentSource: "explicit", enteredReason: "Invited by the room owner from an approved assistant connection", currentWorkSummary: null }, db);
     if (!saved) throw new WorkroomAssistantInvitationError("The assistant's access changed. Refresh and try again.");
+    // The roster and the paired access check are separate. Read the saved role
+    // through the same gate as the assistant before reporting usable access.
+    const requested = input.role === "contributor" ? "action" : "content";
+    const { decision } = await resolveAgentWorkroomAccess({ userId, agentId: input.agentId, workroomId: room.id, requested }, db);
+    const effectiveAdmission = decision.level === requested ? "available" : "blocked";
     await db.authorizationDecisionLog.create({ data: {
       decisionId: `ADL-${randomUUID()}`, actorType: "human", actorRef: userId, humanContextRef: userId,
       agentContextRef: input.agentId, actionKey: "workroom-assistant-invitation", objectRef: room.capsuleId, decision: "allow",
       rationale: { workroomId: room.id, principalId: assistant.id,
         before: before ? { lifecycle: before.lifecycle, roles: before.roles } : null,
-        after: { lifecycle: "active", roles: [input.role] } },
+        after: { lifecycle: "active", roles: [input.role] }, effectiveAdmission },
       routeContext: "/workspace",
     } });
-    return { agentId: input.agentId, role: input.role };
+    return { agentId: input.agentId, role: input.role, effectiveAdmission };
   }, { isolationLevel: "Serializable" });
 }

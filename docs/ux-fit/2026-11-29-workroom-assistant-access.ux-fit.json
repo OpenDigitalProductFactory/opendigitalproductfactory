@@ -1,0 +1,16 @@
+{
+  "version": "1",
+  "decidedOption": "inline-effective-access-status",
+  "decisionInteractionId": "DI-A2690FA45AE7",
+  "scope": {
+    "files": ["apps/web/components/workspace/workroom/WorkroomInviteAssistant.tsx"]
+  },
+  "evidence": {
+    "kind": "propose-n-pick",
+    "consideredOptions": [
+      "inline-effective-access-status",
+      "separate-access-diagnostic-panel",
+      "block-and-roll-back-save"
+    ]
+  }
+}
