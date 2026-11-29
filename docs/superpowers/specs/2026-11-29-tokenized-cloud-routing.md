@@ -54,7 +54,7 @@ its own PDP with synthetic data only.
 
 ## Objective and evidence
 
-Ordinary discussion must not consume the only local GPU because it names an HR
+**OBJ-1:** Ordinary discussion must not consume the only local GPU because it names an HR
 domain. Protected values may use an external model only after the existing PDP
 authorizes a covering transform, and restoration must remain recipient-bound.
 
@@ -91,27 +91,13 @@ DPF2 company-rule EQ/ES compatibility still needs a current source comparison.
 
 ## Proposed acceptance and sequence
 
-1. AC-1: Classifier distinguishes generic HR design discussion from concrete
-   employee values. Preserve structured hints, explicit floors, mixed content,
-   possessive employee facts and real record values. A word such as schema or
-   synthetic must never exempt a paragraph containing actual protected values.
-   Reconcile prior invariant tests explicitly; do not simply demote every match.
-2. AC-2: One existing private coworker drafting workflow derives actor, purpose,
-   surface and subject bindings from authenticated server context and authorized
-   data provenance. Request text cannot supply its own authority. Reuse the
-   route option and response PEP rather than a second tokenization pipeline.
-3. AC-3: Actual adapter payload carries allowed text and placeholders only;
-   authorized output restores values. Wrong recipient, expired/altered token,
-   revoked authority, failed provider and mixed sensitive content deny unsafe
-   restoration/egress. No raw values or token maps in telemetry.
-4. AC-4: Safe receipts distinguish no mask obligation, no transformation,
-   missing restoration binding, unsupported coverage and materiality refusal.
-   Record bounded reasons, not payloads, and use those reasons to explain local
-   routing. Tokenizer availability alone is not transformation evidence.
-5. AC-5: Verify synthetic cases on the canonical governed nonproduction Windows
-   release and actual eligible cloud adapter. Record release identity, joined
-   routing/transform/restore evidence and local-only cases with reasons. Preserve
-   provider eligibility, quotas and fallback boundaries. Stop on denial.
+| Acceptance ID | Objective IDs | Statement |
+| --- | --- | --- |
+| AC-1 | OBJ-1 | Classifier distinguishes generic HR design discussion from concrete employee values. Preserve structured hints, explicit floors, mixed content, possessive employee facts and real record values. A word such as schema or synthetic must never exempt a paragraph containing actual protected values. Reconcile prior invariant tests explicitly; do not simply demote every match. |
+| AC-2 | OBJ-1 | One existing private coworker drafting workflow derives actor, purpose, surface and subject bindings from authenticated server context and authorized data provenance. Request text cannot supply its own authority. Reuse the route option and response PEP rather than a second tokenization pipeline. |
+| AC-3 | OBJ-1 | Actual adapter payload carries allowed text and placeholders only; authorized output restores values. Wrong recipient, expired/altered token, revoked authority, failed provider and mixed sensitive content deny unsafe restoration/egress. No raw values or token maps in telemetry. |
+| AC-4 | OBJ-1 | Safe receipts distinguish no mask obligation, no transformation, missing restoration binding, unsupported coverage and materiality refusal. Record bounded reasons, not payloads, and use those reasons to explain local routing. Tokenizer availability alone is not transformation evidence. |
+| AC-5 | OBJ-1 | Verify synthetic cases on the canonical governed nonproduction Windows release and actual eligible cloud adapter. Record release identity, joined routing/transform/restore evidence and local-only cases with reasons. Preserve provider eligibility, quotas and fallback boundaries. Stop on denial. |
 
 Implementation order: classifier reproduction and narrow precision repair;
 authorized coworker input/output binding; safe transformation diagnostics;
@@ -127,3 +113,11 @@ independent design approval or canonical plan coverage yet. Funding owner profil
 mark-dpf-platform-v1 exists, but this room reports funding allocation unresolved.
 No new spend, live policy change, raw-data export, original-operation replay,
 release or successful runtime acceptance has been performed.
+
+## Scope notation correction
+
+The existing objective is now marked OBJ-1 and the unchanged AC-1 through AC-5
+statements use the canonical scope table. This corrects the spec-approval
+preflight manifest-invalid refusal; it adds or removes no delivery obligation.
+Design and architecture PASS receipts on 7f6b0ed remain historical evidence,
+not a claim that this new immutable artifact is independently approved.
