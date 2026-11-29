@@ -7,7 +7,27 @@ DPF is not trying to make AI coworkers autonomous by removing humans from the lo
 
 That only works if judgment is not trapped in chat. In DPF, judgment is a core platform capability: a **Decision Perspective Gate** that a coworker calls when it hits an ambiguity, and that returns a scored outcome with confidence, cited sources, and an append-only audit record. The same gate is callable from Build Studio, in-product coworkers, standing Workrooms, and external MCP clients under the same governance rules.
 
-This page explains the whole architecture end to end:
+## Why some controls belong in the operating system
+
+A repair shop coworker may be qualified to prepare an invoice while the manager retains authority
+to release a disputed charge. A licensed practice may similarly reserve release of a sensitive
+record for a named professional. In each case the organization decides who may act, and the
+Workroom carries the assignment and its evidence across shifts.
+
+**Available today.** DPF checks access on its governed tool paths and records decisions and tool
+results. Some policy checks run in shadow mode while their coverage is assessed.
+
+**Under development.** DPF is developing a protected operating-system layer to identify the
+running coworker, limit the resources its assignment can reach, and enforce revocation even if
+the application or model changes. The company retains its business records and decision authority.
+Employees continue to use the business workspace on their existing devices.
+
+**Demonstrated in isolation.** Receiver tests retained one receipt across duplicate delivery
+and restart. Installed qualification still has to show a Workroom continuing the exact assignment
+after a dependency clears, then recovering an authenticated result from the protected runtime
+without repeating the effect or requiring a person to restart the work.
+
+## How coworker decisions work
 
 1. **How Mark Bodman thinks — and how WWMD operationalizes that method at the core of DPF**
 2. **The three decision scopes and the current WWMD / WSID / WWWD corpus DPF ships**
