@@ -39,6 +39,18 @@ export class NoEligibleEndpointsError extends Error {
   }
 }
 
+export const WORKROOM_PAYLOAD_BOUNDARY_ACTION =
+  "Submit the verified source range with only admitted evidence, or handle private details in an authorized scope.";
+
+/** A Workroom-bound payload still exceeds its admitted boundary after screening. */
+export class WorkroomPayloadBoundaryError extends Error {
+  providerDispatch: "not-started" | "unknown" = "unknown";
+  constructor(public readonly ceiling: string, public readonly sensitivity: string) {
+    super(`The screened payload is ${sensitivity}, above the Workroom review limit (${ceiling}). ${WORKROOM_PAYLOAD_BOUNDARY_ACTION}`);
+    this.name = "WorkroomPayloadBoundaryError";
+  }
+}
+
 export class InferenceError extends Error {
   constructor(
     message: string,

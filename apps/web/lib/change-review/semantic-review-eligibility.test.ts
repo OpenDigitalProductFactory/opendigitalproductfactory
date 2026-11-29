@@ -1,7 +1,7 @@
 import { mocks, state, result } from "./semantic-review-background.test-fixtures";
 import { describe, expect, it } from "vitest";
 import { executePersistedSemanticReview, reconcileSemanticReviews, retryPersistedSemanticReview } from "./semantic-review-background";
-import { NoEligibleEndpointsError } from "../routing/inference-error";
+import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "../routing/inference-error";
 describe("durable semantic review eligibility", () => {
   const eligibility = { sensitivity: "restricted", residencyPolicy: "local_only", excludedCount: 2,
     exclusions: [{ bucket: "output-capacity" as const, count: 2 }] };
@@ -10,6 +10,39 @@ describe("durable semantic review eligibility", () => {
     if (proven) error.providerDispatch = "not-started";
     return error;
   }
+  it("holds a Workroom boundary refusal for corrected input, without replay or a provider claim", async () => {
+    const error = new WorkroomPayloadBoundaryError("internal", "confidential");
+    error.providerDispatch = "not-started";
+    mocks.dispatch.mockImplementation(async (_prompt, _context, branch) => branch("change-reviewer", async () => { throw error; }));
+    mocks.db.taskNode.findMany.mockImplementation(async () => {
+      const created = mocks.db.taskNode.create.mock.calls[0]?.[0]?.data;
+      const checkpoint = mocks.db.taskNode.update.mock.calls.at(-1)?.[0]?.data;
+      return created && checkpoint ? [{ ...created, ...checkpoint }] : [];
+    });
+    await executePersistedSemanticReview("TR-1");
+    expect(state.row.status).toBe("input-required");
+    expect(state.row.progressPayload).toMatchObject({ semanticReview: {
+      reason: "review-workroom-payload-boundary", action: expect.stringContaining("only admitted evidence"), nextAction: "repair",
+      boundaryCorrection: { requestDigest: state.packet.digest, inputHash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    } });
+    expect(mocks.db.taskNode.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      status: "completed", outputSnapshot: expect.objectContaining({ requestDigest: state.packet.digest,
+        providerOutcome: "not-dispatched", result: expect.objectContaining({ inconclusiveReason: "review-workroom-payload-boundary" }) }),
+    }) }));
+    await expect(retryPersistedSemanticReview("TR-1", "user-1", true)).rejects.toThrow("review-workroom-payload-boundary");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("reads the boundary checkpoint even if the task summary was lost", async () => {
+    state.row.status = "input-required";
+    mocks.db.taskNode.findMany.mockResolvedValue([{ status: "completed", outputSnapshot: {
+      requestDigest: state.packet.digest, providerOutcome: "not-dispatched",
+      result: { inconclusiveReason: "review-workroom-payload-boundary" },
+    } }]);
+    await expect(retryPersistedSemanticReview("TR-1", "user-1", true)).rejects.toThrow("review-workroom-payload-boundary");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("checkpoints a proven typed eligibility refusal without raw detail or a verdict", async () => {
     mocks.dispatch.mockImplementation(async (_prompt, _context, branch) => branch("change-reviewer", async () => { throw refusal(true); }));
     await executePersistedSemanticReview("TR-1");

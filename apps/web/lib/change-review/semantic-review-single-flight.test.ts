@@ -57,6 +57,42 @@ const input = (gateKey = "a".repeat(64)) => ({
   objective: "Review the exact committed delivery packet once.",
 });
 
+describe("Workroom boundary correction", () => {
+  it("admits one corrected input for the original actor without replaying unchanged input", async () => {
+    const store = memoryStore();
+    const before = { ...input(), boundaryInput: { inputHash: "b".repeat(64), actorHash: "c".repeat(64) } };
+    const first = await claimSemanticReviewSingleFlight(before, store, async () => false);
+    const requestDigest = "d".repeat(64);
+    await store.update(first.taskRunId, { status: "input-required", progressPayload: { semanticReview: {
+      schemaVersion: 1, reason: "review-workroom-payload-boundary", requestDigest,
+      boundaryCorrection: { requestDigest, ...before.boundaryInput },
+    } } });
+    const corrected = { ...before, boundaryInput: { ...before.boundaryInput, inputHash: "e".repeat(64) } };
+    for (const refused of [before, { ...corrected, userId: "user-2" },
+      { ...corrected, boundaryInput: { ...corrected.boundaryInput, actorHash: "f".repeat(64) } }]) {
+      await expect(claimSemanticReviewSingleFlight(refused, store, async () => false))
+        .resolves.toMatchObject({ disposition: "subscribed", taskRunId: first.taskRunId });
+    }
+    const outcomes = await Promise.all([corrected, corrected].map(value =>
+      claimSemanticReviewSingleFlight(value, store, async () => false)));
+    expect(outcomes.map(outcome => outcome.disposition).sort()).toEqual(["admitted", "subscribed"]);
+    expect(outcomes[0]?.taskRunId).toBe(outcomes[1]?.taskRunId);
+    expect(store.rows).toHaveLength(2);
+  });
+
+  it("does not replace an attempt lacking a bound no-dispatch proof", async () => {
+    const store = memoryStore();
+    const first = await claimSemanticReviewSingleFlight(input(), store, async () => false);
+    await store.update(first.taskRunId, { status: "input-required", progressPayload: { semanticReview: {
+      schemaVersion: 1, reason: "review-workroom-payload-boundary", requestDigest: "d".repeat(64),
+    } } });
+    const corrected = { ...input(), boundaryInput: { inputHash: "e".repeat(64), actorHash: "c".repeat(64) } };
+    await expect(claimSemanticReviewSingleFlight(corrected, store, async () => false))
+      .resolves.toMatchObject({ disposition: "subscribed", taskRunId: first.taskRunId });
+    expect(store.rows).toHaveLength(1);
+  });
+});
+
 describe("expired review readback", () => {
   it("does not reuse an older pass when a newer review failed", async () => {
     const store = memoryStore();

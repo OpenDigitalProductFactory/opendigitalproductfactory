@@ -101,6 +101,20 @@ Claude, Codex and Grok delivery. Build Studio keeps its own transition contract.
 
 **Name the range instead of pasting the diff (BI-FC2AF393).** `review_semantic_change` accepts `artifactSource: { baseSha, headSha }` in place of `artifact`. Use the merge base with `origin/main` as `baseSha` and the pushed head as `headSha`, and compute `diffDigest` as the sha256 of `git diff --binary <baseSha> <headSha>`. The server reads the same diff from its source checkout (the roots in `mergeSignalRoots`, normally `/host-dpf`). It reviews that diff only when both trees and the digest match and `headSha` is the Workroom's recorded head. Otherwise it refuses before reserving any review work, and a digest mismatch returns the server's digest. A diff over about 1.8 MB is refused with a pointer to BI-8FFEA2AA, which owns larger artifacts. Prefer this for any diff too large to paste reliably, and for republishing someone else's review.
 
+**Keep the review within the Workroom boundary (BI-C54D8FB2).** A pasted code
+diff receives source provenance only if it exactly matches the server-read
+Workroom range. Public-text treatment additionally requires the public forge to
+serve both exact trees. The server screens the rest of the review independently.
+Public rooms allow internal review scaffolding, not confidential evidence.
+If the exact outgoing payload still exceeds the Workroom limit after any
+policy-authorized transformation, review stops before provider dispatch with
+`review-workroom-payload-boundary`. Submit the verified source range with only
+admitted evidence or handle private details in a scope authorized for them.
+Retrying the unchanged request does not resolve this refusal. The original
+requester can supply a verified range or corrected evidence under the same
+review identity only if the server proved every earlier branch in the latest
+attempt was refused before dispatch. Mixed or unknown outcomes remain held.
+
 New requests use the role-bound v2 request contract and produce v3 receipts.
 Historical v1 requests and v2 receipts remain readable, but cannot satisfy a new
 role-bound review. Publication expects `code-change` by default. Document callers

@@ -86,18 +86,18 @@ describe("the review carries its room's repository record to the payload screen 
     ["unknown", "internal"],
   ] as const)("records a %s repository on a public room's route", async (visibility, sensitivity) => {
     await expect(resolveSemanticReviewRoute("WC-1", { readRoom: room, ceiling: async () => "public", visibility: async () => visibility }))
-      .resolves.toEqual({ sensitivity, sourceCodeProvenance: { repository: REPO, visibility } });
+      .resolves.toEqual({ sensitivity, workroomPayloadCeiling: "internal", sourceCodeProvenance: { repository: REPO, visibility } });
   });
 
   it("carries no repository record when the room is not public or names no repository", async () => {
     const visibility = vi.fn(async () => "public" as const);
     await expect(resolveSemanticReviewRoute("WC-1", { readRoom: room, ceiling: async () => "confidential", visibility }))
-      .resolves.toEqual({ sensitivity: "confidential" });
+      .resolves.toEqual({ sensitivity: "confidential", workroomPayloadCeiling: "confidential" });
     expect(visibility).not.toHaveBeenCalled();
     await expect(resolveSemanticReviewRoute("WC-1", {
       readRoom: async () => ({ scopeClaims: [], backlogItemId: null, repositoryFullName: null }),
       ceiling: async () => "public", visibility,
-    })).resolves.toEqual({ sensitivity: "internal" });
+    })).resolves.toEqual({ sensitivity: "internal", workroomPayloadCeiling: "internal" });
   });
 });
 
@@ -134,7 +134,7 @@ describe("a server-read diff of commits the public forge serves is published tex
   it("names the diff as published when the forge serves base and head with the reviewed trees", async () => {
     const servedTree = forge({ [BASE]: BASE_TREE, [HEAD]: HEAD_TREE });
     await expect(resolveSemanticReviewRoute("WC-1", deps(servedTree), published)).resolves.toEqual({
-      sensitivity: "development",
+      sensitivity: "development", workroomPayloadCeiling: "internal",
       sourceCodeProvenance: { repository: REPO, visibility: "public", publishedText: [published.artifact] },
     });
     expect(servedTree).toHaveBeenCalledWith(REPO, BASE);
@@ -147,7 +147,7 @@ describe("a server-read diff of commits the public forge serves is published tex
     ["the head tree differs from the reviewed tree", { [BASE]: BASE_TREE, [HEAD]: "e".repeat(40) }],
   ])("names nothing published when %s", async (_case, trees) => {
     await expect(resolveSemanticReviewRoute("WC-1", deps(forge(trees)), published))
-      .resolves.toEqual({ sensitivity: "development", sourceCodeProvenance: { repository: REPO, visibility: "public" } });
+      .resolves.toEqual({ sensitivity: "development", workroomPayloadCeiling: "internal", sourceCodeProvenance: { repository: REPO, visibility: "public" } });
   });
 
   it("never asks the forge for a private repository, a non-public room or a pasted artifact", async () => {
@@ -161,7 +161,7 @@ describe("a server-read diff of commits the public forge serves is published tex
   it("names nothing published when the forge read fails", async () => {
     const servedTree = vi.fn(async () => { throw new Error("rate limited"); });
     await expect(resolveSemanticReviewRoute("WC-1", deps(servedTree), published))
-      .resolves.toEqual({ sensitivity: "development", sourceCodeProvenance: { repository: REPO, visibility: "public" } });
+      .resolves.toEqual({ sensitivity: "development", workroomPayloadCeiling: "internal", sourceCodeProvenance: { repository: REPO, visibility: "public" } });
   });
 });
 

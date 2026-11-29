@@ -1,4 +1,3 @@
-import type { ResponseProducer } from "../routing/response-producer";
 /**
  * EP-INF-009b: Unified V2 routing + inference dispatch.
  *
@@ -13,7 +12,7 @@ import { assertOrdinaryProviderTransportAllowed } from "../shared/captured-effec
 import { resolveLocalRoutingRuntime } from "@/lib/inference/local-model-context-reconcile";
 import { currentInferenceSignal } from "./inference-admission";
 import { transferLocalNativeContinuation } from "@/lib/routing/local-native-continuation";
-import type { ChatMessage, ToolCallEntry } from "@/lib/routing/chat-message-types";
+import type { ChatMessage } from "@/lib/routing/chat-message-types";
 import type {
   RouteDecision,
   EndpointManifest,
@@ -31,7 +30,8 @@ import {
   persistFailedRouteDecision,
 } from "@/lib/routing/loader";
 import { withProviderReconciliationRetry } from "@/lib/inference/provider-reconciliation";
-import { NoEligibleEndpointsError } from "@/lib/routing/inference-error";
+import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
+import { SENSITIVITY_RANK } from "./data-screening/sensitivity-rank";
 export { NoEligibleEndpointsError } from "@/lib/routing/inference-error";
 import { routingEligibilitySummary } from "./routing-exclusion-buckets";
 import { routeEndpointV2 } from "@/lib/routing/pipeline-v2";
@@ -51,7 +51,7 @@ import {
 } from "@/lib/inference/route-contract-builder";
 import { assertDurableExecutionConstraint } from "./durable-execution-constraint";
 import { persistAcceptedRoutedTokenUsage, persistRoutedTokenUsage, routedContextKey } from "./routed-token-usage";
-import type { RouteAndCallOptions } from "./routed-inference-options";
+import type { RouteAndCallOptions, RoutedInferenceResult } from "./routed-inference-options";
 import { applyCallerExecutionPlanOverrides } from "./routed-inference-plan-overrides";
 import type { RoutedExecutionPlan } from "@/lib/routing/recipe-types";
 import { currentReassessmentExecution, currentFiniteReassessmentExecution, assertReassessmentPlan, ReassessmentExecutionError } from "@/lib/routing/reassessment-execution-scope";
@@ -75,56 +75,22 @@ import { soleCapabilityFloorFailure } from "@/lib/inference/routing-exclusion-at
 import { createRoutingTraceId } from "@/lib/routing/routing-trace";
 import { AI_ROUTING_ARCHITECTURE_VERSION } from "@/lib/routing/routing-architecture-version";
 import type { EndpointPreferences } from "@/lib/routing/preference-finalization";
-import { describeLocalFallback, type DowngradeCause } from "./downgrade-explanation";
+import { describeLocalFallback } from "./downgrade-explanation";
 import {
   admitRoutedAsyncOperation,
   routeUsesDurableAsyncAdapter,
 } from "./async-operation-routed-admission";
-export type { RouteAndCallOptions } from "./routed-inference-options";
-// ─── Result type ────────────────────────────────────────────────────────────
-/** Unified inference result — flat token fields, V2 metadata included. */
-export interface RoutedInferenceResult {
-  responseProducer?: ResponseProducer;
-  providerId: string;
-  providerConnectionId?: string;
-  quotaScopeKey?: string;
-  modelId: string;
-  content: string;
-  toolCalls: ToolCallEntry[];
-  inputTokens: number;
-  outputTokens: number;
-  downgraded: boolean;
-  downgradeMessage: string | null;
-  /**
-   * WHY this turn left the preferred route: "provider-unavailable" = a real
-   * dispatch failed; "not-eligible" = ranking ruled every configured route out
-   * before dispatch and nothing was down. Owner-facing copy MUST branch on this
-   * rather than on `downgraded`, which conflated the two and let one reply
-   * assert both at once. See ./downgrade-explanation.ts (BI-F4D3B9E9d).
-   */
-  downgradeReason: "provider-unavailable" | "not-eligible" | null;
-  downgradeCause?: DowngradeCause | null;
-  /** True when tools were stripped due to capability degradation (local model). */
-  toolsStripped: boolean;
-  /**
-   * True when the provider stopped generation at the output-token ceiling
-   * (Anthropic max_tokens / OpenAI length / Gemini MAX_TOKENS / Responses
-   * incomplete). The agentic loop continues generation on a truncated turn
-   * rather than returning the partial as a final answer (BI-1D144CC1).
-   */
-  truncated?: boolean;
-  /** Responses API: the response ID for chaining subsequent calls. */
-  responseId?: string;
-  /** The V2 route decision that selected this endpoint (for audit/metadata). */
-  routeDecision: RouteDecision;
-  /** EP-INF-009d: Set when interactionMode is "background". Poll via pollAsyncOperation(). */
-  asyncOperationId?: string;
-  /** Opaque handle for the later actor/surface-authorized rehydration gate. */
-  rehydrationHandle?: string;
-  /** Resolved endpoint's context window (tokens) when known; null for local /
-   *  unknown. The agentic loop learns this from the first dispatch to size
-   *  compaction + the context-pressure gauge to the real window (BI-9679EB1A). */
-  resolvedMaxContextTokens?: number | null;
+export type { RouteAndCallOptions, RoutedInferenceResult } from "./routed-inference-options";
+
+function assertWorkroomPayloadCeiling(
+  sensitivity: RouteSensitivity,
+  ceiling: RouteAndCallOptions["workroomPayloadCeiling"],
+): void {
+  if (!ceiling) return;
+  const payloadSensitivity = sensitivity === "development" ? "public" : sensitivity;
+  if (SENSITIVITY_RANK[payloadSensitivity] > SENSITIVITY_RANK[ceiling]) {
+    throw new WorkroomPayloadBoundaryError(ceiling, payloadSensitivity);
+  }
 }
 // ─── Route preparation (shared by routeAndCall + previewRoute) ───────────────
 
@@ -202,6 +168,8 @@ async function prepareRoute(
     sensitiveDetailUse: options?.sensitiveDetailUse,
     responseRehydration: options?.responseRehydration,
   });
+
+  assertWorkroomPayloadCeiling(screen.routeContext.sensitivity, options?.workroomPayloadCeiling);
 
   // 1. Infer contract
   let contract = await buildEffectiveRequestContract({
@@ -375,7 +343,9 @@ export async function routeAndCall(
     );
   } catch (error) {
     // A preceding reconciliation attempt may already have called a provider.
-    if (error instanceof NoEligibleEndpointsError) error.providerDispatch = !reconciled && !dispatchStarted ? "not-started" : "unknown";
+    if (error instanceof NoEligibleEndpointsError || error instanceof WorkroomPayloadBoundaryError) {
+      error.providerDispatch = !reconciled && !dispatchStarted ? "not-started" : "unknown";
+    }
     throw error;
   }
 }
@@ -486,6 +456,7 @@ async function routeAndCallAttempt(
         { preferences: endpointPreferencesFromOptions(options), accountAffinityKey: accountAffinityKey(options?.agentId, options?.threadId) },
       );
       const strippedScreen = rescreenRoutedInferenceWithoutTools(prepared.screenInput);
+      assertWorkroomPayloadCeiling(strippedScreen.routeContext.sensitivity, options?.workroomPayloadCeiling);
       dispatchScreenInput = strippedScreen.screenInput;
       decision.inferenceDataScreenReceipt = strippedScreen.receipt;
       if (!decision.policyRulesApplied.includes("inference-dispatch")) {
@@ -579,6 +550,7 @@ async function routeAndCallAttempt(
       systemPrompt,
       tools: undefined,
     });
+    assertWorkroomPayloadCeiling(degradedScreen.routeContext.sensitivity, options?.workroomPayloadCeiling);
     dispatchScreenInput = degradedScreen.screenInput;
     decision.inferenceDataScreenReceipt = degradedScreen.receipt;
 
