@@ -32,7 +32,7 @@ describe("ordinary conversation and tokenized cloud eligibility", () => {
 
   it("explains a held unbound contact without recording its address", () => {
     const { receipt } = screen("Draft a greeting for ada@example.com.").screen;
-    expect(receipt.explanationCodes).toContain("mask-materiality-unbound");
+    expect(receipt.maskAttemptReason).toBe("mask-materiality-unbound");
     expect(JSON.stringify(receipt)).not.toContain("ada@example.com");
   });
 

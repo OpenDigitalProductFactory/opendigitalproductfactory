@@ -16,7 +16,7 @@ import {
   screenInferencePayload,
   type ScreenInferencePayloadInput,
 } from "./screen-inference-payload";
-import type { MessageOrigin } from "./types";
+import type { InferenceDataScreenReceipt, MessageOrigin } from "./types";
 
 type RoutedScreenInput = {
   messages: ChatMessage[];
@@ -75,11 +75,11 @@ export function createRoutedInferenceScreen(input: RoutedScreenInput) {
     maskDecision = directMaskDecision ?? projectionScreen?.decisions.find(hasMaskObligation);
   }
 
-  function withoutTransform(reason: string) {
+  function withoutTransform(reason: NonNullable<InferenceDataScreenReceipt["maskAttemptReason"]>) {
     const receipt = rawScreen.receipt;
     return {
       screenInput,
-      screen: { ...rawScreen, receipt: { ...receipt, explanationCodes: [...receipt.explanationCodes, reason] } },
+      screen: { ...rawScreen, receipt: { ...receipt, maskAttemptReason: reason } },
       rehydrationHandle: undefined,
     };
   }
