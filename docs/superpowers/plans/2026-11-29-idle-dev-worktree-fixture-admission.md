@@ -1,3 +1,7 @@
+---
+status: draft
+---
+
 # Idle DEV worktree fixture admission
 
 BI-8E153310 implements the bounded fixture admission needed by BI-FCEB5C22.
