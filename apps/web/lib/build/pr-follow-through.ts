@@ -64,7 +64,7 @@ export type PrFollowThroughV1 = {
 
 export type PrRepairAuthority = "dispatch" | "propose" | "record";
 export type PrRepairDispatchResult =
-  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable";
+  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed";
 
 export type PrRepairPacket = {
   headSha: string;

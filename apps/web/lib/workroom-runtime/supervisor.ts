@@ -27,7 +27,7 @@ import { TERMINAL_WORKROOM_STATUSES } from "@/lib/work-management/standing-room-
 
 import { createEffectWorker, effectResultCommandId, RetireEffectError, type EffectReport } from "./effect-worker.server";
 import { createEnvelopeHeldRequestStore, type HeldRequestStore } from "./held-request-store";
-import { createRuntimeCommitter, StaleEffectSettlementError, type PrRepairBinding, type RuntimeCommitter } from "./runtime-commit.server";
+import { createRuntimeCommitter, PrRepairAuthorityChangedError, StaleEffectSettlementError, type PrRepairBinding, type RuntimeCommitter } from "./runtime-commit.server";
 import type { RoomMessageWakeWrite, RuntimeCommand } from "./runtime-decider";
 import { decideClaudeToolCall } from "./runtime-request-policy";
 import {
@@ -364,6 +364,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
       live.delete(input.capsuleId);
       await session.close().catch(() => {});
       await deps.revokeTokens({ capsuleId: input.capsuleId, reason: "session failed to start", tokenId: token.tokenId });
+      if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
       return refuse("runtime_unavailable", `The ${provider} runtime could not open its thread: ${describe(error)}`);
     }
   }
@@ -371,7 +372,13 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
   async function turnCommand(capsuleId: string, command: RuntimeCommand, commandId?: string, prRepair?: PrRepairBinding): Promise<RuntimeResult> {
     const entry = live.get(capsuleId);
     if (!entry) return refuse("no_session", `${capsuleId} has no live runtime session in this process; start one (it resumes the room's thread).`);
-    const reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation);
+    let reply: Awaited<ReturnType<typeof commit>>;
+    try {
+      reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation);
+    } catch (error) {
+      if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
+      throw error;
+    }
     if (!reply || reply["outcome"] === "no-session") return refuse("no_session", `${capsuleId} has no supervised runtime session.`);
     const outcome = String(reply["outcome"] ?? "");
     return { success: true, message: TURN_MESSAGES[outcome] ?? "Recorded.", data: reply };

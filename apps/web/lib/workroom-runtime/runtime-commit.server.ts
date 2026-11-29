@@ -147,6 +147,8 @@ export class StaleEffectSettlementError extends Error {
 
 class RoomNotFoundError extends Error {}
 
+export class PrRepairAuthorityChangedError extends Error {}
+
 type CommitTx = CapsuleDb & {
   workItemMessage: { update(args: unknown): Promise<unknown> };
   $queryRaw<T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -192,13 +194,13 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
             || (input.command.type === "session.open" ? before?.status === "supervised"
               : input.command.type !== "turn.request" || before?.status !== "supervised"
                 || !input.expectedRuntimeGeneration || before.generation !== input.expectedRuntimeGeneration))) {
-            throw new Error("PR repair custody or runtime state changed before acceptance");
+            throw new PrRepairAuthorityChangedError("PR repair custody or runtime state changed before acceptance");
           }
           if (repair) {
             const platformDefault = await lockWorkroomPostureDefault(tx);
             const posture = resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
               platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null });
-            if (!posture.actuationAllowed) throw new Error("Workroom posture no longer permits repair actuation");
+            if (!posture.actuationAllowed) throw new PrRepairAuthorityChangedError("Workroom posture no longer permits repair actuation");
           }
           const decision = decideRuntimeCommand({ session: before }, input.commandId, input.command);
           const run = tx;

@@ -391,6 +391,19 @@ describe("executeBuildPrDeliveryAction — PR follow-through (BI-88341B5D)", () 
     expect(dispatchRepair).toHaveBeenCalledTimes(2);
   });
 
+  it("records a late authority refusal without exhausting or spending the startup retry", async () => {
+    const dispatchRepair = vi.fn()
+      .mockResolvedValueOnce("repair-startup-unavailable").mockResolvedValue("repair-authority-changed");
+    const tick = (from?: typeof state) => run({ from, observed: redDefect, repairAuthority: "dispatch", dispatchRepair });
+    const initial = await tick();
+    const refused = await tick(initial.state);
+    expect(refused.followThrough).toMatchObject({ kind: "hold" });
+    expect(refused.state.lastError).toBe("repair-authority-changed");
+    expect(refused.state.followThrough.attempts.attempts["post-push-ci-failure"]).toBeUndefined();
+    await tick(refused.state);
+    expect(dispatchRepair).toHaveBeenCalledTimes(2);
+  });
+
   it("names a missing custody identity once and rechecks it on the same failing head without spending the attempt", async () => {
     const dispatchRepair = vi.fn()
       .mockResolvedValueOnce("repair-identity-unavailable")

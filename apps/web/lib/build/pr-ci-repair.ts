@@ -212,7 +212,7 @@ export type WorkroomPrCiRepairDeps = {
   findAdmittedCoordinator?(roomId: string): Promise<string | null>;
   isSessionLive(capsuleId: string): boolean;
   readAcceptedDispatch?(roomId: string, capsuleId: string, commandId: string): Promise<boolean>;
-  claimDispatch?(roomId: string, headSha: string, phase: "initial" | "startup-retry", reuseLive: boolean, expectedUpdatedAt: Date): Promise<boolean>;
+  claimDispatch?(roomId: string, headSha: string, phase: "initial" | "startup-retry", reuseLive: boolean, expectedUpdatedAt: Date): Promise<boolean | "authority-changed">;
   selectProviderAccount(): Promise<{ provider: RuntimeProvider; connectionId: string } | null>;
   startSession(input: {
     capsuleId: string;
@@ -330,7 +330,6 @@ export async function dispatchWorkroomPrCiRepair(
   const room = await deps.readRoomIdentity(input.capsuleId);
   if (
     !room
-    || room.updatedAt.getTime() !== input.authorizedUpdatedAt.getTime()
     || room.archivedAt != null
     || TERMINAL_ROOM_STATUSES.has(room.status)
     || !isEligiblePrCustodyRoom(room)
@@ -344,6 +343,7 @@ export async function dispatchWorkroomPrCiRepair(
     return "unavailable";
   }
 
+  if (room.updatedAt.getTime() !== input.authorizedUpdatedAt.getTime()) return "repair-authority-changed";
   const phase = input.packet.startupRetry ? "startup-retry" : "initial";
   const repairCommandId = repairDispatchCommandId(phase, input.packet.headSha);
   const prRepair = {
@@ -412,7 +412,9 @@ export async function dispatchWorkroomPrCiRepair(
   );
 
   if (!actor) {
-    if (!await claimDispatch()) return await readAccepted() ? "dispatched" : "unavailable";
+    const claim = await claimDispatch();
+    if (claim === "authority-changed") return "repair-authority-changed";
+    if (!claim) return await readAccepted() ? "dispatched" : "unavailable";
     result = await deps.sendTurn({ capsuleId: input.capsuleId, prompt, prRepair, repairCommandId });
   } else {
     const account = await deps.selectProviderAccount();
@@ -430,7 +432,9 @@ export async function dispatchWorkroomPrCiRepair(
       });
       return "unavailable";
     }
-    if (!await claimDispatch()) return await readAccepted() ? "dispatched" : "unavailable";
+    const claim = await claimDispatch();
+    if (claim === "authority-changed") return "repair-authority-changed";
+    if (!claim) return await readAccepted() ? "dispatched" : "unavailable";
     provider = account.provider;
     connectionId = account.connectionId;
     result = await deps.startSession({
@@ -461,6 +465,7 @@ export async function dispatchWorkroomPrCiRepair(
       },
     });
     if (beforeSessionOpen) return "repair-startup-unavailable";
+    if (result.error === "repair_authority_changed") return "repair-authority-changed";
     return ["unauthorized", "authorization_denied", "workroom_access_denied", "insufficient_token_scope"].includes(result.error ?? "")
       ? "repair-identity-refused"
       : "unavailable";
@@ -561,7 +566,7 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
         const room = await tx.workroom.findUnique({ where: { id: roomId } });
         if (!room || room.archivedAt || TERMINAL_ROOM_STATUSES.has(room.status)
           || room.headSha !== headSha || room.updatedAt.getTime() !== expectedUpdatedAt.getTime()
-          || !isEligiblePrCustodyRoom(room)) return false;
+          || !isEligiblePrCustodyRoom(room)) return "authority-changed";
         const runtimeStatus = readStoredRuntimeSession(room.workspaceState)?.status;
         if (!reuseLive && runtimeStatus === "supervised") return false;
         if (!room.pullRequestUrl || !room.pullRequestNumber) return false;

@@ -11,6 +11,7 @@ vi.mock("@dpf/db", () => ({ prisma: db }));
 import { decideClaudeToolCall, decideCodexRequest } from "./runtime-request-policy";
 import { createMemoryHeldRequestStore } from "./__fixtures__/memory-held-request-store";
 import { createMemoryRuntimeStore } from "./__fixtures__/memory-runtime-store";
+import { PrRepairAuthorityChangedError, type RuntimeCommitter } from "./runtime-commit.server";
 import { createRuntimeSupervisor } from "./supervisor";
 import { createCodexSessionDriver as createCodexAdapter } from "@/lib/executor-drivers/codex/session";
 import { autoRespond, fakeProcess } from "./__fixtures__/fake-process";
@@ -20,7 +21,7 @@ const actor = { userId: "user-1", agentId: "agent-1", principalId: "prn-1" };
 let room: { id: string; status: string; archivedAt: Date | null; workspaceState: Record<string, unknown>; taskRunId: string | null };
 let store: ReturnType<typeof createMemoryRuntimeStore>;
 
-function harness() {
+function harness(commit: RuntimeCommitter = store.commit) {
   let emit: (event: RuntimeEvent) => void = () => {};
   const session = {
     provider: "codex" as const,
@@ -42,7 +43,7 @@ function harness() {
   const revokeTokens = vi.fn(async () => 1);
   const buildHandoff = vi.fn(async () => ({ text: "HANDOFF FROM LOG", included: 3, omitted: 1, bytes: 16 }));
   const runtime = createRuntimeSupervisor({ adapters: { codex: adapter, claude: adapter }, mcpUrl: "http://portal/api/mcp/v1", issueToken, revokeTokens, buildHandoff,
-    held: createMemoryHeldRequestStore(), clientGaid: async () => "gaid:priv:dpf.internal:agt-ext-codex", commit: store.commit, effects: store.effects });
+    held: createMemoryHeldRequestStore(), clientGaid: async () => "gaid:priv:dpf.internal:agt-ext-codex", commit, effects: store.effects });
   const emitted = (event: RuntimeEvent) => emit(event);
   return { runtime, session, adapter, issueToken, revokeTokens, buildHandoff, emit: emitted, settle: () => settle(runtime) };
 }
@@ -164,6 +165,22 @@ describe("start", () => {
     expect(h.revokeTokens).toHaveBeenCalledWith({ capsuleId: "WC-1", reason: "cancelled_after_process_loss", tokenId: "tok-old" });
     expect(store.activities[0]).toMatchObject({ kind: "error", summary: expect.stringMatching(/^cancelled_after_process_loss/) });
     expect(h.adapter.openSession).toHaveBeenCalledWith(expect.objectContaining({ resumeThreadId: "thr-old", cwd: "/workspace/app" }), expect.any(Function));
+  });
+
+  it("returns a typed authority refusal for a repair start or turn rejected by the locked command", async () => {
+    const h = harness(input => {
+      if (input.prRepair) throw new PrRepairAuthorityChangedError("Room now advises only");
+      return store.commit(input);
+    });
+    const prRepair = { headSha: "sha", prNumber: 42, prUrl: "https://github.com/o/r/pull/42",
+      repositoryFullName: "o/r", headBranch: "bot/deps", accountableOwnerPrincipalId: "owner",
+      expectedUpdatedAt: "2026-11-29T00:00:00.000Z" };
+    const start = { capsuleId: "WC-1", provider: "codex" as const, actor };
+    await expect(h.runtime.start({ ...start, prRepair, prompt: "repair" })).resolves.toMatchObject({ error: "repair_authority_changed" });
+    await expect(h.runtime.start(start)).resolves.toMatchObject({ success: true });
+    await expect(h.runtime.turn({ capsuleId: "WC-1", prRepair, prompt: "repair" }))
+      .resolves.toMatchObject({ error: "repair_authority_changed" });
+    expect(store.effectRows).toEqual([]);
   });
 
   it("revokes the credential when the runtime cannot start", async () => {

@@ -460,7 +460,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
       accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket(),
     }, d);
-    expect(result).toBe("unavailable");
+    expect(result).toBe("repair-authority-changed");
     expect(d.claimDispatch).not.toHaveBeenCalled();
     expect(d.startSession).not.toHaveBeenCalled();
     expect(d.sendTurn).not.toHaveBeenCalled();
