@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/actions/platform-dev-config", () => ({ hasContributionToken: vi.fn() }));
 
-import { contributionSetupGap, contributionSetupToAttentionItem } from "./contribution-setup";
+import { hasContributionToken } from "@/lib/actions/platform-dev-config";
+import { contributionSetupGap, contributionSetupToAttentionItem, loadContributionSetupItems } from "./contribution-setup";
+import { headlineFor } from "../owner-decision-copy";
 
 describe("contributionSetupGap", () => {
   it("asks to connect GitHub when contributing was chosen but no credential exists (this dev install, 2026-09-25)", () => {
@@ -64,5 +66,53 @@ describe("managed repository gap", () => {
   it("leads to the Managed repository section", () => {
     const item = contributionSetupToAttentionItem("repository", "2026-10-14T00:00:00.000Z");
     expect(item).toMatchObject({ id: "contribution-setup:repository", deepLink: "/admin/platform-development#managed-repository" });
+  });
+
+  it.each([
+    [null, "not-connected", "Choose a GitHub repository", "Set repository"],
+    [{ fullName: "acme/widgets" }, "not-connected", "Connect the GitHub issue repository", "Connect GitHub"],
+    [{ fullName: "acme/widgets" }, "read-only", "Review GitHub repository access", "Review access"],
+    [{ fullName: "acme/widgets" }, "check-failed", "Check the GitHub connection", "Check access"],
+  ] as const)("shows the exact repository step for %j and %s", (repository, status, title, label) => {
+    const item = contributionSetupToAttentionItem("repository", "2026-10-14T00:00:00.000Z", { repository, status });
+    expect(headlineFor(item)).toBe(title);
+    expect(item.actions[0]).toMatchObject({ label, href: "/admin/platform-development#managed-repository" });
+  });
+
+  it("does not treat a contribution login as permission to manage issues", () => {
+    const contributing = { ...settled, contributionMode: "contributing", hasContributionCredential: true };
+    expect(contributionSetupGap({ ...contributing, managedRepositoryStatus: "not-connected" })).toBe("repository");
+    expect(contributionSetupGap({ ...contributing, managedRepositoryStatus: "connected" })).toBeNull();
+  });
+
+  it("stops projecting the same repository action after the saved login verifies access", async () => {
+    vi.mocked(hasContributionToken).mockResolvedValue(true);
+    const readCredential = vi.fn().mockResolvedValue(null);
+    const db = {
+      platformDevConfig: { findUnique: vi.fn().mockResolvedValue({
+        contributionMode: "contributing", configuredById: "operator", upstreamRemoteUrl: "acme/widgets",
+      }) },
+      platformConfig: { findUnique: vi.fn().mockResolvedValue({ value: { primaryPurpose: "evolve-dpf" } }) },
+      credentialEntry: { findUnique: readCredential },
+    } as unknown as Parameters<typeof loadContributionSetupItems>[0];
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ permissions: { pull: true } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ permissions: { pull: true, triage: true } })));
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const [before] = await loadContributionSetupItems(db);
+      expect(before).toMatchObject({ id: "contribution-setup:repository", title: "Connect the GitHub issue repository" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+
+      readCredential.mockResolvedValue({ secretRef: "read-only-test-credential", status: "active" });
+      const [readOnly] = await loadContributionSetupItems(db);
+      expect(readOnly).toMatchObject({ id: before!.id, title: "Review GitHub repository access" });
+
+      readCredential.mockResolvedValue({ secretRef: "triage-test-credential", status: "active" });
+      expect(await loadContributionSetupItems(db)).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
