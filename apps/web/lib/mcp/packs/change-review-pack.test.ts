@@ -65,6 +65,7 @@ function validReviewInput() {
 describe("change-review MCP pack", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.readReviewArtifactFromSource.mockReset();
     taskRows.length = 0;
     mocks.prisma.workroom.findUnique.mockResolvedValue({ id: "capsule-row-1" });
     mocks.readCommitTree.mockResolvedValue(null);
@@ -218,6 +219,31 @@ describe("change-review MCP pack", () => {
         source: range, baseTreeHash: input.baseTreeHash, headTreeHash: input.headTreeHash, diffDigest: input.diffDigest }));
       expect(taskRows[0]).toMatchObject({ artifacts: { create: { parts: [{ data: { input: { artifact: input.artifact, artifactSource: range } } }] } } });
     });
+    it("recovers a source reference for a pasted code diff only when the Workroom range matches its exact bytes", async () => {
+      const { input } = validReviewInput();
+      mocks.prisma.workroom.findUnique.mockResolvedValueOnce({ id: "capsule-row-1", ...range });
+      mocks.readReviewArtifactFromSource.mockResolvedValueOnce({ ok: true, data: { artifact: input.artifact, root: "/host-dpf" } });
+
+      const out = await changeReviewPack.handlers.review_semantic_change!(input, "user-1", { agentId: "codex" });
+
+      expect(out).toMatchObject({ success: true, data: { disposition: "admitted" } });
+      expect(mocks.readReviewArtifactFromSource).toHaveBeenCalledWith(expect.objectContaining({ source: range, diffDigest: input.diffDigest }));
+      expect(taskRows[0]).toMatchObject({ artifacts: { create: { parts: [{ data: { input: { artifact: input.artifact, artifactSource: range } } }] } } });
+    });
+
+    it("keeps a paste unverified when its bytes differ from the Workroom source", async () => {
+      const { input } = validReviewInput();
+      mocks.prisma.workroom.findUnique.mockResolvedValueOnce({ id: "capsule-row-1", ...range });
+      mocks.readReviewArtifactFromSource.mockResolvedValueOnce({ ok: true, data: { artifact: "other bytes", root: "/host-dpf" } });
+
+      const out = await changeReviewPack.handlers.review_semantic_change!(input, "user-1", { agentId: "codex" });
+
+      expect(out).toMatchObject({ success: true, data: { disposition: "admitted" } });
+      expect(mocks.readReviewArtifactFromSource).toHaveBeenCalledOnce();
+      const row = taskRows[0] as { artifacts: { create: { parts: [{ data: { input: object } }] } } };
+      expect(row.artifacts.create.parts[0].data.input).not.toHaveProperty("artifactSource");
+    });
+
     it("returns a source refusal before reserving review work, with the server digest", async () => {
       const { input } = validReviewInput();
       mocks.readReviewArtifactFromSource.mockResolvedValue({ ok: false, code: "review-artifact-digest-mismatch",

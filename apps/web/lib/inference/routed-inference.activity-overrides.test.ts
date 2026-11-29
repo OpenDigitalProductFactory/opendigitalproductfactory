@@ -446,26 +446,9 @@ describe("routeAndCall activity harness overrides", () => {
       },
     );
 
-    expect(mocks.inferContract).toHaveBeenCalledWith(
-      "summarization",
-      expect.any(Array),
-      undefined,
-      undefined,
-      expect.objectContaining({
-        sensitivity: "restricted",
-        residencyPolicy: "local_only",
-      }),
-    );
-    expect(mocks.routeEndpointV2).toHaveBeenCalledWith(
-      expect.any(Array),
-      expect.objectContaining({
-        sensitivity: "restricted",
-        residencyPolicy: "local_only",
-      }),
-      [],
-      [],
-      expect.any(Object),
-    );
+    const restriction = expect.objectContaining({ sensitivity: "restricted", residencyPolicy: "local_only" });
+    expect(mocks.inferContract).toHaveBeenCalledWith("summarization", expect.any(Array), undefined, undefined, restriction);
+    expect(mocks.routeEndpointV2).toHaveBeenCalledWith(expect.any(Array), restriction, [], [], expect.any(Object));
     expect(result.routeDecision.inferenceDataScreenReceipt).toMatchObject({
       schemaVersion: "inference-data-screen/v1",
       policyEffect: "deny",
@@ -474,24 +457,35 @@ describe("routeAndCall activity harness overrides", () => {
       rawPayloadStored: false,
     });
     expect(JSON.stringify(result.routeDecision.inferenceDataScreenReceipt)).not.toContain("Jane");
-    expect(mocks.callWithFallbackChain).toHaveBeenCalledWith(
-      expect.objectContaining({
-        inferenceDataScreenReceipt: expect.objectContaining({
-          routeEffect: "local-only",
-        }),
-      }),
-      expect.any(Array),
-      expect.any(String),
-      undefined,
-      expect.any(Object),
-      undefined,
-      undefined,
-      expect.any(Object),
-      expect.objectContaining({
-        messages: expect.any(Array),
-        systemPrompt: expect.any(String),
-      }),
+    const dispatch = mocks.callWithFallbackChain.mock.calls[0];
+    expect(dispatch?.[0]).toMatchObject({ inferenceDataScreenReceipt: { routeEffect: "local-only" } });
+    expect(dispatch?.[8]).toMatchObject({ messages: expect.any(Array), systemPrompt: expect.any(String) });
+  });
+
+  it("routes an attested public review diff even when its test fixtures look private", async () => {
+    const diff = '+export const employeeFixture = { salary: 92000, ssn: "123-45-6789" };';
+    const result = await routeAndCall(
+      [{ role: "user", content: `Review the committed change:\n${diff}` }],
+      "Review the change and its evidence.",
+      "development",
+      { taskType: "build-review", workroomPayloadCeiling: "internal", persistDecision: false,
+        sourceCodeProvenance: { repository: "example/platform", visibility: "public", publishedText: [diff] } },
     );
+    expect(result.routeDecision.inferenceDataScreenReceipt?.routeEffect).toBe("allow");
+    expect(mocks.callWithFallbackChain).toHaveBeenCalledOnce();
+  });
+
+  it("stops out-of-bound review evidence before routing or calling a provider", async () => {
+    const privateEvidence = "Verification evidence includes a customer contact at private-evidence@example.com.";
+    await expect(routeAndCall(
+      [{ role: "user", content: privateEvidence }],
+      "Review the change and its evidence.",
+      "development",
+      { taskType: "build-review", workroomPayloadCeiling: "internal", persistDecision: false },
+    )).rejects.toMatchObject({ name: "WorkroomPayloadBoundaryError", ceiling: "internal", providerDispatch: "not-started" });
+    expect(mocks.inferContract).not.toHaveBeenCalled();
+    expect(mocks.routeEndpointV2).not.toHaveBeenCalled();
+    expect(mocks.callWithFallbackChain).not.toHaveBeenCalled();
   });
 
   it("never exposes replaceable sensitive canaries to contract inference or provider dispatch", async () => {
@@ -502,6 +496,7 @@ describe("routeAndCall activity harness overrides", () => {
       "internal",
       {
         taskType: "draft",
+        workroomPayloadCeiling: "internal",
         sensitiveDetailUse: "replaceable",
         responseRehydration: {
           expectedActor: {

@@ -1,3 +1,5 @@
+import { WORKROOM_PAYLOAD_BOUNDARY_ACTION } from "../routing/inference-error";
+import { WORKROOM_PAYLOAD_BOUNDARY_REASON } from "./semantic-change-review";
 import { isRecord } from "@/lib/shared/coerce";
 import { readRoutingEligibility, type RoutingEligibility } from "../inference/routing-exclusion-buckets";
 
@@ -103,6 +105,7 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
   const executing = status === "working" || status === "submitted";
   const successorTaskRunId = typeof recorded.successorTaskRunId === "string" ? recorded.successorTaskRunId : null;
   const reason = typeof recorded.reason === "string" ? recorded.reason : null;
+  const boundaryRefusal = reason?.split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON);
   const executionUncertain = recorded.executionOutcome === "unknown" || reason?.startsWith("provider-outcome-uncertain");
   const allowanceResetAt = reason === "reviewer-daily-allowance-used" && typeof recorded.allowanceResetAt === "string" ? recorded.allowanceResetAt : null;
   // BI-49AA6BE8: once its window or attempts are spent, only a lineage the server proved never dispatched keeps a wait, ending in a successor.
@@ -113,9 +116,10 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
     : status === "canceled" ? "canceled" : status === "auth-required" ? "authorization-required" : executing ? "active-execution"
     : executionUncertain ? "execution-uncertain"
     : allowanceResetAt ? "daily-allowance-used"
+    : boundaryRefusal ? "workroom-payload-boundary"
     : snapshot.eligibilityBlocked ? "routing-blocked" : capacityRecovery ? "capacity-wait" : "infrastructure-inconclusive";
   return { ...snapshot, eligibility: snapshot.routingEligibility ?? [], budget, executing, classification, reason, successorTaskRunId, capacityRecovery, allowanceResetAt,
-    manualRecoveryWait: isSemanticReviewRecoveryWait(status) && !capacityRecovery,
+    manualRecoveryWait: isSemanticReviewRecoveryWait(status) && !capacityRecovery && !boundaryRefusal,
     requestDigest: typeof recorded.requestDigest === "string" && /^[a-f0-9]{64}$/.test(recorded.requestDigest) ? recorded.requestDigest : null,
     remainingAttempts: snapshot.recoveryAttempt === null || !Number.isSafeInteger(snapshot.recoveryAttempt) || snapshot.recoveryAttempt < 0 ? null : Math.max(0, SEMANTIC_REVIEW_MAX_ATTEMPTS - snapshot.recoveryAttempt),
     pollUseful: executing || Boolean(capacityRecovery),
@@ -126,6 +130,7 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
       : executing ? "Observe this task; do not submit duplicate inference."
       : allowanceResetAt ? `The reviewer's daily allowance for paid AI is used; no provider was asked. It resets at ${allowanceResetAt}. Submit a fresh review after the reset, or after an owner raises it in Admin > Platform Development > Paid AI allowance.`
       : executionUncertain ? "The original execution outcome is unknown. Use the owned recovery details to establish complete execution settlement before requesting any retry or successor."
+      : boundaryRefusal ? WORKROOM_PAYLOAD_BOUNDARY_ACTION
       : snapshot.eligibilityBlocked ? "Verify scoped endpoint eligibility remediation and record fresh runtime evidence before requesting recovery. An unchanged retry cannot resolve this refusal; the original budget still applies."
       : capacityRecovery && successorOnCapacity ? `No branch reached a provider. The server rechecks capacity after ${capacityRecovery.nextCheckAt} and then starts one successor review of this change; do not submit duplicate inference.`
       : capacityRecovery ? `The server will recheck capacity after ${capacityRecovery.nextCheckAt} within the original window; do not submit duplicate inference.`

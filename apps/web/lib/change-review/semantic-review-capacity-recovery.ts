@@ -1,6 +1,6 @@
 import { isRecord } from "@/lib/shared/coerce";
 import { LocalProviderCapacityDeferredError } from "@/lib/routing/local-provider-capacity";
-import { restoreSemanticReviewCheckpoint } from "./semantic-change-review";
+import { restoreSemanticReviewCheckpoint, WORKROOM_PAYLOAD_BOUNDARY_REASON } from "./semantic-change-review";
 import { SEMANTIC_REVIEW_MAX_ATTEMPTS, isSemanticReviewCapacityReason } from "./semantic-review-recovery-policy";
 const record = (value: unknown) => isRecord(value) ? value : {};
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -52,6 +52,17 @@ export function hasFinalReviewCheckpointSet(input: CheckpointInput): boolean {
     const decision = restoreSemanticReviewCheckpoint(record(node.outputSnapshot).result, agent).decision;
     return decision === "pass" || decision === "fail";
   }) ?? false;
+}
+
+/** Corrected input can replace only a settled attempt that never reached a provider. */
+export function hasProvenReviewBoundaryCheckpointSet(input: CheckpointInput): boolean {
+  const selected = completeCheckpointSet(input);
+  return selected !== null && selected.length === input.nodes.length && selected.every(({ node }) => {
+    const output = record(node.outputSnapshot);
+    const result = record(output.result);
+    return output.providerOutcome === "not-dispatched" && result.decision === "inconclusive"
+      && result.inconclusiveReason === WORKROOM_PAYLOAD_BOUNDARY_REASON;
+  });
 }
 
 /** Positive complete-set proof; an absent or unsupported checkpoint is never a retry permit. */

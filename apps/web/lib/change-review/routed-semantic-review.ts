@@ -1,9 +1,10 @@
 import { routeAndCall } from "@/lib/inference/routed-inference";
+import { WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
 import { CHANGE_REVIEWER_ROUTE_AGENT } from "@/lib/tak/change-reviewer-route";
-import { parseSemanticReviewResponse, type SemanticReviewResult } from "./semantic-change-review";
+import { parseSemanticReviewResponse, WORKROOM_PAYLOAD_BOUNDARY_REASON, type SemanticReviewResult } from "./semantic-change-review";
 import { semanticReviewMinimumContextTokens, SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS } from "./semantic-review-context-floor";
 import type { SemanticChangeReviewDispatchContext } from "./semantic-change-review-operation";
-import { resolveSemanticReviewRoute, type SemanticReviewRoute, type ServerReadReviewArtifact } from "./semantic-review-source-sensitivity";
+import { INTERNAL_SEMANTIC_REVIEW_ROUTE, resolveSemanticReviewRoute, type SemanticReviewRoute, type ServerReadReviewArtifact } from "./semantic-review-source-sensitivity";
 import {
   describeSpecialistCraftContexts,
   layerCraftOntoSpecialistPrompt,
@@ -82,7 +83,7 @@ export async function dispatchRoutedSemanticReview(
   // payload screen classifies the diff by that repository's visibility.
   // BI-3D5AC133: a diff the server read is published text when the public forge serves it.
   const route = await resolveRoute(context.capsuleId, context.serverRead)
-    .catch((): SemanticReviewRoute => ({ sensitivity: "internal" }));
+    .catch(() => INTERNAL_SEMANTIC_REVIEW_ROUTE);
   const roomSensitivity = route.sensitivity;
 
   const branches = [
@@ -113,6 +114,7 @@ export async function dispatchRoutedSemanticReview(
       roomSensitivity,
       {
         taskType: "build-review",
+        workroomPayloadCeiling: route.workroomPayloadCeiling,
         budgetClass: context.strategyProfile === "economy" ? "balanced" : "quality_first",
         modelTier: "robust",
         // BI-47ACE2C7: this call attaches no tools, so it must not assert a
@@ -163,11 +165,18 @@ export async function dispatchRoutedSemanticReview(
     };
   })));
 
-  const completed = settled.flatMap((branch, index) => branch.status === "fulfilled"
-    ? [{ ...branch.value, ...(branch.value.decision === "inconclusive"
-      ? { summary: `${branches[index]!.agentId}: ${branch.value.summary}` } : {}) }]
-    : []);
-  const rejected = settled.filter((branch) => branch.status === "rejected").length;
+  let rejected = 0;
+  const completed = settled.flatMap((branch, index): SemanticReviewResult[] => {
+    const agentId = branches[index]!.agentId;
+    if (branch.status === "fulfilled") return [{ ...branch.value, ...(branch.value.decision === "inconclusive"
+      ? { summary: `${agentId}: ${branch.value.summary}` } : {}) }];
+    if (branch.reason instanceof WorkroomPayloadBoundaryError && branch.reason.providerDispatch === "not-started") {
+      return [{ decision: "inconclusive", issues: [], summary: `${agentId}: ${branch.reason.message}`,
+        inconclusiveReason: WORKROOM_PAYLOAD_BOUNDARY_REASON }];
+    }
+    rejected++;
+    return [];
+  });
   // A rejected branch used to vanish without a trace: FB-D671B016 reported
   // "capacity" for a day while every branch was refused routing because the
   // captured diff was 1.6 MB of unrelated changes. Name each failure.

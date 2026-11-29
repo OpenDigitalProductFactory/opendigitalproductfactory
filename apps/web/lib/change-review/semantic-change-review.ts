@@ -11,6 +11,8 @@ import { z } from "zod";
 import { readRoutingEligibility, type RoutingEligibility } from "../inference/routing-exclusion-buckets.ts";
 import type { DeliberationArtifactType } from "../deliberation/external-review-activation";
 
+export const WORKROOM_PAYLOAD_BOUNDARY_REASON = "review-workroom-payload-boundary";
+
 export const LEGACY_CHANGE_REVIEW_RECEIPT_SCHEMA_VERSION = "semantic-change-review-receipt.v2";
 export const ROLE_BOUND_CHANGE_REVIEW_RECEIPT_SCHEMA_VERSION = "semantic-change-review-receipt.v3";
 export const CHANGE_REVIEW_RECEIPT_SCHEMA_VERSION = ROLE_BOUND_CHANGE_REVIEW_RECEIPT_SCHEMA_VERSION;
@@ -389,6 +391,9 @@ function responseStructure(raw: string): z.infer<typeof responseStructureSchema>
  * common review fields, then restore only bounded, content-free diagnostics. */
 export function restoreSemanticReviewCheckpoint(value: unknown, agentId: string): SemanticReviewResult {
   const result = parseSemanticReviewResponse(JSON.stringify(value) ?? "");
+  if (result.decision === "inconclusive" && z.object({ decision: z.literal("inconclusive"),
+    inconclusiveReason: z.literal(WORKROOM_PAYLOAD_BOUNDARY_REASON),
+  }).safeParse(value).success) return { ...result, inconclusiveReason: WORKROOM_PAYLOAD_BOUNDARY_REASON };
   const eligibility = z.object({ decision: z.literal("inconclusive"),
     inconclusiveReason: z.literal("review-endpoint-ineligible"), routingEligibility: z.array(z.unknown()).min(1).max(5),
   }).safeParse(value);

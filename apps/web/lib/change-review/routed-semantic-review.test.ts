@@ -7,9 +7,11 @@ vi.mock("@/lib/routing/local-provider-capacity", () => ({
   inspectLocalProviderCapacity: vi.fn(),
 }));
 vi.mock("./semantic-review-source-sensitivity", () => ({
-  resolveSemanticReviewRoute: vi.fn(async () => ({ sensitivity: "internal" })),
+  INTERNAL_SEMANTIC_REVIEW_ROUTE: { sensitivity: "internal", workroomPayloadCeiling: "internal" },
+  resolveSemanticReviewRoute: vi.fn(async () => ({ sensitivity: "internal", workroomPayloadCeiling: "internal" })),
 }));
 
+import { WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
 import { routeAndCall } from "@/lib/inference/routed-inference";
 import { buildEffectiveRequestContract, buildInitialRouteContext } from "@/lib/inference/route-contract-builder";
 import { inspectLocalProviderCapacity } from "@/lib/routing/local-provider-capacity";
@@ -23,6 +25,20 @@ beforeEach(() => {
 });
 
 describe("routed semantic review", () => {
+  it("returns a boundary refusal instead of a provider or capacity failure", async () => {
+    const refusal = new WorkroomPayloadBoundaryError("internal", "confidential");
+    refusal.providerDispatch = "not-started";
+    vi.mocked(routeAndCall).mockRejectedValueOnce(refusal);
+    const result = await dispatchRoutedSemanticReview("scoped review", {
+      strategyProfile: "high-assurance", reviewerId: "change-reviewer", specialistIds: [], surface: "external",
+      capsuleId: "WC-PLATFORM",
+    }, undefined, undefined, async () => ({ sensitivity: "development", workroomPayloadCeiling: "internal" }));
+    expect(result).toMatchObject({ decision: "inconclusive", inconclusiveReason: "review-workroom-payload-boundary" });
+    expect(result.summary).toContain("only admitted evidence");
+    expect(routeAndCall).toHaveBeenCalledWith(expect.any(Array), expect.any(String), "development",
+      expect.objectContaining({ workroomPayloadCeiling: "internal" }));
+  });
+
   it("retains the canonical capacity reason when both required branches defer", async () => {
     const result = await dispatchRoutedSemanticReview("immutable diff", {
       strategyProfile: "high-assurance", reviewerId: "change-reviewer", specialistIds: ["AGT-181"], surface: "external",
@@ -71,7 +87,10 @@ describe("routed semantic review", () => {
   const review = (artifact: string, room: (capsuleId: string | undefined) => Promise<"development" | "internal" | "confidential" | "restricted">) =>
     dispatchRoutedSemanticReview(artifact, {
       strategyProfile: "high-assurance", reviewerId: "change-reviewer", specialistIds: ["AGT-181"], surface: "external", capsuleId: "WC-PLATFORM",
-    }, undefined, undefined, async (capsuleId) => ({ sensitivity: await room(capsuleId) }));
+    }, undefined, undefined, async (capsuleId) => {
+      const sensitivity = await room(capsuleId);
+      return { sensitivity, workroomPayloadCeiling: sensitivity === "development" ? "internal" : sensitivity };
+    });
 
   it("routes a platform room's source diff as development, so every cleared provider is eligible (BI-9F620FE1)", async () => {
     vi.mocked(routeAndCall).mockResolvedValue({
@@ -95,7 +114,7 @@ describe("routed semantic review", () => {
     const sourceCodeProvenance = { repository: "OpenDigitalProductFactory/opendigitalproductfactory", visibility: "public" as const };
     await dispatchRoutedSemanticReview("export function normalizePaths(paths: string[]) { return paths.filter(Boolean); }", {
       strategyProfile: "high-assurance", reviewerId: "change-reviewer", specialistIds: ["AGT-181"], surface: "external", capsuleId: "WC-PLATFORM",
-    }, undefined, undefined, async () => ({ sensitivity: "development", sourceCodeProvenance }));
+    }, undefined, undefined, async () => ({ sensitivity: "development", workroomPayloadCeiling: "internal", sourceCodeProvenance }));
     expect(routeAndCall).toHaveBeenCalledTimes(2);
     for (const [messages, systemPrompt, sensitivity, options] of vi.mocked(routeAndCall).mock.calls) {
       expect(options?.sourceCodeProvenance).toEqual(sourceCodeProvenance);
@@ -329,7 +348,7 @@ describe("routed semantic review", () => {
       baseTreeHash: "c".repeat(40), headTreeHash: "d".repeat(40) };
     const provenance = { repository: "OpenDigitalProductFactory/opendigitalproductfactory", visibility: "public" as const,
       publishedText: [serverRead.artifact] };
-    vi.mocked(resolveSemanticReviewRoute).mockResolvedValueOnce({ sensitivity: "development", sourceCodeProvenance: provenance });
+    vi.mocked(resolveSemanticReviewRoute).mockResolvedValueOnce({ sensitivity: "development", workroomPayloadCeiling: "internal", sourceCodeProvenance: provenance });
     vi.mocked(routeAndCall).mockResolvedValue({
       content: JSON.stringify({ decision: "pass", issues: [], summary: "Published diff." }),
     } as never);
@@ -338,6 +357,6 @@ describe("routed semantic review", () => {
       capsuleId: "WC-1", serverRead,
     });
     expect(resolveSemanticReviewRoute).toHaveBeenCalledWith("WC-1", {}, serverRead);
-    expect(vi.mocked(routeAndCall).mock.calls[0]![3]).toMatchObject({ sourceCodeProvenance: provenance });
+    expect(vi.mocked(routeAndCall).mock.calls[0]![3]).toMatchObject({ sourceCodeProvenance: provenance, workroomPayloadCeiling: "internal" });
   });
 });

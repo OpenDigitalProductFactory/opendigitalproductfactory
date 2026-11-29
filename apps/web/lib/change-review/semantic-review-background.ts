@@ -13,7 +13,7 @@ import { readPersistedSemanticReviewRequest as requestFor } from "./semantic-rev
 import { verifySemanticReviewAuthority } from "./semantic-review-authority";
 import { dispatchRoutedSemanticReview } from "./routed-semantic-review";
 import { runSemanticChangeReview } from "./semantic-change-review-operation";
-import { restoreSemanticReviewCheckpoint, type SemanticReviewResult } from "./semantic-change-review";
+import { restoreSemanticReviewCheckpoint, WORKROOM_PAYLOAD_BOUNDARY_REASON, type SemanticReviewResult } from "./semantic-change-review";
 import { resolveFailureAnalysisEvidence } from "./failure-analysis-evidence";
 import { validateFailureAnalysis } from "./failure-analysis";
 import { withInferenceOrigin } from "@/lib/inference/inference-admission";
@@ -25,10 +25,12 @@ import { livenessNow } from "@/lib/shared/host-suspension";
 import { SEMANTIC_REVIEW_MAX_ATTEMPTS as MAX_DISPATCH_ATTEMPTS, semanticReviewRecoveryBudget, isSemanticReviewRecoveryWait, readCapacityRecoveryWait, readSemanticReviewBudget, semanticReviewNodeEligibility,
   semanticReviewCapacityWaitMs, semanticReviewEffectiveDeadline } from "./semantic-review-recovery-policy";
 import { readSemanticReviewRemediation } from "./semantic-review-remediation";
-import { capacityDeferralProof, capacityRecoveryMarker, generationCapacityWaitMs, hasProvenCapacityCheckpointSet, hasFinalReviewCheckpointSet } from "./semantic-review-capacity-recovery";
+import { reviewBoundaryInputIdentity } from "./semantic-review-single-flight";
+import { capacityDeferralProof, hasProvenReviewBoundaryCheckpointSet, capacityRecoveryMarker, generationCapacityWaitMs, hasProvenCapacityCheckpointSet, hasFinalReviewCheckpointSet } from "./semantic-review-capacity-recovery";
 import { inspectLocalProviderCapacity, noteLocalAiDemand } from "@/lib/routing/local-provider-capacity";
 import { inspectLocalGpuAdmission } from "@/lib/inference/host-gpu-admission";
-import { NoEligibleEndpointsError } from "../routing/inference-error";
+import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError,
+  WORKROOM_PAYLOAD_BOUNDARY_ACTION } from "../routing/inference-error";
 import { readRoutingEligibility } from "../inference/routing-exclusion-buckets";
 import { endpointIneligibleSummary } from "./semantic-review-evidence-budget";
 import { json, object, select, native, state, progress, type Run } from "./semantic-review-run";
@@ -193,7 +195,10 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
     refusedAt = Date.now();
     const eligibility = error instanceof NoEligibleEndpointsError && error.providerDispatch === "not-started"
       ? readRoutingEligibility(error.eligibility) : null;
-    if (eligibility) {
+    if (error instanceof WorkroomPayloadBoundaryError && error.providerDispatch === "not-started") {
+      result = { decision: "inconclusive", issues: [], summary: error.message,
+        inconclusiveReason: WORKROOM_PAYLOAD_BOUNDARY_REASON };
+    } else if (eligibility) {
       result = { decision: "inconclusive", issues: [], summary: endpointIneligibleSummary([eligibility]),
         inconclusiveReason: "review-endpoint-ineligible", routingEligibility: [eligibility] };
     } else if (capacityDeferral) {
@@ -219,6 +224,7 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
         // BI-49AA6BE8: time queued before a typed pre-dispatch refusal is wait, not review time.
         ...(capacityDeferral ? { providerOutcome: "not-dispatched", capacityDeferral,
           waitedBeforeRefusalMs: Math.max(0, refusedAt - branchStartedAt) } : {}),
+        ...(result.inconclusiveReason === WORKROOM_PAYLOAD_BOUNDARY_REASON ? { providerOutcome: "not-dispatched" } : {}),
         ...(result.routingEligibility ? { providerOutcome: "not-dispatched", routingEligibility: result.routingEligibility } : {}) }) } });
   });
   return result;
@@ -254,6 +260,9 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
     return { newTaskRunId: String(state(row).successorTaskRunId), predecessorTaskRunId: taskRunId,
       strategy: "bounded-review-successor", reused: true };
   }
+  if (String(state(row).reason ?? "").split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON)) {
+    throw new Error(`${WORKROOM_PAYLOAD_BOUNDARY_REASON}: ${WORKROOM_PAYLOAD_BOUNDARY_ACTION}`);
+  }
   const expiredBeforeDispatch = row.status === "failed" && state(row).reason === "review-deadline-exhausted";
   if (!isSemanticReviewRecoveryWait(row.status) && !(successor && expiredBeforeDispatch)) throw new Error("semantic-review-not-awaiting-recovery");
   // BI-F3B6713F: a retry while the allowance is still used is certain to be
@@ -266,6 +275,12 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
   const budget = semanticReviewRecoveryBudget(reviewDeadline(row, packet), previousAttempt);
   const recordedNodes = await prisma.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
   if (recordedNodes.length > 100) throw new Error("semantic-review-checkpoint-limit-exceeded");
+  if (recordedNodes.some(node => {
+    const snapshot = object(node.outputSnapshot);
+    return node.status === "completed" && snapshot.requestDigest === packet.digest
+      && snapshot.providerOutcome === "not-dispatched"
+      && object(snapshot.result).inconclusiveReason === WORKROOM_PAYLOAD_BOUNDARY_REASON;
+  })) throw new Error(`${WORKROOM_PAYLOAD_BOUNDARY_REASON}: ${WORKROOM_PAYLOAD_BOUNDARY_ACTION}`);
   const eligibilityBlocked = readSemanticReviewBudget(row.progressPayload).eligibilityBlocked === true
     || semanticReviewNodeEligibility(recordedNodes, packet.digest).length > 0;
   if (budget === "expired" && successor) return admitReviewSuccessor(row, packet,
@@ -443,10 +458,15 @@ export async function executePersistedSemanticReview(taskRunId: string) {
       // terminal outcome, matching settle(); the previous write marked an
       // inconclusive run both failed AND completed.
       const inconclusive = outcome.receipt.result.decision === "inconclusive";
-      const generationNodes = inconclusive && outcome.receipt.result.inconclusiveReason === "review-capacity-deferred"
+      const reviewReason = outcome.receipt.result.inconclusiveReason;
+      const generationNodes = inconclusive && (reviewReason === "review-capacity-deferred" || reviewReason === WORKROOM_PAYLOAD_BOUNDARY_REASON)
         ? await tx.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 }) : [];
+      const boundaryCorrection = reviewReason === WORKROOM_PAYLOAD_BOUNDARY_REASON && hasProvenReviewBoundaryCheckpointSet({
+        nodes: generationNodes, taskRunId, requestDigest: packet.digest, recoveryAttempt: state(row).recoveryAttempt ?? 0,
+        specialistIds: packet.input.identity.specialistIds,
+      }) ? { requestDigest: packet.digest, ...reviewBoundaryInputIdentity(packet) } : null;
       const settledAt = Date.now();
-      const capacityRecovery = generationNodes.length && hasProvenCapacityCheckpointSet({
+      const capacityRecovery = reviewReason === "review-capacity-deferred" && generationNodes.length && hasProvenCapacityCheckpointSet({
           nodes: generationNodes, taskRunId, requestDigest: packet.digest, recoveryAttempt: state(row).recoveryAttempt ?? 0,
           specialistIds: packet.input.identity.specialistIds,
         }) ? capacityRecoveryMarker(packet.digest, settledAt, 0,
@@ -471,7 +491,9 @@ export async function executePersistedSemanticReview(taskRunId: string) {
         ...object(row.progressPayload), evidenceRecordId: evidence.id, resultClass: outcome.receipt.result.decision,
         semanticReview: { ...state(row), generation, state: recordedStatus, requestDigest: packet.digest,
           reason: inconclusive ? outcome.receipt.result.inconclusiveReason ?? "semantic-review-inconclusive" : null,
-          capacityRecovery,
+          capacityRecovery, boundaryCorrection,
+          ...(outcome.receipt.result.inconclusiveReason?.split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON)
+            ? { action: WORKROOM_PAYLOAD_BOUNDARY_ACTION } : {}),
           routingEligibility: outcome.receipt.result.routingEligibility ?? [],
           evidenceRecordId: evidence.id, mayPublish: outcome.mayPublish, nextAction: outcome.nextAction },
       }) } });

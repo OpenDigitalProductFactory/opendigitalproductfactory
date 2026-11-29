@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { markTaskRunWorking } from "@/lib/observability/heartbeat";
 import { TASK_IN_FLIGHT_STATES, type TaskState } from "@/lib/tak/task-states";
 import { parseSemanticReviewRequest, type SemanticReviewRequest } from "./semantic-review-request";
-import { semanticReviewRecoveryObservation } from "./semantic-review-recovery-policy";
+import { WORKROOM_PAYLOAD_BOUNDARY_REASON } from "./semantic-change-review";
+import { SEMANTIC_REVIEW_MAX_ATTEMPTS, semanticReviewRecoveryObservation } from "./semantic-review-recovery-policy";
 
 export type SemanticReviewRunStatus = TaskState;
 const WORKING_STATUS: SemanticReviewRunStatus = "working";
@@ -287,6 +288,32 @@ async function projectExisting(
   };
 }
 
+/** Compare only the inputs that can repair a boundary refusal, not changing timestamps or labels. */
+export function reviewBoundaryInputIdentity(packet: SemanticReviewRequest) {
+  const { artifactSource, verificationEvidence } = packet.input;
+  const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return {
+    inputHash: hash([artifactSource?.baseSha ?? null, artifactSource?.headSha ?? null, verificationEvidence]),
+    actorHash: hash(packet.actor),
+  };
+}
+
+function canCorrectBoundaryInput(row: SemanticReviewRunRow, input: {
+  userId: string; capsuleId: string; boundaryInput?: ReturnType<typeof reviewBoundaryInputIdentity>;
+}): boolean {
+  if (row.status !== "input-required" || row.userId !== input.userId || row.capsuleId !== input.capsuleId
+    || row.attempt >= SEMANTIC_REVIEW_MAX_ATTEMPTS || !input.boundaryInput) return false;
+  const review = metadata(metadata(row.progressPayload).semanticReview);
+  const proof = metadata(review.boundaryCorrection);
+  return review.schemaVersion === 1 && review.reason === WORKROOM_PAYLOAD_BOUNDARY_REASON
+    && review.executionOutcome !== "unknown" && review.successorTaskRunId === undefined
+    && typeof proof.requestDigest === "string" && SHA256.test(proof.requestDigest)
+    && proof.requestDigest === review.requestDigest
+    && proof.actorHash === input.boundaryInput.actorHash
+    && typeof proof.inputHash === "string" && SHA256.test(proof.inputHash)
+    && proof.inputHash !== input.boundaryInput.inputHash;
+}
+
 export async function claimSemanticReviewSingleFlight(
   input: {
     gateKey: string;
@@ -294,6 +321,7 @@ export async function claimSemanticReviewSingleFlight(
     capsuleId: string;
     title: string;
     objective: string;
+    boundaryInput?: ReturnType<typeof reviewBoundaryInputIdentity>;
   },
   store: SemanticReviewSingleFlightStore,
   isReusableEvidence: (evidenceRecordId: string) => Promise<boolean>,
@@ -306,6 +334,7 @@ export async function claimSemanticReviewSingleFlight(
   // A newer admission invalidates reuse of older receipts, even if it fails.
   // Never walk backwards through history to find a conveniently passing verdict.
   for (const row of existing.slice(0, 1)) {
+    if (canCorrectBoundaryInput(row, input)) break;
     const projected = await projectExisting(row, gateKey, isReusableEvidence);
     if (projected) return projected;
   }

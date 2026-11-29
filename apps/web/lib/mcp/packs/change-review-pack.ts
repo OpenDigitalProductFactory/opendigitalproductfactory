@@ -21,6 +21,7 @@ import {
   claimSemanticReviewSingleFlight,
   createPrismaSemanticReviewSingleFlightStore,
   type SemanticReviewSingleFlightClaim,
+  reviewBoundaryInputIdentity,
 } from "@/lib/change-review/semantic-review-single-flight";
 import {
   SEMANTIC_REVIEW_OUTCOME_SCHEMA_VERSION,
@@ -149,7 +150,7 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
   const artifactType = stringParam(params, "artifactType") as DeliberationArtifactType;
   const title = stringParam(params, "title");
   let artifact = typeof params.artifact === "string" ? params.artifact : "";
-  const artifactSource = params.artifactSource === undefined ? null : parseReviewArtifactSource(params.artifactSource);
+  let artifactSource = params.artifactSource === undefined ? null : parseReviewArtifactSource(params.artifactSource);
   const verificationEvidence = stringParam(params, "verificationEvidence");
   const baseTreeHash = stringParam(params, "baseTreeHash");
   const headTreeHash = stringParam(params, "headTreeHash");
@@ -171,7 +172,7 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
 
   const capsule = await prisma.workroom.findUnique({
     where: { capsuleId },
-    select: { id: true, headSha: true },
+    select: { id: true, baseSha: true, headSha: true },
   });
   if (!capsule) {
     return { success: false, error: "capsule_not_found", message: `Work Capsule ${capsuleId} was not found.` };
@@ -188,6 +189,14 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
         ...(read.serverDigest ? { data: { serverDigest: read.serverDigest } } : {}) };
     }
     artifact = read.data.artifact;
+  } else if (artifactType === "code-change") {
+    // A paste earns the same provenance only when it is exactly the diff read
+    // from the admitted Workroom range. The dispatcher still verifies publication.
+    const source = parseReviewArtifactSource({ baseSha: capsule.baseSha, headSha: capsule.headSha });
+    if (source) {
+      const read = await readReviewArtifactFromSource({ source, baseTreeHash, headTreeHash, diffDigest }).catch(() => null);
+      if (read?.ok && read.data.artifact === artifact) artifactSource = source;
+    }
   }
 
   const previousEvidence = await prisma.externalEvidenceRecord.findFirst({
@@ -251,6 +260,7 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
       capsuleId,
       title: `Semantic review: ${title}`,
       objective: `Independently review the immutable change at ${headTreeHash}.`,
+      boundaryInput: reviewBoundaryInputIdentity(packet),
     }, store, async (evidenceRecordId) => {
       const row = await prisma.externalEvidenceRecord.findUnique({
         where: { id: evidenceRecordId },

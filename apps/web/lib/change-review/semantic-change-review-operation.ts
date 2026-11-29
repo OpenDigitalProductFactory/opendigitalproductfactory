@@ -1,6 +1,7 @@
 import type { ServerReadReviewArtifact } from "./semantic-review-source-sensitivity";
 import {
   CHANGE_REVIEW_POLICY_VERSION,
+  WORKROOM_PAYLOAD_BOUNDARY_REASON,
   CHANGE_REVIEWER_VERSION,
   LEGACY_CHANGE_REVIEWER_VERSION,
   SEMANTIC_REVIEW_ARTIFACT_CONTRACT_VERSION,
@@ -178,7 +179,11 @@ function resultForReceipt(args: {
   const adequate = args.receipt.result.failureAnalysisReview?.adequate === true
     && args.receipt.result.failureAnalysisReview.rationale.trim().length >= 20;
   const mayPublish = mandatory ? !failed && !inconclusive && adequate : args.mode === "shadow" || (!failed && !inconclusive);
-  const nextAction: SemanticChangeReviewOperationResult["nextAction"] = mandatory && repairLimitReached
+  const boundaryRefusal = inconclusive
+    && args.receipt.result.inconclusiveReason?.split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON);
+  const nextAction: SemanticChangeReviewOperationResult["nextAction"] = boundaryRefusal
+    ? "repair"
+    : mandatory && repairLimitReached
     ? "internal-review-recovery"
     : !mandatory && args.mode === "shadow" && (failed || inconclusive)
     ? "shadow-observe"
