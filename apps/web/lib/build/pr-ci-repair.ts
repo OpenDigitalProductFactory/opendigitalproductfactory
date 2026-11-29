@@ -21,6 +21,7 @@ import type { PrRepairDispatchResult, PrRepairPacket } from "./pr-follow-through
 import type { GauntletFailure, RouteOutcome } from "./gauntlet-repair";
 import { isRecord } from "@/lib/shared/coerce";
 import type { RuntimeProvider } from "@/lib/executor-drivers/types";
+import type { PrRepairBinding } from "@/lib/workroom-runtime/runtime-commit.server";
 import type { WorkCapsuleActor } from "@/lib/work-capsules/work-capsule-store-types";
 
 import { PR_CI_REPAIR_TOOL } from "./pr-ci-repair-markers";
@@ -198,6 +199,7 @@ export type WorkroomPrRepairRoomIdentity = {
   baseBranch: string | null;
   headBranch: string | null;
   headSha: string | null;
+  updatedAt: Date;
   pullRequestNumber: number | null;
   pullRequestUrl: string | null;
   workspaceState: unknown;
@@ -209,6 +211,8 @@ export type WorkroomPrCiRepairDeps = {
   resolveActor(principalId: string): Promise<WorkCapsuleActor | null>;
   findAdmittedCoordinator?(roomId: string): Promise<string | null>;
   isSessionLive(capsuleId: string): boolean;
+  readAcceptedDispatch?(roomId: string, capsuleId: string, commandId: string): Promise<boolean>;
+  claimDispatch?(roomId: string, headSha: string, phase: "initial" | "startup-retry", reuseLive: boolean, expectedUpdatedAt: Date): Promise<boolean>;
   selectProviderAccount(): Promise<{ provider: RuntimeProvider; connectionId: string } | null>;
   startSession(input: {
     capsuleId: string;
@@ -216,17 +220,82 @@ export type WorkroomPrCiRepairDeps = {
     connectionId: string;
     actor: WorkCapsuleActor;
     prompt: string;
-  }): Promise<{ success: boolean; error?: string; message: string }>;
+    prRepair: PrRepairBinding;
+    repairCommandId: string;
+  }): Promise<{ success: boolean; error?: string; message: string; data?: Record<string, unknown> }>;
   sendTurn(input: {
     capsuleId: string;
     prompt: string;
-  }): Promise<{ success: boolean; error?: string; message: string }>;
+    prRepair: PrRepairBinding;
+    repairCommandId: string;
+  }): Promise<{ success: boolean; error?: string; message: string; data?: Record<string, unknown> }>;
   recordActivity(input: {
     roomId: string;
     summary: string;
     payload: Record<string, unknown>;
   }): Promise<void>;
 };
+
+type DispatchPhase = "initial" | "startup-retry";
+export const repairDispatchCommandId = (phase: DispatchPhase, headSha: string) => `repair-dispatch:${phase}:${headSha}`;
+
+export async function readAcceptedRepairDispatch(
+  db: Pick<typeof import("@dpf/db").prisma, "workroomActivity">,
+  roomId: string, capsuleId: string, commandId: string,
+): Promise<boolean> {
+  const receipt = await db.workroomActivity.findFirst({
+    where: { workCapsuleId: roomId, commandScopeKey: `workroom-runtime:${capsuleId}`, commandKey: commandId, kind: "command-accepted" },
+    select: { payload: true },
+  });
+  const payload = receipt?.payload;
+  if (!isRecord(payload) || !isRecord(payload.result) || !isRecord(payload.result.reply)) return false;
+  const reply = payload.result.reply;
+  return (payload.commandType === "workroom-runtime.session.open" && typeof reply.threadId === "string")
+    || (payload.commandType === "workroom-runtime.turn.request" && (reply.outcome === "started" || reply.outcome === "queued"));
+}
+
+/** The latest exact-head startup evidence is a recovery hint, never an authority grant. */
+export async function readRepairStartupProof(
+  db: Pick<typeof import("@dpf/db").prisma, "workroomActivity">,
+  target: { roomId: string; capsuleId: string; headSha: string; prNumber: number; prUrl: string },
+): Promise<"none" | "proven" | "unsafe"> {
+  const { roomId, capsuleId, headSha, prNumber, prUrl } = target;
+  const receipt = await db.workroomActivity.findFirst({
+    where: {
+      workCapsuleId: roomId, kind: "evidence", recordedById: null, recordedByAgentId: null,
+      sequence: { not: null },
+      OR: [
+        { summary: { startsWith: `[not-dispatched head=${headSha}]` } },
+        { summary: { startsWith: `[dispatched head=${headSha}]` } },
+      ],
+    },
+    orderBy: { sequence: "desc" },
+    select: { sequence: true, summary: true, payload: true },
+  });
+  if (!receipt) return "none";
+  const data = receipt.payload;
+  if (receipt.sequence == null || !receipt.summary.startsWith(`[not-dispatched head=${headSha}]`)
+    || !isRecord(data) || data.prNumber !== prNumber || data.prUrl !== prUrl || data.headSha !== headSha
+    || data.error !== "runtime_unavailable"
+    || !(data.startupPhase === "before-session-open"
+      || (data.provider === "codex" && typeof data.detail === "string"
+        && /^The codex runtime could not start: initialize: the runtime exited \(\d+\)$/.test(data.detail)))) return "unsafe";
+  const later = await db.workroomActivity.findFirst({
+    where: {
+      workCapsuleId: roomId, sequence: { gt: receipt.sequence },
+      OR: [
+        { commandScopeKey: `workroom-runtime:${capsuleId}`, OR: [
+          { commandKey: { startsWith: "session-open:" } },
+          { commandKey: { startsWith: "turn:" } },
+          { commandKey: { startsWith: "repair-dispatch:" } },
+        ] },
+        { kind: "repair-dispatch-reserved", commandKey: headSha },
+      ],
+    },
+    select: { id: true },
+  });
+  return later ? "unsafe" : "proven";
+}
 
 export type WorkroomPrCiRepairInput = {
   capsuleId: string;
@@ -237,6 +306,7 @@ export type WorkroomPrCiRepairInput = {
   baseBranch: string;
   headBranch: string;
   accountableOwnerPrincipalId: string;
+  authorizedUpdatedAt: Date;
   authorLogin?: string | null;
   authorType?: string | null;
   packet: PrRepairPacket;
@@ -260,6 +330,7 @@ export async function dispatchWorkroomPrCiRepair(
   const room = await deps.readRoomIdentity(input.capsuleId);
   if (
     !room
+    || room.updatedAt.getTime() !== input.authorizedUpdatedAt.getTime()
     || room.archivedAt != null
     || TERMINAL_ROOM_STATUSES.has(room.status)
     || !isEligiblePrCustodyRoom(room)
@@ -273,7 +344,19 @@ export async function dispatchWorkroomPrCiRepair(
     return "unavailable";
   }
 
+  const phase = input.packet.startupRetry ? "startup-retry" : "initial";
+  const repairCommandId = repairDispatchCommandId(phase, input.packet.headSha);
+  const prRepair = {
+    headSha: input.packet.headSha, prNumber: input.prNumber, prUrl: input.prUrl,
+    repositoryFullName: repository, headBranch: input.headBranch, accountableOwnerPrincipalId: input.accountableOwnerPrincipalId,
+    expectedUpdatedAt: input.authorizedUpdatedAt.toISOString(),
+  };
+  const readAccepted = () => deps.readAcceptedDispatch?.(room.id, input.capsuleId, repairCommandId);
+  if (await readAccepted()) return "dispatched";
   const live = deps.isSessionLive(input.capsuleId);
+  // An initialization retry must not enqueue another turn if the previous
+  // sweep already opened the runtime but lost its delivery-state write.
+  if (input.packet.startupRetry && live) return "unavailable";
   let coordinatorPrincipalId: string | null = null;
   let actor: WorkCapsuleActor | null = null;
   if (!live) {
@@ -323,10 +406,14 @@ export async function dispatchWorkroomPrCiRepair(
   const names = defects.map((check) => check.name);
   let provider: RuntimeProvider | null = null;
   let connectionId: string | null = null;
-  let result: { success: boolean; error?: string; message: string };
+  let result: Awaited<ReturnType<WorkroomPrCiRepairDeps["startSession"]>>;
+  const claimDispatch = () => deps.claimDispatch?.(
+    room.id, input.packet.headSha, phase, live, input.authorizedUpdatedAt,
+  );
 
   if (!actor) {
-    result = await deps.sendTurn({ capsuleId: input.capsuleId, prompt });
+    if (!await claimDispatch()) return await readAccepted() ? "dispatched" : "unavailable";
+    result = await deps.sendTurn({ capsuleId: input.capsuleId, prompt, prRepair, repairCommandId });
   } else {
     const account = await deps.selectProviderAccount();
     if (!account) {
@@ -343,6 +430,7 @@ export async function dispatchWorkroomPrCiRepair(
       });
       return "unavailable";
     }
+    if (!await claimDispatch()) return await readAccepted() ? "dispatched" : "unavailable";
     provider = account.provider;
     connectionId = account.connectionId;
     result = await deps.startSession({
@@ -351,10 +439,12 @@ export async function dispatchWorkroomPrCiRepair(
       connectionId,
       actor,
       prompt,
+      prRepair, repairCommandId,
     });
   }
 
   if (!result.success) {
+    const beforeSessionOpen = !live && result.error === "runtime_unavailable" && result.data?.startupPhase === "before-session-open";
     await deps.recordActivity({
       roomId: room.id,
       summary: `[not-dispatched head=${input.packet.headSha}] ${result.error ?? "runtime-unavailable"}: ${names.join(", ")}`,
@@ -367,8 +457,10 @@ export async function dispatchWorkroomPrCiRepair(
         connectionId,
         error: result.error ?? "runtime-unavailable",
         detail: result.message,
+        ...(beforeSessionOpen ? { startupPhase: "before-session-open" } : {}),
       },
     });
+    if (beforeSessionOpen) return "repair-startup-unavailable";
     return ["unauthorized", "authorization_denied", "workroom_access_denied", "insufficient_token_scope"].includes(result.error ?? "")
       ? "repair-identity-refused"
       : "unavailable";
@@ -424,6 +516,7 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
           baseBranch: true,
           headBranch: true,
           headSha: true,
+          updatedAt: true,
           pullRequestNumber: true,
           pullRequestUrl: true,
           workspaceState: true,
@@ -458,6 +551,37 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
       const globalRuntime = globalThis as typeof globalThis & { __dpfWorkroomRuntime?: { isLive(id: string): boolean } };
       return globalRuntime.__dpfWorkroomRuntime?.isLive(capsuleId) === true;
     },
+    async readAcceptedDispatch(roomId, capsuleId, commandId) {
+      return readAcceptedRepairDispatch(await db(), roomId, capsuleId, commandId);
+    },
+    async claimDispatch(roomId, headSha, phase, reuseLive, expectedUpdatedAt) {
+      const { readStoredRuntimeSession } = await import("@/lib/workroom-runtime/supervised-session");
+      return (await db()).$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${roomId} FOR UPDATE`;
+        const room = await tx.workroom.findUnique({ where: { id: roomId } });
+        if (!room || room.archivedAt || TERMINAL_ROOM_STATUSES.has(room.status)
+          || room.headSha !== headSha || room.updatedAt.getTime() !== expectedUpdatedAt.getTime()
+          || !isEligiblePrCustodyRoom(room)) return false;
+        const runtimeStatus = readStoredRuntimeSession(room.workspaceState)?.status;
+        if (!reuseLive && runtimeStatus === "supervised") return false;
+        if (!room.pullRequestUrl || !room.pullRequestNumber) return false;
+        const proof = await readRepairStartupProof(tx, {
+          roomId, capsuleId: room.capsuleId, headSha,
+          prNumber: room.pullRequestNumber, prUrl: room.pullRequestUrl,
+        });
+        if (phase === "startup-retry" ? proof !== "proven" : proof !== "none") return false;
+        const claim = await tx.workroomActivity.createMany({
+          data: [{
+            workCapsuleId: roomId, kind: "repair-dispatch-reserved",
+            summary: `Reserved ${phase} repair dispatch at ${headSha}.`,
+            payload: { headSha, phase },
+            commandScopeKey: `repair-dispatch:${roomId}:${phase}`, commandKey: headSha,
+          }],
+          skipDuplicates: true,
+        });
+        return claim.count === 1;
+      });
+    },
     async selectProviderAccount() {
       const { runtimeAccountDriver } = await import("@/lib/workroom-runtime/runtime-account");
       const accounts = await (await db()).aiProviderConnection.findMany({
@@ -480,10 +604,11 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
         connectionId: input.connectionId,
         actor: input.actor,
         prompt: input.prompt,
+        prRepair: input.prRepair, repairCommandId: input.repairCommandId,
       });
     },
     async sendTurn(input) {
-      return (await runtime()).turn({ capsuleId: input.capsuleId, prompt: input.prompt, steer: false });
+      return (await runtime()).turn({ capsuleId: input.capsuleId, prompt: input.prompt, steer: false, prRepair: input.prRepair, commandId: input.repairCommandId });
     },
     async recordActivity(input) {
       await (await db()).workroomActivity.create({

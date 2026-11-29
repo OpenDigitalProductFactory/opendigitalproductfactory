@@ -1,3 +1,5 @@
+import { decideAutonomousRecovery } from "@/lib/build/autonomous-recovery-policy";
+import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { cron } from "@/lib/jobs/triggers";
 import { jobs } from "@/lib/jobs";
 import { gateAtEntry } from "../quiescence-gates";
@@ -5,7 +7,7 @@ import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
 import type { GithubPrObservation } from "@/lib/build/github-pr-readiness";
 import type { PrRepairPacket } from "@/lib/build/pr-follow-through";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "@/lib/build/pr-ci-repair";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, readAcceptedRepairDispatch, repairDispatchCommandId } from "@/lib/build/pr-ci-repair";
 import { isRecord } from "@/lib/shared/coerce";
 
 export const BUILD_PR_DELIVERY_RECONCILE_CRON = "2,7,12,17,22,27,32,37,42,47,52,57 * * * *";
@@ -351,6 +353,38 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       // authority unless quiet or advise-only. Other rooms keep their posture.
       const repairAuthority = (capsule.featureBuildId || prCustodyEligible) && posture.authority !== "record"
         ? "dispatch" : posture.authority;
+      // Older holds only stored the generic proposal key. Admit one retry
+      // only when the latest exact-head system receipt proves startup exited
+      // before a repair turn. A generic staged/withheld proposal is not proof.
+      const observedHead = observation.headSha;
+      const follow = state.followThrough;
+      const legacyOrPending = follow.hold === "awaiting-person" && follow.judgedHeadSha === observedHead
+        && [`follow-through:repair-propose:${observedHead}`, `follow-through:repair-startup-retry-pending:${observedHead}`].includes(follow.attentionKey ?? "");
+      if (prCustodyEligible && observation.state === "OPEN" && !observation.merged
+        && observation.number === prNumber && observation.url === prUrl && observedHead && capsule.headSha === observedHead
+        && (legacyOrPending || follow.judgedHeadSha !== observedHead)) {
+        // Read acceptance first, even in a now-quiet room. A committed repair
+        // is evidence to project, not authority to touch the worker again.
+        const acceptedRetry = await readAcceptedRepairDispatch(
+          prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("startup-retry", observedHead),
+        );
+        if (acceptedRetry) {
+          state = { ...state, followThrough: {
+            ...follow, hold: "repairing", judgedHeadSha: observedHead, attentionKey: null,
+            attempts: decideAutonomousRecovery({ failureClass: "post-push-ci-failure", state: follow.attempts }).state,
+          } };
+        } else if (actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
+          && follow.attentionKey !== `follow-through:repair-startup-retry-pending:${observedHead}`) {
+          const proof = await readRepairStartupProof(prisma, { roomId: capsule.id, capsuleId: capsule.capsuleId,
+            headSha: observedHead, prNumber, prUrl });
+          const recoverAcceptedInitial = proof === "unsafe" && follow.judgedHeadSha !== observedHead
+            && await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("initial", observedHead));
+          if (proof !== "none" && !recoverAcceptedInitial) state = { ...state, followThrough: {
+            ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+            attentionKey: `follow-through:${proof === "proven" ? "repair-startup-retry-pending" : "repair-propose"}:${observedHead}`,
+          } };
+        }
+      }
       const outcome = await executeBuildPrDeliveryAction({
         state,
         observation,
@@ -438,6 +472,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                     baseBranch: capsule.baseBranch ?? custody?.baseBranch ?? "main",
                     headBranch: capsule.headBranch!,
                     accountableOwnerPrincipalId,
+                    authorizedUpdatedAt: capsule.updatedAt,
                     authorLogin: custody?.authorLogin ?? null,
                     authorType: custody?.authorType ?? null,
                     packet,
@@ -470,10 +505,26 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         : mayRoute && announcement?.issue && attentionKey
           ? { headSha, authorityKey, attentionKey, issue: announcement.issue, disposition: { kind: "pending" as const } }
           : null;
+      const originalWorkspace = isRecord(capsule.workspaceState) ? capsule.workspaceState : {};
+      let workspaceBeforeSave = capsule.workspaceState;
+      if (prCustodyEligible && outcome.actuated && outcome.followThrough.kind === "repair") {
+        const fresh = await prisma.workroom.findUnique({
+          where: { id: capsule.id }, select: { updatedAt: true, headSha: true, workspaceState: true },
+        });
+        const freshWorkspace = isRecord(fresh?.workspaceState) ? fresh.workspaceState : {};
+        if (!fresh || fresh.updatedAt.getTime() !== capsule.updatedAt.getTime()
+          || fresh.headSha !== capsule.headSha
+          || ["prDelivery", PR_FOLLOW_THROUGH_HANDOFF_KEY, "prCustody"].some(key =>
+            canonicalJson(freshWorkspace[key] ?? null) !== canonicalJson(originalWorkspace[key] ?? null))) {
+          compareAndSwapLost += 1;
+          continue;
+        }
+        workspaceBeforeSave = fresh.workspaceState;
+      }
       const nextWorkspaceState = writeBuildPrDeliveryState(
         closeoutPlan.kind === "close"
           ? {
-              ...(isRecord(capsule.workspaceState) ? capsule.workspaceState : {}),
+              ...(isRecord(workspaceBeforeSave) ? workspaceBeforeSave : {}),
               prCloseout: {
                 outcome: closeoutPlan.outcome,
                 targetStatus: closeoutPlan.targetStatus,
@@ -486,13 +537,13 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                 closedAt: new Date().toISOString(),
               },
             }
-          : capsule.workspaceState,
+          : workspaceBeforeSave,
         outcome.state,
       );
       if (handoff || priorHandoff) nextWorkspaceState[PR_FOLLOW_THROUGH_HANDOFF_KEY] = handoff;
       const workspacePayload = nextWorkspaceState as unknown as import("@dpf/db").Prisma.InputJsonValue;
       const saved = await prisma.workroom.updateMany({
-        where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: workspaceBeforeSave as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: workspacePayload,
           // Never erase a room's recorded head on an observation that lacked one.
@@ -585,6 +636,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           producer: "pull-request-follow-through",
           subject: { kind: "workroom", id: capsule.capsuleId },
           blockingFacts: issue.blockingFacts,
+          ...(attentionKey === `follow-through:repair-startup-retry-exhausted:${headSha}`
+            ? { blockerClass: "infrastructure" as const } : {}),
           declarations: { proposeBoundary: issue.proposeBoundary },
           report: {
             source: "workroom-pr-follow-through", severity: "high", title: issue.title, description: issue.description,
@@ -653,7 +706,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         lastError: String(error instanceof Error ? error.message : error).slice(0, 240),
       };
       const saved = await prisma.workroom.updateMany({
-        where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: writeBuildPrDeliveryState(
             capsule.workspaceState,

@@ -228,6 +228,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       baseBranch: "main",
       headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
       headSha: HEAD,
+      updatedAt: new Date("2026-11-29T00:00:00Z"),
       pullRequestNumber: 7184,
       pullRequestUrl: "https://github.com/o/r/pull/7184",
       workspaceState: {
@@ -260,6 +261,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       ),
       resolveActor: vi.fn().mockResolvedValue({ userId: "u-owner", agentId: PR_CI_REPAIR_TOOL, principalId: "prin-owner" }),
       isSessionLive: vi.fn().mockReturnValue(false),
+      claimDispatch: vi.fn().mockResolvedValue(true),
       selectProviderAccount: vi.fn().mockResolvedValue({ provider: "codex", connectionId: "conn-codex" }),
       startSession: vi.fn().mockResolvedValue({ success: true, message: "started" }),
       sendTurn: vi.fn().mockResolvedValue({ success: true, message: "sent" }),
@@ -311,6 +313,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",
@@ -350,8 +353,10 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
         ? { success: true, message: "admitted" }
         : { success: false, error: "unauthorized", message: "Not admitted to this Workroom" });
     const recordActivity = vi.fn().mockResolvedValue(undefined);
-    vi.doMock("@dpf/db", () => ({
-      prisma: {
+    vi.doMock("@dpf/db", () => {
+      const prisma = {
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(prisma),
         workroom: {
           findUnique: vi.fn().mockResolvedValue({
             ...room,
@@ -377,9 +382,10 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
         aiProviderConnection: {
           findMany: vi.fn().mockResolvedValue([{ status: "active", connectionId: "conn-codex" }]),
         },
-        workroomActivity: { create: recordActivity },
-      },
-    }));
+        workroomActivity: { create: recordActivity, findFirst: vi.fn().mockResolvedValue(null), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      };
+      return { prisma };
+    });
     vi.doMock("@/lib/workroom-runtime/runtime-account", () => ({ runtimeAccountDriver: () => "codex" }));
     vi.doMock("@/lib/workroom-runtime/runtime-tools", () => ({ workroomRuntimeSupervisor: () => ({ start }) }));
 
@@ -388,6 +394,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
         capsuleId: "WC-PR7184",
         owner: "o",
         repo: "r",
+        authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
         prNumber: 7184,
         prUrl: "https://github.com/o/r/pull/7184",
         baseBranch: "main",
@@ -428,6 +435,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",
@@ -441,12 +449,30 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
     expect(d.sendTurn).not.toHaveBeenCalled();
   });
 
+  it("refuses dispatch from an old authorization snapshot before any reservation or runtime work", async () => {
+    const d = workroomDeps({ readRoomIdentity: vi.fn().mockResolvedValue(custodyRoom({
+      updatedAt: new Date("2026-11-29T00:00:01Z"),
+    })) });
+    const result = await dispatchWorkroomPrCiRepair({
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket(),
+    }, d);
+    expect(result).toBe("unavailable");
+    expect(d.claimDispatch).not.toHaveBeenCalled();
+    expect(d.startSession).not.toHaveBeenCalled();
+    expect(d.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("reuses a live supervised runtime session via sendTurn instead of opening a second session", async () => {
     const d = workroomDeps({ isSessionLive: vi.fn().mockReturnValue(true) });
     const res = await dispatchWorkroomPrCiRepair({
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",
@@ -460,12 +486,89 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
     expect(d.startSession).not.toHaveBeenCalled();
   });
 
+  it("reserves the startup retry once and never attaches it to an already-live runtime", async () => {
+    const claimDispatch = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const d = workroomDeps({ claimDispatch });
+    const retry = {
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket({ startupRetry: true }),
+    };
+    expect(await dispatchWorkroomPrCiRepair(retry, d)).toBe("dispatched");
+    expect(await dispatchWorkroomPrCiRepair(retry, d)).toBe("unavailable");
+    vi.mocked(d.isSessionLive).mockReturnValue(true);
+    expect(await dispatchWorkroomPrCiRepair(retry, d)).toBe("unavailable");
+    expect(claimDispatch).toHaveBeenCalledTimes(2);
+    expect(d.startSession).toHaveBeenCalledTimes(1);
+    expect(d.sendTurn).not.toHaveBeenCalled();
+    expect(claimDispatch).toHaveBeenCalledWith("room-7184", HEAD, "startup-retry", false, expect.any(Date));
+  });
+
+  it("does not duplicate an initial dispatch if its projection write was lost", async () => {
+    const claimDispatch = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const d = workroomDeps({ claimDispatch });
+    const input = {
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket(),
+    };
+    expect(await dispatchWorkroomPrCiRepair(input, d)).toBe("dispatched");
+    vi.mocked(d.isSessionLive).mockReturnValue(true);
+    expect(await dispatchWorkroomPrCiRepair(input, d)).toBe("unavailable");
+    expect(claimDispatch).toHaveBeenNthCalledWith(1, "room-7184", HEAD, "initial", false, expect.any(Date));
+    expect(claimDispatch).toHaveBeenNthCalledWith(2, "room-7184", HEAD, "initial", true, expect.any(Date));
+    expect(d.startSession).toHaveBeenCalledTimes(1);
+    expect(d.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("recovers an accepted retry after lost projection without reserving or dispatching again", async () => {
+    const readAcceptedDispatch = vi.fn().mockResolvedValue(true);
+    const d = workroomDeps({ readAcceptedDispatch, isSessionLive: vi.fn().mockReturnValue(true) });
+    const outcome = await dispatchWorkroomPrCiRepair({
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket({ startupRetry: true }),
+    }, d);
+    expect(outcome).toBe("dispatched");
+    expect(readAcceptedDispatch).toHaveBeenCalledWith("room-7184", "WC-PR7184", `repair-dispatch:startup-retry:${HEAD}`);
+    expect(d.claimDispatch).not.toHaveBeenCalled();
+    expect(d.startSession).not.toHaveBeenCalled();
+    expect(d.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes startup failure from an unavailable turn on a live session", async () => {
+    const error = { success: false, error: "runtime_unavailable", message: "Worker initialization exited", data: { startupPhase: "before-session-open" } };
+    const d = workroomDeps({
+      startSession: vi.fn().mockResolvedValue(error),
+      sendTurn: vi.fn().mockResolvedValue(error),
+    });
+    const input = {
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket(),
+    };
+    expect(await dispatchWorkroomPrCiRepair(input, d)).toBe("repair-startup-unavailable");
+    vi.mocked(d.startSession).mockResolvedValue({ ...error, data: { startupPhase: "unknown" } });
+    expect(await dispatchWorkroomPrCiRepair(input, d)).toBe("unavailable");
+    vi.mocked(d.isSessionLive).mockReturnValue(true);
+    expect(await dispatchWorkroomPrCiRepair(input, d)).toBe("unavailable");
+  });
+
   it("returns unavailable honestly when no runtime account or owner actor is available", async () => {
     const noAccount = workroomDeps({ selectProviderAccount: vi.fn().mockResolvedValue(null) });
     await expect(dispatchWorkroomPrCiRepair({
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",
@@ -482,6 +585,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",
@@ -506,6 +610,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
       capsuleId: "WC-PR7184",
       owner: "o",
       repo: "r",
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
       prNumber: 7184,
       prUrl: "https://github.com/o/r/pull/7184",
       baseBranch: "main",

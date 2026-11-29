@@ -87,6 +87,20 @@ export async function getWorkroomPostureDefault(
   }
 }
 
+/** Read under the effect transaction so a platform posture change and an
+ * accepted effect have a defined order. Unlike the render read, fail closed. */
+export async function lockWorkroomPostureDefault(
+  tx: { $queryRaw<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> },
+): Promise<RoomPostureDeclaration | null> {
+  const [row] = await tx.$queryRaw<Array<{ autonomyPolicy: unknown }>>`
+    SELECT "autonomyPolicy" FROM "DecisionPerspectiveProfile"
+    WHERE "profileId" = ${PLATFORM_PROFILE_ID}
+    FOR SHARE
+  `;
+  if (!row) throw new Error("Workroom platform posture is unavailable for actuation");
+  return parseWorkroomPostureDefault(asRecord(row.autonomyPolicy)[DEFAULT_KEY]);
+}
+
 /** Set the decreed default, preserving every other autonomyPolicy key. */
 export async function setWorkroomPostureDefault(
   next: RoomPostureDeclaration,

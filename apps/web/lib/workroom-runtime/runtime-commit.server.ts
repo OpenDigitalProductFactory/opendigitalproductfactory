@@ -10,6 +10,9 @@
 
 import { prisma } from "@dpf/db";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
+import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-announce";
+import { lockWorkroomPostureDefault } from "@/lib/work-management/workroom-posture-defaults";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "@/lib/build/pr-ci-repair";
 import { executionHostRef } from "@/lib/agent-toolchain/execution-host-registry";
 import { revalidatePortalContext } from "@/lib/portal-context/invalidation";
 import { publishRecordedWorkCapsuleActivity } from "@/lib/work-capsules/activity-events";
@@ -25,7 +28,14 @@ import { decideProtectedExecutionBinding, findProtectedExecutionBinding, protect
 import { readStoredRuntimeSession, type StoredRuntimeSession } from "./supervised-session";
 import { insertEffects, PROTECTED_LAUNCH_EFFECT_KIND, retireEffects, settleEffect } from "./workroom-effect-store";
 
-export type RuntimeCommitInput = { capsuleId: string; commandId: string; command: RuntimeCommand; actor: WorkCapsuleActor };
+export type PrRepairBinding = {
+  headSha: string; prNumber: number; prUrl: string; repositoryFullName: string;
+  headBranch: string; accountableOwnerPrincipalId: string; expectedUpdatedAt: string;
+};
+export type RuntimeCommitInput = {
+  capsuleId: string; commandId: string; command: RuntimeCommand; actor: WorkCapsuleActor;
+  prRepair?: PrRepairBinding; expectedRuntimeGeneration?: string;
+};
 
 /** The stored reply, or null when the room does not exist. */
 export type RuntimeCommitter = (input: RuntimeCommitInput) => Promise<Record<string, unknown> | null>;
@@ -165,9 +175,31 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
         actor: { userId: input.actor.userId, agentId: input.actor.agentId },
         run: async (receiptTx) => {
           const tx = receiptTx as unknown as CommitTx;
-          const room = await tx.workroom.findUnique({ where: { capsuleId: input.capsuleId }, select: { id: true, workspaceState: true } });
+          const room = await tx.workroom.findUnique({ where: { capsuleId: input.capsuleId }, select: {
+            id: true, workspaceState: true, headSha: true, executorKind: true, archivedAt: true, status: true, updatedAt: true, scopeClaims: true,
+            featureBuildId: true, repositoryFullName: true, headBranch: true, baseBranch: true, pullRequestNumber: true, pullRequestUrl: true,
+          } });
           if (!room) throw new RoomNotFoundError();
           const before = readStoredRuntimeSession(room.workspaceState);
+          const repair = input.prRepair;
+          if (repair && (room.archivedAt || isTerminalCapsuleStatus(room.status)
+            || !isEligiblePrCustodyRoom(room) || room.headSha !== repair.headSha
+            || room.updatedAt.toISOString() !== repair.expectedUpdatedAt
+            || room.repositoryFullName?.toLowerCase() !== repair.repositoryFullName.toLowerCase()
+            || room.headBranch !== repair.headBranch || room.pullRequestNumber !== repair.prNumber
+            || room.pullRequestUrl !== repair.prUrl
+            || readPrCustodyRecord(room.workspaceState)?.accountableOwnerPrincipalId !== repair.accountableOwnerPrincipalId
+            || (input.command.type === "session.open" ? before?.status === "supervised"
+              : input.command.type !== "turn.request" || before?.status !== "supervised"
+                || !input.expectedRuntimeGeneration || before.generation !== input.expectedRuntimeGeneration))) {
+            throw new Error("PR repair custody or runtime state changed before acceptance");
+          }
+          if (repair) {
+            const platformDefault = await lockWorkroomPostureDefault(tx);
+            const posture = resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
+              platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null });
+            if (!posture.actuationAllowed) throw new Error("Workroom posture no longer permits repair actuation");
+          }
           const decision = decideRuntimeCommand({ session: before }, input.commandId, input.command);
           const run = tx;
           const at = clock();

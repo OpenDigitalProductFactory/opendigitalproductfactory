@@ -169,7 +169,7 @@ describe("start", () => {
   it("revokes the credential when the runtime cannot start", async () => {
     const h = harness();
     vi.mocked(h.adapter.openSession).mockRejectedValueOnce(new Error("no codex"));
-    await expect(h.runtime.start({ capsuleId: "WC-1", provider: "codex", actor })).resolves.toMatchObject({ error: "runtime_unavailable" });
+    await expect(h.runtime.start({ capsuleId: "WC-1", provider: "codex", actor })).resolves.toMatchObject({ error: "runtime_unavailable", data: { startupPhase: "before-session-open" } });
     expect(h.revokeTokens).toHaveBeenCalledWith(expect.objectContaining({ tokenId: "tok-1" }));
   });
 });

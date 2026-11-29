@@ -167,7 +167,9 @@ export function planPrFollowThroughAnnouncement(input: {
       ? "Workroom coordinator: confirm an eligible repair identity. Build Studio will recheck eligibility on the next delivery tick."
       : decision.reason === "repair-identity-refused"
         ? "Workroom coordinator: resolve the authorization refusal. Build Studio will keep watching this head, without retrying the refused action."
-        : null
+        : decision.reason === "repair-startup-retry-exhausted"
+          ? "Platform operator: inspect the supervised coding runtime and its exact-head dispatch receipt before authorizing further repair. The reconciler will not repeat this startup retry."
+          : null
     : null;
   const summary = decision.kind === "repair"
     ? decision.mode === "propose"

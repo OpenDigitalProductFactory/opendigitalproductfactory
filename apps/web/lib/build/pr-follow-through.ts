@@ -64,13 +64,14 @@ export type PrFollowThroughV1 = {
 
 export type PrRepairAuthority = "dispatch" | "propose" | "record";
 export type PrRepairDispatchResult =
-  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused";
+  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable";
 
 export type PrRepairPacket = {
   headSha: string;
   failureClass: typeof REPAIR_FAILURE_CLASS;
   attempt: number;
   bound: number;
+  startupRetry?: true;
   failingChecks: PrFailingCheck[];
   /** What the repair may and may not do (§3.5 "Never relaxed"). */
   constraints: readonly string[];
@@ -88,6 +89,7 @@ export const PR_REPAIR_CONSTRAINTS = [
 export type PrAttentionReason =
   | "repair-identity-unavailable"
   | "repair-identity-refused"
+  | "repair-startup-retry-exhausted"
   | "infrastructure-persists"
   | "infrastructure-not-rerunnable"
   | "repair-budget-exhausted"
@@ -173,6 +175,7 @@ export function decidePrFollowThrough(input: {
   readiness: GithubPrReadiness;
   checks: readonly GithubCheckObservation[];
   authority: PrRepairAuthority;
+  allowStartupRetry?: boolean;
 }): PrFollowThroughDecision {
   const prior = input.followThrough;
   const headSha = input.readiness.headSha;
@@ -196,7 +199,11 @@ export function decidePrFollowThrough(input: {
   const recheckIdentity = input.authority === "dispatch"
     && prior.attentionKey === attentionKeyFor("repair-identity-unavailable", headSha)
     && failing.some((check) => check.class === "defect");
-  if (prior.judgedHeadSha === headSha && !recheckIdentity) {
+  const retryStartup = input.allowStartupRetry === true && input.authority === "dispatch"
+    && prior.judgedHeadSha === headSha
+    && prior.attentionKey === attentionKeyFor("repair-startup-retry-pending", headSha)
+    && failing.some((check) => check.class === "defect");
+  if (prior.judgedHeadSha === headSha && !recheckIdentity && !retryStartup) {
     return { kind: "hold", headSha, followThrough: { ...prior, failing } };
   }
 
@@ -238,7 +245,7 @@ export function decidePrFollowThrough(input: {
       kind: "repair",
       mode: "dispatch",
       headSha,
-      packet: repairPacket(headSha, failing, attempt),
+      packet: { ...repairPacket(headSha, failing, attempt), ...(retryStartup ? { startupRetry: true as const } : {}) },
       followThrough: judged({ hold: "repairing", attempts: recovery.state, attentionKey: null }),
     };
   }

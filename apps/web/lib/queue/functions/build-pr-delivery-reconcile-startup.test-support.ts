@@ -1,0 +1,78 @@
+import { expect, it, type Mock } from "vitest";
+import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
+
+export function registerLegacyStartupRetryTests({
+  mocks, prUrl, prCustody, custodyRoom, redPolicyGuards, runBuildPrDeliveryReconcile,
+}: {
+  mocks: { findMany: Mock; observe: Mock; activityFindFirst: Mock; dispatchWorkroom: Mock; roomFindUnique: Mock; updateMany: Mock };
+  prUrl: string;
+  prCustody: () => Record<string, unknown>;
+  custodyRoom: (overrides: Record<string, unknown>) => Record<string, unknown>;
+  redPolicyGuards: () => unknown;
+  runBuildPrDeliveryReconcile: () => Promise<{ actuated: number }>;
+}): void {
+  it.each([["proven", true], ["ambiguous", false], ["later-command", false], ["unjudged-later-command", false]])("checks legacy startup evidence (%s)", async (scenario, shouldDispatch) => {
+    const delivery = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl: prUrl });
+    if (scenario !== "unjudged-later-command") {
+      delivery.followThrough.hold = "awaiting-person";
+      delivery.followThrough.attentionKey = "follow-through:repair-propose:sha1";
+      delivery.followThrough.judgedHeadSha = "sha1";
+    }
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), delivery);
+    const initial = custodyRoom({ workspaceState });
+    const runtimeSession = { generation: "accepted-generation", status: "supervised" };
+    mocks.findMany.mockResolvedValue([initial]);
+    mocks.roomFindUnique.mockResolvedValue({ ...initial, workspaceState: { ...workspaceState, runtimeSession } });
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.activityFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      sequence: 3,
+      summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
+      payload: { prNumber: 7184, headSha: "sha1", prUrl: prUrl, provider: "codex", error: "runtime_unavailable",
+        detail: scenario !== "ambiguous" ? "The codex runtime could not start: initialize: the runtime exited (1)" : "Runtime state is unknown" },
+    }).mockResolvedValueOnce(String(scenario).endsWith("later-command") ? { id: "session-already-accepted" } : null);
+    expect((await runBuildPrDeliveryReconcile()).actuated).toBe(shouldDispatch ? 1 : 0);
+    if (shouldDispatch) {
+      expect(mocks.dispatchWorkroom).toHaveBeenCalledWith(expect.objectContaining({
+        packet: expect.objectContaining({ headSha: "sha1", startupRetry: true }),
+      }));
+      expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ workspaceState: { equals: { ...workspaceState, runtimeSession } } }),
+        data: expect.objectContaining({ workspaceState: expect.objectContaining({ runtimeSession }) }),
+      }));
+    } else expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+  });
+  it("projects an accepted legacy retry on the next sweep after losing the first delivery write", async () => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    state.followThrough.hold = "awaiting-person";
+    state.followThrough.attentionKey = "follow-through:repair-propose:sha1";
+    state.followThrough.judgedHeadSha = "sha1";
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    const initial = custodyRoom({ workspaceState });
+    const runtimeSession = { generation: "accepted-generation", status: "supervised" };
+    let accepted = false;
+    mocks.findMany.mockResolvedValue([initial]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.roomFindUnique.mockResolvedValue({ ...initial, workspaceState: { ...workspaceState, runtimeSession } });
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (where.commandKey === "repair-dispatch:startup-retry:sha1") return accepted ? {
+        payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "thread-existing" } } },
+      } : null;
+      if (typeof where.sequence?.gt === "number") return accepted ? { id: "accepted-runtime-command" } : null;
+      return { sequence: 3, summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
+        payload: { prNumber: 7184, headSha: "sha1", prUrl, error: "runtime_unavailable", startupPhase: "before-session-open" } };
+    });
+    mocks.dispatchWorkroom.mockImplementationOnce(async () => { accepted = true; return "dispatched"; });
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+    await runBuildPrDeliveryReconcile();
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: { ...workspaceState, runtimeSession },
+      scopeClaims: [{ workroomPosture: { proactivityLevel: "quiet" }, recordedAt: "2026-11-29T00:00:00Z" }],
+    })]);
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough).toMatchObject({
+      hold: "repairing", judgedHeadSha: "sha1", attentionKey: null,
+      attempts: { attempts: { "post-push-ci-failure": 1 } },
+    });
+  });
+
+}
