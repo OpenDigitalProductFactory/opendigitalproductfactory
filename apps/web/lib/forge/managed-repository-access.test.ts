@@ -178,6 +178,37 @@ describe("loadManagedRepositoryStatus", () => {
     expect(failed.lastAnsweredAt).toBe(t0.toISOString());
   });
 
+  it("does not carry an old access check over to a replacement credential", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(response(401, {}))
+      .mockResolvedValueOnce(response(200, { permissions: { pull: true, triage: true } }));
+    const store = db({ url: "acme/widgets", cred: { secretRef: `enc:${TOKEN}`, status: "active" } });
+
+    expect((await loadManagedRepositoryStatus(store, { fetchImpl })).status).toBe("login-expired");
+    vi.mocked(store.credentialEntry.findUnique).mockResolvedValue({ secretRef: "enc:replacement-test-token", status: "active" });
+    expect((await loadManagedRepositoryStatus(store, { fetchImpl })).status).toBe("connected");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a verified recheck when an older in-flight check finishes afterward", async () => {
+    let finishOld!: (value: ReturnType<typeof response>) => void;
+    let startOld!: () => void;
+    const started = new Promise<void>((resolve) => { startOld = resolve; });
+    const fetchImpl = vi.fn().mockImplementationOnce(() => new Promise((resolve) => {
+      finishOld = resolve;
+      startOld();
+    })).mockResolvedValueOnce(response(200, { permissions: { pull: true, triage: true } }));
+    const store = db({ url: "acme/widgets", cred: { secretRef: `enc:${TOKEN}`, status: "active" } });
+
+    const pending = loadManagedRepositoryStatus(store, { fetchImpl });
+    await started;
+    expect((await loadManagedRepositoryStatus(store, { fetchImpl, force: true })).status).toBe("connected");
+    finishOld(response(401, {}));
+    await pending;
+    expect((await loadManagedRepositoryStatus(store, { fetchImpl })).status).toBe("connected");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("treats an inactive credential as Not connected", async () => {
     const view = await loadManagedRepositoryStatus(db({ url: "acme/widgets", cred: { secretRef: null, status: "unconfigured" } }), { fetchImpl: vi.fn() });
     expect(view.status).toBe("not-connected");
