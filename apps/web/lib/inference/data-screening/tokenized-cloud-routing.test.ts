@@ -29,6 +29,12 @@ describe("ordinary conversation and tokenized cloud eligibility", () => {
     expect(screen(content).screen.receipt.routeEffect).toBe("local-only");
   });
 
+  it("explains a held unbound contact without recording its address", () => {
+    const { receipt } = screen("Draft a greeting for ada@example.com.").screen;
+    expect(receipt.explanationCodes).toContain("mask-materiality-unbound");
+    expect(JSON.stringify(receipt)).not.toContain("ada@example.com");
+  });
+
   it("tokenizes contact details before routing without a replaceable hint", () => {
     const result = createRoutedInferenceScreen({
       messages: [{ role: "user", content: "Draft a greeting for ada@example.com." }],
