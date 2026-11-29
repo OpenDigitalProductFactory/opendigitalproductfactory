@@ -20,6 +20,15 @@ On 2026-11-29 the DEV portal's janitor failed its Git read because `/host-dpf` i
 
 This slice addresses OBJ-ESTATE-1 and the observe-only parts of OBJ-ESTATE-3, CT-ESTATE-1 through CT-ESTATE-6, AC-ESTATE-1, AC-ESTATE-2 and AC-ESTATE-7. Live cleanup and AC-ESTATE-3 through AC-ESTATE-6 as a whole remain unproved. Rollback disables observation dispatch without touching work or deleting recorded results.
 
+## Workroom proactivity acceptance
+
+BI-3159AEEE owns the dispatch and recovery regression, coordinated with BI-756C899D for canonical effective progress. Use WC-5656DB2E as a reproduction, not as a test that mutates its live capacity. Its drive observed the same spec hold 1,734 times, reported no active task, and still projected Ready. The overseer concluded that an owner was needed. The absent stall notification timestamp is not evidence about delivery through other channels.
+
+- **AC-PROACTIVE-1 — advance:** With no client connected, the existing drive assigns the next already-authorized planning step. It routes independent review to an eligible reviewer after plan coverage exists. Verify both the resulting task and the exact recorded artifact or receipt. A planned or requested transition alone is not a pass.
+- **AC-PROACTIVE-2 — surface a decision:** With a fixture that reproduces a genuine Foundational capacity hold, do not dispatch. Project Held in the existing Workroom view, name the authorized portfolio decision owner, and show the clearing condition and next eligible stage. Route routine agent recovery to its custodian rather than the portfolio owner.
+- **AC-PROACTIVE-3 — resume once:** Repeat the drive tick and deliver the same capacity-change event twice. Assert at most one actionable decision for the hold. After a legitimate recorded clearance, assert exactly one dispatch of the next eligible stage without a new chat. A missing review, expired authority, or unreadable capacity result still refuses dispatch.
+- **AC-PROACTIVE-4 — verify where users see it:** In canonical DEV, verify the held state in the served Workroom and a client-off resume through the existing drive and task result. Capture owner, stage, reason, clearing event and resulting task IDs. Keep simulated fixture evidence distinct from served behavior.
+
 ## Later deliverables — preserve existing owners and gates
 
 | Deliverable | Existing coverage or coordination | Verification before delivery |
