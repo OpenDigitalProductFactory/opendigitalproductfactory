@@ -15,6 +15,33 @@ at a time — one BI, one branch, one PR. Use dpf-tdd for red-green implementati
 dpf-local-merge-ci-before-push plus the completion gate below before any success
 claim, and dpf-pr-with-dco for handoff.
 
+## Single-contact lookup amendment
+
+The owner approved a read-only single-contact lookup on the private coworker
+draft in the workroom decision record. This amendment
+extends the previously existing-retrieval-only assumption in phase 2. It
+preserves OBJ-1 and AC-1 through AC-5 and requires independent review.
+
+Resolve the acting human and assigned coworker from the foreground invocation.
+Treat the selected contact ID as a selector. Verify access to that exact
+contact with existing permissions before reading its protected field. Pass a
+dedicated server-produced message containing that field into screening. Bind
+only its exact path to the verified contact and actor. Discard the binding if
+compaction or message reconstruction loses provenance. Unrelated text, other
+contacts and follow-up messages acquire no authority from this lookup.
+
+Use the existing token vault and dispatch checks. Buffer the reply and verify
+the current recipient, coworker, contact access and policy versions before
+restoration for private display or storage. Refuse restoration on revocation,
+subject mismatch, stale policy, failed dispatch or missing map. Never perform
+tool side effects on restored text in this pilot.
+
+Verify the synthetic positive, unauthorized lookup, changed recipient,
+revocation, mixed unbound data and restricted control at the adapter boundary.
+Record the actual running release, provider and screening/restoration outcomes
+independently on Windows DEV and the operator production installation under each local installation's
+governed procedure. Keep synthetic values and token maps out of evidence.
+
 ## Backlog coverage
 
 Parent BI-7903B3E2. Proposed atomic pilot delivery; coverage receipt pending.
