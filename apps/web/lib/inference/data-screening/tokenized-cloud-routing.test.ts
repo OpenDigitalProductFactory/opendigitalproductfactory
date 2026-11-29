@@ -19,6 +19,7 @@ describe("ordinary conversation and tokenized cloud eligibility", () => {
   });
 
   it.each([
+    "Ada was suspended under the performance review workflow.",
     "Her employee record schema contains a warning.",
     "Ada's personnel file template includes her disciplinary note.",
     "Employee record schema: Ada Example, suspended.",

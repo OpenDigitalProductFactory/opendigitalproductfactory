@@ -58,6 +58,8 @@ type ClassRule = {
 // on an AI-operations, capacity, or product surface, so it needs corroboration.
 const EMPLOYEE_RECORD_VALUE_PATTERN =
   /\b(?:salary|performance review|disciplinary|manager-only|payroll record|employee record|personnel file)\b/i;
+const GENERIC_EMPLOYMENT_DESIGN_REQUEST =
+  /^(?:explain how (?:a|an)|design (?:a|an)|which fields belong in (?:a|an)) (?:employee record|performance review|personnel file) (?:schema|workflow|template)(?: should be designed| with synthetic examples)?[.?!]?$/i;
 // BARE `payroll` moved here from the precise set (BI-67CAF494). It names a
 // DOMAIN, not a record: "the payroll module", "design payroll tax acquisition",
 // "help me with payroll" are all requests ABOUT payroll containing no payroll
@@ -179,16 +181,10 @@ const CLASS_RULES: readonly ClassRule[] = [
     confidence: "inferred",
     textPattern: {
       test(text: string) {
-        // A schema/workflow/template is a design noun, not an employee record.
-        // Remove only that noun phrase, never the rest of the payload. Keep
-        // personal/labelled/value-bearing contexts conservative, and let every
-        // remaining precise occurrence independently retain the boundary.
-        const personalOrValueContext = /(?:\b(?:her|his|their|my|your|our)\b|['’]s\b|[:=]|\d)/i.test(text);
-        const evidence = personalOrValueContext ? text : text.replace(
-          /\b(?:employee records?|performance reviews?|personnel files?)\s+(?:schemas?|workflows?|templates?)\b/gi,
-          " ",
-        );
-        return EMPLOYEE_RECORD_VALUE_PATTERN.test(evidence);
+        // Only a complete generic design question can qualify. Free-form
+        // clauses can carry personnel facts without amounts or possessives.
+        if (!EMPLOYEE_RECORD_VALUE_PATTERN.test(text)) return false;
+        return !GENERIC_EMPLOYMENT_DESIGN_REQUEST.test(text.trim());
       },
     },
   },
