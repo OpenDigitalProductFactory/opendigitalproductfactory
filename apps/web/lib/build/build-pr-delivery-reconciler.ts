@@ -213,6 +213,10 @@ async function applyFollowThroughEffects(input: {
       ? await input.dispatchRepair(decision.packet)
       : "unavailable";
     if (dispatched === "dispatched") return { decision, actuated: true, note: null };
+    if (dispatched === "repair-dispatch-in-flight") return {
+      decision: { kind: "hold", headSha: decision.headSha, followThrough: input.prior },
+      actuated: false, note: dispatched,
+    };
     if (dispatched === "repair-authority-changed") {
       return {
         decision: { kind: "hold", headSha: decision.headSha, followThrough: {

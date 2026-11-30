@@ -7,7 +7,7 @@ import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
 import type { GithubPrObservation } from "@/lib/build/github-pr-readiness";
 import type { PrRepairPacket } from "@/lib/build/pr-follow-through";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, readAcceptedRepairDispatch, repairDispatchCommandId } from "@/lib/build/pr-ci-repair";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, readAcceptedRepairDispatch, repairDispatchCommandId, readRepairReservationProgress } from "@/lib/build/pr-ci-repair";
 import { isRecord } from "@/lib/shared/coerce";
 
 export const BUILD_PR_DELIVERY_RECONCILE_CRON = "2,7,12,17,22,27,32,37,42,47,52,57 * * * *";
@@ -358,6 +358,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       // before a repair turn. A generic staged/withheld proposal is not proof.
       const observedHead = observation.headSha;
       const follow = state.followThrough;
+      let storedStartupRetry: "repair-startup-unavailable" | "repair-authority-changed" | null = null;
       const legacyOrPending = follow.hold === "awaiting-person" && follow.judgedHeadSha === observedHead
         && [`follow-through:repair-propose:${observedHead}`, `follow-through:repair-startup-retry-pending:${observedHead}`].includes(follow.attentionKey ?? "");
       if (prCustodyEligible && observation.state === "OPEN" && !observation.merged
@@ -373,10 +374,23 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
             ...follow, hold: "repairing", judgedHeadSha: observedHead, attentionKey: null,
             attempts: decideAutonomousRecovery({ failureClass: "post-push-ci-failure", state: follow.attempts }).state,
           } };
-        } else if (actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
+        } else {
+          const retryProgress = await readRepairReservationProgress(prisma, {
+            roomId: capsule.id, headSha: observedHead, phase: "startup-retry", prNumber, prUrl,
+          });
+          if (retryProgress === "in-flight") continue;
+          if (retryProgress !== "none") {
+            storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed" : "repair-startup-unavailable";
+            state = { ...state, followThrough: { ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+              attentionKey: `follow-through:repair-startup-retry-pending:${observedHead}` } };
+          }
+        }
+        if (!acceptedRetry && !storedStartupRetry && actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
           && follow.attentionKey !== `follow-through:repair-startup-retry-pending:${observedHead}`) {
           const proof = await readRepairStartupProof(prisma, { roomId: capsule.id, capsuleId: capsule.capsuleId,
             headSha: observedHead, prNumber, prUrl });
+          if (proof === "unsafe" && await readRepairReservationProgress(prisma,
+            { roomId: capsule.id, headSha: observedHead, phase: "startup-retry", prNumber, prUrl }) === "in-flight") continue;
           const recoverAcceptedInitial = proof === "unsafe" && follow.judgedHeadSha !== observedHead
             && await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("initial", observedHead));
           if (proof !== "none" && !recoverAcceptedInitial) state = { ...state, followThrough: {
@@ -462,6 +476,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           : prCustodyEligible && accountableOwnerPrincipalId && capsule.headBranch
             ? {
                 dispatchRepair: async (packet: PrRepairPacket) => {
+                  if (packet.startupRetry && storedStartupRetry) return storedStartupRetry;
                   const { dispatchWorkroomPrCiRepair } = await import("@/lib/build/pr-ci-repair");
                   return dispatchWorkroomPrCiRepair({
                     capsuleId: capsule.capsuleId,
@@ -482,6 +497,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               }
             : {}),
       });
+      if (outcome.state.lastError === "repair-dispatch-in-flight") continue;
       if (outcome.actuated) actuated += 1;
 
       const announcement = planPrFollowThroughAnnouncement({

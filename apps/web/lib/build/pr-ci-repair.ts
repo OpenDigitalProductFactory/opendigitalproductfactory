@@ -21,7 +21,7 @@ import type { PrRepairDispatchResult, PrRepairPacket } from "./pr-follow-through
 import type { GauntletFailure, RouteOutcome } from "./gauntlet-repair";
 import { isRecord } from "@/lib/shared/coerce";
 import type { RuntimeProvider } from "@/lib/executor-drivers/types";
-import type { PrRepairBinding } from "@/lib/workroom-runtime/runtime-commit.server";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, type PrRepairBinding } from "./pr-custody-contract";
 import type { WorkCapsuleActor } from "@/lib/work-capsules/work-capsule-store-types";
 
 import { PR_CI_REPAIR_TOOL } from "./pr-ci-repair-markers";
@@ -39,79 +39,7 @@ const DEPENDENCY_BOT_LOGINS = new Set([
   "app/renovate",
 ]);
 
-export type PrCustodyRecord = {
-  mode: "build-studio-custody" | "observe-only";
-  recoveryReason: string | null;
-  repositoryFullName: string;
-  prNumber: number;
-  prUrl: string;
-  headRepositoryFullName: string | null;
-  headRef: string | null;
-  baseBranch: string | null;
-  headSha: string | null;
-  isDraft: boolean;
-  authorLogin: string | null;
-  authorType: string | null;
-  accountableOwnerPrincipalId: string | null;
-  standingRoomCapsuleId: string | null;
-};
-
-/** Tolerant reader for the custody metadata FLOW-PR-1 writes at `workspaceState.prCustody`. */
-export function readPrCustodyRecord(workspaceState: unknown): PrCustodyRecord | null {
-  if (!isRecord(workspaceState) || !isRecord(workspaceState.prCustody)) return null;
-  const raw = workspaceState.prCustody;
-  const mode = raw.mode === "build-studio-custody" || raw.mode === "observe-only" ? raw.mode : null;
-  if (!mode || typeof raw.repositoryFullName !== "string" || !raw.repositoryFullName) return null;
-  if (typeof raw.prNumber !== "number" || !Number.isInteger(raw.prNumber) || raw.prNumber <= 0) return null;
-  if (typeof raw.prUrl !== "string" || !raw.prUrl) return null;
-  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
-  return {
-    mode,
-    recoveryReason: str(raw.recoveryReason),
-    repositoryFullName: raw.repositoryFullName.trim(),
-    prNumber: raw.prNumber,
-    prUrl: raw.prUrl.trim(),
-    headRepositoryFullName: str(raw.headRepositoryFullName),
-    headRef: str(raw.headRef),
-    baseBranch: str(raw.baseBranch),
-    headSha: str(raw.headSha),
-    isDraft: raw.isDraft === true,
-    authorLogin: str(raw.authorLogin),
-    authorType: str(raw.authorType),
-    accountableOwnerPrincipalId: str(raw.accountableOwnerPrincipalId),
-    standingRoomCapsuleId: str(raw.standingRoomCapsuleId),
-  };
-}
-
-/**
- * Whether a PR-only Workroom holds verified Build Studio custody eligible for
- * bounded repair dispatch (BI-C3EBDCEC FLOW-PR-2). Neither a bot name nor an
- * installed archetype supplies write authority; custody must be explicit,
- * same-repository, non-draft, and backed by an accountable owner.
- */
-export function isEligiblePrCustodyRoom(room: {
-  featureBuildId: string | null;
-  executorKind?: string | null;
-  repositoryFullName?: string | null;
-  baseBranch?: string | null;
-  headBranch?: string | null;
-  workspaceState: unknown;
-}): boolean {
-  if (room.featureBuildId != null) return false;
-  if (room.executorKind !== "build-studio") return false;
-  const custody = readPrCustodyRecord(room.workspaceState);
-  if (!custody || custody.mode !== "build-studio-custody" || custody.recoveryReason !== null) return false;
-  if (custody.isDraft || !custody.accountableOwnerPrincipalId) return false;
-  if (!custody.headRepositoryFullName) return false;
-  if (custody.headRepositoryFullName.toLowerCase() !== custody.repositoryFullName.toLowerCase()) return false;
-  if (room.repositoryFullName && room.repositoryFullName.toLowerCase() !== custody.repositoryFullName.toLowerCase()) {
-    return false;
-  }
-  const headBranch = room.headBranch?.trim() || null;
-  if (!headBranch || !custody.headRef || headBranch !== custody.headRef) return false;
-  const baseBranch = room.baseBranch?.trim() || custody.baseBranch;
-  return Boolean(baseBranch);
-}
+export { isEligiblePrCustodyRoom, readPrCustodyRecord, type PrCustodyRecord } from "./pr-custody-contract";
 
 /** Identifies known dependency bots so repair briefs preserve their proposed dependency intent. */
 export function isDependencyBotAuthor(input: { authorLogin?: string | null; authorType?: string | null }): boolean {
@@ -212,7 +140,7 @@ export type WorkroomPrCiRepairDeps = {
   findAdmittedCoordinator?(roomId: string): Promise<string | null>;
   isSessionLive(capsuleId: string): boolean;
   readAcceptedDispatch?(roomId: string, capsuleId: string, commandId: string): Promise<boolean>;
-  claimDispatch?(roomId: string, headSha: string, phase: "initial" | "startup-retry", reuseLive: boolean, expectedUpdatedAt: Date): Promise<boolean | "authority-changed">;
+  claimDispatch?(roomId: string, headSha: string, phase: "initial" | "startup-retry", reuseLive: boolean, expectedUpdatedAt: Date): Promise<boolean | "authority-changed" | "in-flight">;
   selectProviderAccount(): Promise<{ provider: RuntimeProvider; connectionId: string } | null>;
   startSession(input: {
     capsuleId: string;
@@ -252,6 +180,33 @@ export async function readAcceptedRepairDispatch(
   const reply = payload.result.reply;
   return (payload.commandType === "workroom-runtime.session.open" && typeof reply.threadId === "string")
     || (payload.commandType === "workroom-runtime.turn.request" && (reply.outcome === "started" || reply.outcome === "queued"));
+}
+
+/** Reservation alone is not failure. Wait for a committed runtime command
+ * or an exact, later dispatch outcome before changing the Workroom revision. */
+export async function readRepairReservationProgress(
+  db: Pick<typeof import("@dpf/db").prisma, "workroomActivity">,
+  target: { roomId: string; headSha: string; phase: DispatchPhase; prNumber: number; prUrl: string },
+): Promise<"none" | "in-flight" | "failed" | "authority-changed"> {
+  const { roomId, headSha, phase, prNumber, prUrl } = target;
+  const reservation = await db.workroomActivity.findFirst({
+    where: { workCapsuleId: roomId, kind: "repair-dispatch-reserved",
+      commandScopeKey: `repair-dispatch:${roomId}:${phase}`, commandKey: headSha },
+    select: { sequence: true },
+  });
+  if (!reservation) return "none";
+  if (reservation.sequence == null) return "in-flight";
+  const outcome = await db.workroomActivity.findFirst({
+    where: { workCapsuleId: roomId, kind: "evidence", recordedById: null, recordedByAgentId: null,
+      sequence: { gt: reservation.sequence }, summary: { startsWith: `[not-dispatched head=${headSha}]` },
+      payload: { path: ["phase"], equals: phase } },
+    orderBy: { sequence: "desc" }, select: { payload: true },
+  });
+  const data = outcome?.payload;
+  if (!isRecord(data) || data.prNumber !== prNumber || data.prUrl !== prUrl || data.headSha !== headSha || data.phase !== phase) {
+    return "in-flight";
+  }
+  return data.error === "repair_authority_changed" ? "authority-changed" : "failed";
 }
 
 /** The latest exact-head startup evidence is a recovery hint, never an authority grant. */
@@ -414,6 +369,7 @@ export async function dispatchWorkroomPrCiRepair(
   if (!actor) {
     const claim = await claimDispatch();
     if (claim === "authority-changed") return "repair-authority-changed";
+    if (claim === "in-flight") return await readAccepted() ? "dispatched" : "repair-dispatch-in-flight";
     if (!claim) return await readAccepted() ? "dispatched" : "unavailable";
     result = await deps.sendTurn({ capsuleId: input.capsuleId, prompt, prRepair, repairCommandId });
   } else {
@@ -434,6 +390,7 @@ export async function dispatchWorkroomPrCiRepair(
     }
     const claim = await claimDispatch();
     if (claim === "authority-changed") return "repair-authority-changed";
+    if (claim === "in-flight") return await readAccepted() ? "dispatched" : "repair-dispatch-in-flight";
     if (!claim) return await readAccepted() ? "dispatched" : "unavailable";
     provider = account.provider;
     connectionId = account.connectionId;
@@ -460,6 +417,7 @@ export async function dispatchWorkroomPrCiRepair(
         provider,
         connectionId,
         error: result.error ?? "runtime-unavailable",
+        phase,
         detail: result.message,
         ...(beforeSessionOpen ? { startupPhase: "before-session-open" } : {}),
       },
@@ -570,6 +528,12 @@ function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefined): Wor
         const runtimeStatus = readStoredRuntimeSession(room.workspaceState)?.status;
         if (!reuseLive && runtimeStatus === "supervised") return false;
         if (!room.pullRequestUrl || !room.pullRequestNumber) return false;
+        const progress = await readRepairReservationProgress(tx, {
+          roomId, headSha, phase, prNumber: room.pullRequestNumber, prUrl: room.pullRequestUrl,
+        });
+        if (progress === "in-flight") return "in-flight";
+        if (progress === "authority-changed") return "authority-changed";
+        if (progress === "failed") return false;
         const proof = await readRepairStartupProof(tx, {
           roomId, capsuleId: room.capsuleId, headSha,
           prNumber: room.pullRequestNumber, prUrl: room.pullRequestUrl,

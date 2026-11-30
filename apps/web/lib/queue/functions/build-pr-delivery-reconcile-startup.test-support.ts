@@ -24,7 +24,7 @@ export function registerLegacyStartupRetryTests({
     mocks.findMany.mockResolvedValue([initial]);
     mocks.roomFindUnique.mockResolvedValue({ ...initial, workspaceState: { ...workspaceState, runtimeSession } });
     mocks.observe.mockResolvedValue(redPolicyGuards());
-    mocks.activityFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    mocks.activityFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({
       sequence: 3,
       summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
       payload: { prNumber: 7184, headSha: "sha1", prUrl: prUrl, provider: "codex", error: "runtime_unavailable",
@@ -57,6 +57,7 @@ export function registerLegacyStartupRetryTests({
       if (where.commandKey === "repair-dispatch:startup-retry:sha1") return accepted ? {
         payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "thread-existing" } } },
       } : null;
+      if (where.kind === "repair-dispatch-reserved") return null;
       if (typeof where.sequence?.gt === "number") return accepted ? { id: "accepted-runtime-command" } : null;
       return { sequence: 3, summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
         payload: { prNumber: 7184, headSha: "sha1", prUrl, error: "runtime_unavailable", startupPhase: "before-session-open" } };
@@ -72,6 +73,38 @@ export function registerLegacyStartupRetryTests({
     expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough).toMatchObject({
       hold: "repairing", judgedHeadSha: "sha1", attentionKey: null,
       attempts: { attempts: { "post-push-ci-failure": 1 } },
+    });
+  });
+
+  it("does not save or route a competing sweep while the reserved retry is opening", async () => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    state.followThrough.hold = "awaiting-person";
+    state.followThrough.attentionKey = "follow-through:repair-propose:sha1";
+    state.followThrough.judgedHeadSha = "sha1";
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    const initial = custodyRoom({ workspaceState });
+    let accepted = false;
+    mocks.findMany.mockResolvedValue([initial]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (where.commandKey === "repair-dispatch:startup-retry:sha1") return accepted ? {
+        payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "thread-existing" } } },
+      } : null;
+      if (where.kind === "repair-dispatch-reserved") return { sequence: 4 };
+      if (typeof where.sequence?.gt === "number") {
+        return where.kind === "evidence" ? null : { id: "retry-reservation-already-claimed" };
+      }
+      return { sequence: 3, summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
+        payload: { prNumber: 7184, headSha: "sha1", prUrl, error: "runtime_unavailable", startupPhase: "before-session-open" } };
+    });
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    accepted = true;
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough).toMatchObject({
+      hold: "repairing", attempts: { attempts: { "post-push-ci-failure": 1 } },
     });
   });
 

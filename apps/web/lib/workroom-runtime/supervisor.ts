@@ -1,3 +1,4 @@
+import type { PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { accountExecutionVersion } from "@/lib/routing/provider-account-candidates";
 import { runtimeAccountDriver } from "./runtime-account";
 // The Workroom runtime supervisor (BI-05715F4C, design
@@ -27,7 +28,7 @@ import { TERMINAL_WORKROOM_STATUSES } from "@/lib/work-management/standing-room-
 
 import { createEffectWorker, effectResultCommandId, RetireEffectError, type EffectReport } from "./effect-worker.server";
 import { createEnvelopeHeldRequestStore, type HeldRequestStore } from "./held-request-store";
-import { createRuntimeCommitter, PrRepairAuthorityChangedError, StaleEffectSettlementError, type PrRepairBinding, type RuntimeCommitter } from "./runtime-commit.server";
+import { createRuntimeCommitter, PrRepairAuthorityChangedError, StaleEffectSettlementError, type RuntimeCommitter } from "./runtime-commit.server";
 import type { RoomMessageWakeWrite, RuntimeCommand } from "./runtime-decider";
 import { decideClaudeToolCall } from "./runtime-request-policy";
 import {

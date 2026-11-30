@@ -9,7 +9,8 @@
  * merges, force-pushes, dismisses a check or edits required-check config: the
  * merge queue stays the only writer of `main`.
  */
-import type { ProactivityActionBoundary, ProactivityLevel } from "@dpf/validators/workroom-policy/proactivity-types";
+import type { PrRepairAuthority } from "./pr-follow-through-posture";
+export { resolvePrRepairAuthority, type PrRepairAuthority } from "./pr-follow-through-posture";
 
 import {
   decideAutonomousRecovery,
@@ -62,9 +63,8 @@ export type PrFollowThroughV1 = {
   attentionKey: string | null;
 };
 
-export type PrRepairAuthority = "dispatch" | "propose" | "record";
 export type PrRepairDispatchResult =
-  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed";
+  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed" | "repair-dispatch-in-flight";
 
 export type PrRepairPacket = {
   headSha: string;
@@ -154,16 +154,6 @@ export function classifyFailingChecks(checks: readonly GithubCheckObservation[])
       class: failureClass,
     }];
   });
-}
-
-/** §3.5: preauthorized dispatches; propose (or nothing declared) stages; advise or quiet records. */
-export function resolvePrRepairAuthority(input: {
-  level: ProactivityLevel | null;
-  boundary: ProactivityActionBoundary | null;
-}): PrRepairAuthority {
-  if (input.level === "quiet" || input.boundary === "advise") return "record";
-  if (input.boundary === "preauthorized") return "dispatch";
-  return "propose";
 }
 
 export function attentionKeyFor(reason: string, headSha: string): string {

@@ -10,9 +10,9 @@
 
 import { prisma } from "@dpf/db";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
-import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-announce";
+import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-posture";
 import { lockWorkroomPostureDefault } from "@/lib/work-management/workroom-posture-defaults";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "@/lib/build/pr-ci-repair";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, type PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { executionHostRef } from "@/lib/agent-toolchain/execution-host-registry";
 import { revalidatePortalContext } from "@/lib/portal-context/invalidation";
 import { publishRecordedWorkCapsuleActivity } from "@/lib/work-capsules/activity-events";
@@ -28,10 +28,6 @@ import { decideProtectedExecutionBinding, findProtectedExecutionBinding, protect
 import { readStoredRuntimeSession, type StoredRuntimeSession } from "./supervised-session";
 import { insertEffects, PROTECTED_LAUNCH_EFFECT_KIND, retireEffects, settleEffect } from "./workroom-effect-store";
 
-export type PrRepairBinding = {
-  headSha: string; prNumber: number; prUrl: string; repositoryFullName: string;
-  headBranch: string; accountableOwnerPrincipalId: string; expectedUpdatedAt: string;
-};
 export type RuntimeCommitInput = {
   capsuleId: string; commandId: string; command: RuntimeCommand; actor: WorkCapsuleActor;
   prRepair?: PrRepairBinding; expectedRuntimeGeneration?: string;
