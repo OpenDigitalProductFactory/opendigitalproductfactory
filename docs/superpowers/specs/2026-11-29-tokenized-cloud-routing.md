@@ -8,6 +8,20 @@ Status: author-submitted canonical design candidate; independent approval,
 implementation and live validation remain outstanding.
 Owner: BI-7903B3E2 / WC-6D8EAB3F.
 
+## Approved customer-case entry
+
+The owner selected the signed-in customer's private case for the pilot. This
+supersedes the workforce conversation entry described below. OBJ-1, AC-1,
+AC-3, AC-4 and AC-5 retain their prior obligations. For AC-2, use the private
+customer case detail, its authenticated customer session, its account-visible
+work item and its current assigned active coworker. The client supplies only
+a case selector. Resolve the contact from the session and require the contact
+and account to remain active and canonical. The customer cannot nominate a
+different recipient or coworker. Re-read the session, case ownership, assignment
+and contact access after dispatch before returning the buffered draft. Keep
+the draft private to the current response. Test revoked and foreign case,
+contact, account and coworker at entry and on return. No new standing grants.
+
 ## Single-contact lookup amendment
 
 The owner approved a read-only single-contact lookup on the private coworker
