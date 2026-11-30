@@ -307,16 +307,18 @@ export async function handleTasksResult(
   // submission lane, including when a genuine receipt is already available.
   if (object(row.a2aMetadata)?.initiativeReviewBinding) {
     const { readOriginalReviewResult } = await import("../mcp-task-original-result");
+    const explicitDigest = typeof params?.["requestDigest"] === "string" ? params["requestDigest"] : null;
     const originalResult = await readOriginalReviewResult({
       taskRunId: row.taskRunId, userId, actingAgentId: currentActor?.actingAgentId ?? null,
       tokenGrantScopes: currentActor?.tokenGrantScopes,
-      expected: { requestDigest: typeof params?.["requestDigest"] === "string" ? params["requestDigest"]
-        : String(object(row.a2aMetadata)?.requestDigest ?? ""), updatedAt: row.updatedAt.toISOString() },
+      expected: { requestDigest: explicitDigest ?? String(object(row.a2aMetadata)?.requestDigest ?? ""),
+        updatedAt: row.updatedAt.toISOString() },
+      ...(explicitDigest && /^[a-f0-9]{64}$/.test(explicitDigest) ? { allowHistoricalRead: true as const } : {}),
     });
     if (originalResult) {
       const structured = { taskId, status: mcpTaskStateForWire(row.status),
         terminal: isTerminalTaskStatus(row.status), originalResult, requiresApproval: false, resumable: false };
-      const located = row.status === "input-required" || row.status === "auth-required"
+      const located = originalResult.sourceState !== "historical" && (row.status === "input-required" || row.status === "auth-required")
         ? await withTaskRunApprovalLocation(structured, { taskRunId: row.taskRunId, callerUserId: userId })
         : structured;
       return {
