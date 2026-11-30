@@ -17,6 +17,7 @@
 // Spec: docs/superpowers/specs/2026-06-13-agent-activity-strip-design.md §6.1
 "use client";
 
+import { taskPassByTitle } from "@/lib/build/task-results";
 import type { BuildPlanDoc, TaskResult } from "@/lib/feature-build-types";
 
 type Props = {
@@ -28,13 +29,7 @@ export function FleetDensityBar({ taskResults, buildPlan }: Props) {
   const total = buildPlan?.tasks?.length ?? 0;
   if (total === 0) return null;
 
-  // Dedupe by title — a retried task can appear twice; last result wins.
-  // Mirrors AgentActivityStrip's resultByTitle reduction so both surfaces
-  // count completion the same way.
-  const byTitle = new Map<string, boolean>();
-  for (const r of (Array.isArray(taskResults) ? taskResults : [])) {
-    byTitle.set(r.title, r.testResult?.passed ?? true);
-  }
+  const byTitle = taskPassByTitle(taskResults);
   let done = 0;
   let failed = 0;
   for (const passed of byTitle.values()) {

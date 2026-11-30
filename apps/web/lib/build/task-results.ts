@@ -1,3 +1,4 @@
+import type { TaskResult } from "@/lib/feature-build-types";
 import type { TruthNumericSnapshot } from "./progress-visibility-types";
 import { isRecord } from "../shared/coerce";
 
@@ -29,6 +30,12 @@ const EMPTY_RESULTS: NormalizedTaskResults = {
     observedAt: null,
   },
 };
+
+/** Legacy per-task results use the last result for a retried title. Single-shot
+ * summaries carry no per-task state for these indicators. */
+export function taskPassByTitle(rows: TaskResult[] | null): Map<string, boolean> {
+  return new Map((Array.isArray(rows) ? rows : []).map(row => [row.title, row.testResult?.passed ?? true]));
+}
 
 export function normalizeTaskResults(value: unknown): NormalizedTaskResults {
   if (Array.isArray(value)) {
