@@ -1,3 +1,7 @@
+---
+status: draft
+---
+
 # Route held governance decisions to their owning case
 
 Status: author draft. This design does not authorize dispatch, change a grant, or approve a decision.
