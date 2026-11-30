@@ -84,8 +84,8 @@ restricted execution capture/seal and canonical writer fence.
 
 ## 4. Research and design grounding
 
-The shared design compares AWS Step Functions redrive and Temporal reset with
-DPF's evidence and authority requirements. Reuse their useful insistence on
+The shared design compares AWS Step Functions redrive and Temporal Activity
+idempotency with DPF's evidence and authority requirements. Reuse their useful insistence on
 stable execution identity and auditable lineage. Do not carry over a redrive,
 reset, replay, budget refresh or deadline reset into an execution-uncertain DPF
 review. The closer local comparison is BI-5EF67818, which added a closed S5
