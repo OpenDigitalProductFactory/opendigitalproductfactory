@@ -5,7 +5,7 @@ import type { runBuildPrDeliveryReconcile as runReconcile } from "./build-pr-del
 export function registerCaseOutcomeTests({
   mocks, custodyRoom, prCustody, redPolicyGuards, openNoRed, runBuildPrDeliveryReconcile,
 }: {
-  mocks: Record<"findMany" | "observe" | "updateMany" | "dispatchWorkroom", Mock>;
+  mocks: Record<"findMany" | "observe" | "updateMany" | "dispatchWorkroom" | "createIssue", Mock>;
   custodyRoom: (overrides?: Record<string, unknown>) => unknown;
   prCustody: (overrides?: Record<string, unknown>) => unknown;
   redPolicyGuards: () => unknown;
@@ -96,7 +96,7 @@ export function registerCaseOutcomeTests({
     }]);
   });
 
-  it("reports an owned recovery refusal for a persisted exhausted startup without starting repair again", async () => {
+  it.each(["sha1", "stale-head"])("records the exhausted startup handoff only for current custody (%s)", async (custodyHead) => {
     const prUrl = "https://github.com/o/r/pull/7184";
     const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
     state.followThrough = {
@@ -106,7 +106,7 @@ export function registerCaseOutcomeTests({
       attentionKey: "follow-through:repair-startup-retry-exhausted:sha1",
     };
     const workspaceState = {
-      ...writeBuildPrDeliveryState(prCustody(), { ...state, nextObservationAt: null }),
+      ...writeBuildPrDeliveryState(prCustody({ headSha: custodyHead }), { ...state, nextObservationAt: null }),
       prFollowThroughHandoff: null,
     };
     mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
@@ -126,6 +126,15 @@ export function registerCaseOutcomeTests({
     };
     expect(first.caseOutcomes).toEqual([ownedRefusal]);
     expect(second.caseOutcomes).toEqual([ownedRefusal]);
+    // Reconstruct the handoff from persisted state, not from a new failure signal.
+    // A projection alone is not a durable recovery ask, and is no permit to start.
+    expect(persisted.prFollowThroughHandoff).toEqual(custodyHead === "sha1" ? expect.objectContaining({
+      headSha: "sha1",
+      attentionKey: "follow-through:repair-startup-retry-exhausted:sha1",
+      authorityKey: expect.any(String),
+      disposition: expect.objectContaining({ kind: "routed", reportId: "PIR-1" }),
+    }) : null);
+    expect(mocks.createIssue).toHaveBeenCalledTimes(custodyHead === "sha1" ? 1 : 0);
     expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
   });
 }

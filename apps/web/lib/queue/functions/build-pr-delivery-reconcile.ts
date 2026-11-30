@@ -544,11 +544,6 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       if (outcome.state.lastError === "repair-dispatch-in-flight") continue;
       if (outcome.actuated) actuated += 1;
 
-      const announcement = planPrFollowThroughAnnouncement({
-        room: { id: capsule.id, capsuleId: capsule.capsuleId, featureBuildId: capsule.featureBuildId, prNumber, prUrl },
-        priorAttentionKey: state.followThrough.attentionKey,
-        decision: outcome.followThrough,
-      });
       const priorHandoff = readPrFollowThroughHandoff(capsule.workspaceState);
       const authorityKey = JSON.stringify([
         mode, repairAuthority, posture.level, posture.boundary, accountableOwnerPrincipalId, capsule.leaseHolderPrincipalId,
@@ -559,6 +554,22 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const mayRoute = mode === "enforce" && repairAuthority !== "record" && observation.state === "OPEN"
         && !observation.merged && observation.number === prNumber && observation.url === prUrl
         && headSha !== "" && outcome.state.followThrough.judgedHeadSha === headSha;
+      // Older exhausted holds may have the dedupe key but no persisted recovery ask.
+      // Rebuild the ask, not the repair attempt, only for the same admitted red head.
+      const restoreExhaustedAsk = mayRoute && prCustodyEligible && capsule.headSha === headSha && custody?.headSha === headSha
+        && outcome.followThrough.kind === "hold" && !priorHandoff
+        && attentionKey === `follow-through:repair-startup-retry-exhausted:${headSha}`
+        && observation.checksComplete
+        && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
+          || (readiness.kind === "armed" && readiness.checksFailing));
+      const announcement = planPrFollowThroughAnnouncement({
+        room: { id: capsule.id, capsuleId: capsule.capsuleId, featureBuildId: capsule.featureBuildId, prNumber, prUrl },
+        priorAttentionKey: restoreExhaustedAsk ? null : state.followThrough.attentionKey,
+        decision: restoreExhaustedAsk
+          ? { kind: "attention", reason: "repair-startup-retry-exhausted", target: "platform-operator",
+              headSha, followThrough: outcome.state.followThrough }
+          : outcome.followThrough,
+      });
       const handoff = priorHandoff?.headSha === headSha && priorHandoff.attentionKey === attentionKey
         && priorHandoff.authorityKey === authorityKey
         ? priorHandoff
