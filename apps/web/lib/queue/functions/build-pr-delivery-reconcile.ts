@@ -147,7 +147,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   } = await import("@/lib/build/build-pr-delivery-state");
   const {
     followThroughRouteDisposition,
-    planPrFollowThroughAnnouncement,
+    planPrFollowThroughHandoff,
     PR_FOLLOW_THROUGH_HANDOFF_KEY,
     readPrFollowThroughHandoff,
     resolvePrFollowThroughPosture,
@@ -554,28 +554,14 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const mayRoute = mode === "enforce" && repairAuthority !== "record" && observation.state === "OPEN"
         && !observation.merged && observation.number === prNumber && observation.url === prUrl
         && headSha !== "" && outcome.state.followThrough.judgedHeadSha === headSha;
-      // Older exhausted holds may have the dedupe key but no persisted recovery ask.
-      // Rebuild the ask, not the repair attempt, only for the same admitted red head.
-      const restoreExhaustedAsk = mayRoute && prCustodyEligible && capsule.headSha === headSha && custody?.headSha === headSha
-        && outcome.followThrough.kind === "hold" && !priorHandoff
-        && attentionKey === `follow-through:repair-startup-retry-exhausted:${headSha}`
-        && observation.checksComplete
-        && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
-          || (readiness.kind === "armed" && readiness.checksFailing));
-      const announcement = planPrFollowThroughAnnouncement({
+      const { announcement, handoff } = planPrFollowThroughHandoff({
         room: { id: capsule.id, capsuleId: capsule.capsuleId, featureBuildId: capsule.featureBuildId, prNumber, prUrl },
-        priorAttentionKey: restoreExhaustedAsk ? null : state.followThrough.attentionKey,
-        decision: restoreExhaustedAsk
-          ? { kind: "attention", reason: "repair-startup-retry-exhausted", target: "platform-operator",
-              headSha, followThrough: outcome.state.followThrough }
-          : outcome.followThrough,
+        decision: outcome.followThrough, priorHandoff, priorAttentionKey: state.followThrough.attentionKey,
+        headSha, authorityKey, mayRoute, followThrough: outcome.state.followThrough,
+        currentRedCustody: prCustodyEligible && capsule.headSha === headSha && custody?.headSha === headSha
+          && observation.checksComplete === true && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
+            || (readiness.kind === "armed" && readiness.checksFailing === true)),
       });
-      const handoff = priorHandoff?.headSha === headSha && priorHandoff.attentionKey === attentionKey
-        && priorHandoff.authorityKey === authorityKey
-        ? priorHandoff
-        : mayRoute && announcement?.issue && attentionKey
-          ? { headSha, authorityKey, attentionKey, issue: announcement.issue, disposition: { kind: "pending" as const } }
-          : null;
       const originalWorkspace = isRecord(capsule.workspaceState) ? capsule.workspaceState : {};
       let workspaceBeforeSave = capsule.workspaceState;
       if (prCustodyEligible && outcome.actuated && outcome.followThrough.kind === "repair") {
