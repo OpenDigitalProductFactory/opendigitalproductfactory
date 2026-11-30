@@ -3,6 +3,7 @@ import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { cron } from "@/lib/jobs/triggers";
 import { jobs } from "@/lib/jobs";
 import { gateAtEntry } from "../quiescence-gates";
+import { createPrDeliverySaver } from "./build-pr-delivery-save";
 import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
 import type { GithubPrObservation } from "@/lib/build/github-pr-readiness";
@@ -190,30 +191,11 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     let state = existing ?? restoreBuildPrQueueHistory(createBuildPrDeliveryState({ repository, prNumber, prUrl }), capsule.workspaceState);
     const withheldKey = `build-pr-delivery:${prNumber}:autonomous-eligibility-withheld`;
 
-    // Serialize projection with both reservation and runtime acceptance, not
-    // just an earlier read of the process-local supervisor. A reservation does
-    // not change updatedAt, so the ordinary revision CAS alone cannot see it.
-    const saveDelivery = (args: import("@dpf/db").Prisma.WorkroomUpdateManyArgs, provider?: GithubPrObservation) => {
-      if (!capsule.headSha || !isEligiblePrCustodyRoom(capsule)) return prisma.workroom.updateMany(args);
-      const headSha = capsule.headSha;
-      return prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${capsule.id} FOR UPDATE`;
-        // Verified closeout or a different exact head invalidates startup
-        // authority. Commit a distinct revision under the same lock.
-        if (provider?.number === prNumber && provider.url === prUrl && provider.headSha
-          && (provider.state !== "OPEN" || provider.merged || provider.headSha !== headSha)) {
-          return tx.workroom.updateMany({ ...args,
-            data: { ...args.data, updatedAt: new Date(Math.max(Date.now(), +capsule.updatedAt + 1)) } });
-        }
-        for (const phase of ["initial", "startup-retry"] as const) {
-          const progress = await readRepairReservationProgress(tx, { roomId: capsule.id, headSha, phase, prNumber, prUrl });
-          if (progress === "in-flight" && !await readAcceptedRepairDispatch(
-            tx, capsule.id, capsule.capsuleId, repairDispatchCommandId(phase, headSha),
-          )) return { count: 0 };
-        }
-        return tx.workroom.updateMany(args);
-      });
-    };
+    const prCustodyEligible = isEligiblePrCustodyRoom(capsule);
+    const saveDelivery = createPrDeliverySaver(prisma,
+      capsule.headSha && prCustodyEligible ? { ...capsule, headSha: capsule.headSha } : null,
+      { prNumber, prUrl, initialDelivery: state },
+    );
 
     try {
       const { getAutonomousPlaybookMode } = await import(
@@ -304,7 +286,6 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         }
       }
       const custody = readPrCustodyRecord(capsule.workspaceState);
-      const prCustodyEligible = isEligiblePrCustodyRoom(capsule);
       const followPrHead = Boolean(custody && !capsule.featureBuildId && !capsule.worktreePath);
       let observation = await observeGithubPullRequest({ owner, repo, prNumber, token });
       observed += 1;
@@ -554,7 +535,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         const reason = "repair-dispatch-interrupted";
         const followThrough = { ...outcome.state.followThrough, hold: "awaiting-person" as const,
           judgedHeadSha: observedHead, attentionKey: `follow-through:${reason}:${observedHead}` };
-        outcome.state = { ...outcome.state, lastError: reason, followThrough };
+        outcome.state = { ...outcome.state, lastError: outcome.state.lastError ?? reason, followThrough };
         outcome.followThrough = { kind: "attention", reason, target: "platform-operator", headSha: observedHead, followThrough };
       }
       if (outcome.state.lastError === "repair-dispatch-in-flight") continue;

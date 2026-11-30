@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), roomFindUnique: vi.fn(),
   jobUpsert: vi.fn(), jobUpdateMany: vi.fn(),
@@ -20,7 +19,6 @@ const mocks = vi.hoisted(() => ({
   playbookMode: vi.fn(() => "off" as "off" | "shadow" | "enforce"),
   eligibility: vi.fn(),
 }));
-
 vi.mock("@dpf/db", () => {
   const delegates = {
     workroom: { findMany: mocks.findMany, findUnique: mocks.roomFindUnique, updateMany: mocks.updateMany },
@@ -71,7 +69,6 @@ vi.mock("@/lib/build/pr-ci-repair", async (importOriginal) => {
 vi.mock("@/lib/work-capsules/work-capsule-store", () => ({
   updateWorkCapsuleStatus: mocks.updateWorkCapsuleStatus,
 }));
-
 import { observesRoomHead, planPrTerminalCloseout, runBuildPrDeliveryReconcile } from "./build-pr-delivery-reconcile";
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import { registerQueueTransitionTests } from "./build-pr-delivery-reconcile-queue.test-support";

@@ -1,4 +1,5 @@
 import { expect, it, type Mock } from "vitest";
+import { isDeliveryObservationDue } from "@/lib/build/build-pr-delivery-recheck";
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 
 export function registerLegacyStartupRetryTests({
@@ -193,6 +194,55 @@ export function registerLegacyStartupRetryTests({
     expect(mocks.createIssue).not.toHaveBeenCalled();
     expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough.attentionKey)
       .toBe("follow-through:repair-dispatch-interrupted:sha1");
+  });
+
+  it.each([["initial", false], ["startup-retry", false], ["initial", true]])(
+    "settles an accepted old %s before adopting a new head (previously counted: %s)", async (phase, projected) => {
+      const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+      if (projected) {
+        state.followThrough.hold = "repairing";
+        state.followThrough.judgedHeadSha = "sha1";
+        state.followThrough.attempts.attempts["post-push-ci-failure"] = 1;
+      }
+      const runtimeSession = { status: "supervised", generation: "old-head-worker" };
+      const workspaceState = writeBuildPrDeliveryState({ ...prCustody(), runtimeSession }, state);
+      mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+      mocks.observe.mockResolvedValue({ ...(redPolicyGuards() as object), headSha: "sha2" });
+      mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+        if (where.commandKey !== `repair-dispatch:${phase}:sha1`) return null;
+        expect(mocks.lockRoom).toHaveBeenCalledOnce();
+        return { payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "started" } } } };
+      });
+      await runBuildPrDeliveryReconcile();
+      const write = mocks.updateMany.mock.lastCall?.[0].data;
+      expect(write).toMatchObject({ headSha: "sha2" });
+      const savedWorkspace = write.workspaceState ?? workspaceState;
+      expect(savedWorkspace).toMatchObject({ runtimeSession, prDelivery: {
+        followThrough: { attempts: { attempts: { "post-push-ci-failure": 1 } } },
+      } });
+      expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+      mocks.findMany.mockResolvedValue([custodyRoom({ headSha: "sha2", workspaceState: savedWorkspace })]);
+      await runBuildPrDeliveryReconcile();
+      expect(mocks.dispatchWorkroom).toHaveBeenCalledWith(expect.objectContaining({
+        packet: expect.objectContaining({ headSha: "sha2", attempt: 2 }),
+      }));
+    },
+  );
+
+  it("keeps a conflict eligible for recheck while recording interrupted repair", async () => {
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl }));
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+    mocks.observe.mockResolvedValue({ ...(redPolicyGuards() as object), mergeStateStatus: "DIRTY" });
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => where.kind === "repair-dispatch-reserved"
+      && String(where.commandScopeKey).endsWith(":initial") ? { sequence: 4, recordedAt: new Date("2020-01-01T00:00:00Z") } : null);
+    await runBuildPrDeliveryReconcile();
+    const delivery = mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery;
+    expect(delivery).toMatchObject({
+      status: "escalated", lastError: "true-merge-conflict",
+      followThrough: { attentionKey: "follow-through:repair-dispatch-interrupted:sha1" },
+    });
+    expect(isDeliveryObservationDue(delivery, new Date(Date.now() + 31 * 60_000))).toBe(true);
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
   });
 
   it("checks for reservations while holding the row lock before saving a stale exhaustion decision", async () => {
