@@ -1,0 +1,10 @@
+{
+  "version": "1",
+  "decidedOption": "signed-in-customer-private-case",
+  "decisionInteractionId": "WC-6D8EAB3F/customer-case-self-contact-approval",
+  "scope": { "files": ["apps/web/components/portal/PrivateCaseDraft.tsx"] },
+  "evidence": {
+    "kind": "propose-n-pick",
+    "consideredOptions": ["signed-in-customer-private-case", "workforce-per-contact-entitlement"]
+  }
+}

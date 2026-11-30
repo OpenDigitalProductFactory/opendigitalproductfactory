@@ -384,7 +384,7 @@ describe("responsesAdapter", () => {
     expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 2 });
   });
 
-  it("chains ChatGPT responses without enabling backend storage", async () => {
+  it("replays the tool call and its result for a stateless ChatGPT continuation", async () => {
     stubFetchText([
       'data: {"type":"response.completed","response":{"id":"resp_next","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Continued."}]}]}}',
       "data: [DONE]",
@@ -393,6 +393,11 @@ describe("responsesAdapter", () => {
     await responsesAdapter.execute(makeRequest({
       providerId: "chatgpt",
       previousResponseId: "resp_prior",
+      messages: [
+        { role: "user", content: "Check the build" },
+        { role: "assistant", content: "", toolCalls: [{ id: "call_build", name: "get_build", arguments: {} }] },
+        { role: "tool", content: "No changes", toolCallId: "call_build" },
+      ],
       provider: {
         baseUrl: "https://chatgpt.com/backend-api",
         headers: { Authorization: "Bearer test", "Content-Type": "application/json" },
@@ -400,7 +405,12 @@ describe("responsesAdapter", () => {
     }));
 
     const sentBody = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(sentBody.previous_response_id).toBe("resp_prior");
+    expect(sentBody).not.toHaveProperty("previous_response_id");
+    expect(sentBody.input).toEqual([
+      { role: "user", content: "Check the build" },
+      { type: "function_call", call_id: "call_build", name: "get_build", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_build", output: "No changes" },
+    ]);
     expect(sentBody.store).toBe(false);
   });
 

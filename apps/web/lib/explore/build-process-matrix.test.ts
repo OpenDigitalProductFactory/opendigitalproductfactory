@@ -30,6 +30,17 @@ import { normalizeHappyPathState, type FixContext } from "./feature-build-types"
 //   3. derive* functions are the single read site for the parallel unified-BI
 //      work-type branch; today they read source/effortSize fields.
 
+it("holds QA-only implementation at the review and release gates", () => {
+  const evidence = {
+    kind: "fix", buildPlan: { tasks: [{ title: "Implement the probe" }] },
+    taskResults: { tasks: [{ title: "Scoped verification", taskIndex: -1, outcome: "DONE" }] },
+    verificationOut: { typecheckPassed: true, scopedToChangedFiles: [] },
+  };
+  expect(checkPhaseGate("build", "review", evidence)).toMatchObject({ allowed: false, reason: expect.stringContaining("Only QA") });
+  expect(checkPhaseGate("review", "ship", evidence)).toMatchObject({ allowed: false, reason: expect.stringContaining("Only QA") });
+  expect(checkPhaseGate("review", "build", evidence).allowed).toBe(true);
+});
+
 const readyHappyPath = normalizeHappyPathState({
   intake: {
     status: "ready",

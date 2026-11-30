@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(),
-  jobUpsert: vi.fn(),
-  jobUpdateMany: vi.fn(),
+  findMany: vi.fn(), roomFindUnique: vi.fn(),
+  jobUpsert: vi.fn(), jobUpdateMany: vi.fn(),
   updateMany: vi.fn(),
-  activityCreate: vi.fn(),
+  activityCreate: vi.fn(), activityFindFirst: vi.fn(), lockRoom: vi.fn(),
   observe: vi.fn(),
   createIssue: vi.fn(),
   resolveRecipient: vi.fn(),
@@ -21,15 +19,16 @@ const mocks = vi.hoisted(() => ({
   playbookMode: vi.fn(() => "off" as "off" | "shadow" | "enforce"),
   eligibility: vi.fn(),
 }));
-
-vi.mock("@dpf/db", () => ({
-  prisma: {
-    workroom: { findMany: mocks.findMany, updateMany: mocks.updateMany },
-    workroomActivity: { create: mocks.activityCreate },
+vi.mock("@dpf/db", () => {
+  const delegates = {
+    workroom: { findMany: mocks.findMany, findUnique: mocks.roomFindUnique, updateMany: mocks.updateMany },
+    workroomActivity: { create: mocks.activityCreate, findFirst: mocks.activityFindFirst },
     scheduledJob: { upsert: mocks.jobUpsert, updateMany: mocks.jobUpdateMany },
     featureBuild: { findUnique: mocks.buildLookup },
-  },
-}));
+    $queryRaw: mocks.lockRoom,
+  };
+  return { prisma: { ...delegates, $transaction: (run: (tx: typeof delegates) => unknown) => run(delegates) } };
+});
 vi.mock("@/lib/contributor-change-lanes/github-rest-reader", () => ({
   resolveGithubToken: vi.fn().mockResolvedValue("token"),
 }));
@@ -70,13 +69,12 @@ vi.mock("@/lib/build/pr-ci-repair", async (importOriginal) => {
 vi.mock("@/lib/work-capsules/work-capsule-store", () => ({
   updateWorkCapsuleStatus: mocks.updateWorkCapsuleStatus,
 }));
-
 import { observesRoomHead, planPrTerminalCloseout, runBuildPrDeliveryReconcile } from "./build-pr-delivery-reconcile";
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import { registerQueueTransitionTests } from "./build-pr-delivery-reconcile-queue.test-support";
 import { registerRepairHandoffTests } from "./build-pr-delivery-reconcile-handoff.test-support";
 import { registerCaseOutcomeTests } from "./build-pr-delivery-reconcile-case-outcomes.test-support";
-
+import { registerLegacyStartupRetryTests } from "./build-pr-delivery-reconcile-startup.test-support";
 function room(overrides: Record<string, unknown>) {
   return {
     id: "row",
@@ -211,7 +209,7 @@ describe("runBuildPrDeliveryReconcile — every room with a PR, whichever client
     expect(result.observed).toBe(1);
 
     const write = mocks.updateMany.mock.calls[0]?.[0];
-    expect(write.where).toEqual({ id: "codex", updatedAt: expect.any(Date) });
+    expect(write.where).toEqual({ id: "codex", updatedAt: expect.any(Date), workspaceState: { equals: {} } });
     expect(write.data.workspaceState.prDelivery.followThrough).toEqual(expect.objectContaining({
       hold: "awaiting-person",
       judgedHeadSha: "sha1",
@@ -710,6 +708,8 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     mocks.verdict.mockResolvedValue({ mayPublish: true, reason: "reviewed" });
     mocks.publish.mockResolvedValue(undefined);
     mocks.dispatchWorkroom.mockResolvedValue("dispatched");
+    mocks.activityFindFirst.mockReset().mockResolvedValue(null);
+    mocks.roomFindUnique.mockImplementation(async () => (await mocks.findMany.getMockImplementation()?.({}))?.[0]);
     mocks.updateWorkCapsuleStatus.mockResolvedValue({});
     vi.stubGlobal("fetch", mocks.fetch);
   });
@@ -730,6 +730,7 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     expect(write.data.workspaceState.prDelivery.followThrough.attempts.attempts["post-push-ci-failure"]).toBe(1);
   });
 
+  registerLegacyStartupRetryTests({ mocks, prUrl: PR_URL, prCustody, custodyRoom, redPolicyGuards, runBuildPrDeliveryReconcile });
   it("keeps observe-only PR custody rooms (forks/drafts) non-actuating and never dispatches repair", async () => {
     mocks.findMany.mockResolvedValue([custodyRoom({
       executorKind: "human",
@@ -788,7 +789,6 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     expect(mocks.updateWorkCapsuleStatus).not.toHaveBeenCalled();
     expect(mocks.createIssue).toHaveBeenCalledTimes(1);
   });
-
   it("never closes custody on mismatched or non-terminal provider observations", () => {
     const c = custodyRoom();
     expect(planPrTerminalCloseout({ capsule: c, observation: { number: 7199, url: "https://github.com/o/r/pull/7199", state: "MERGED", merged: true, headSha: "sha2" } }))

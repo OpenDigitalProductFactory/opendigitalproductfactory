@@ -582,6 +582,7 @@ export function classifyOutcome(result: AgenticResult | CodexResult | ClaudeResu
 
   if ("durationMs" in result && !("providerId" in result)) {
     if (isMissingSandboxToolSurfaceOutput(result.content)) return "BLOCKED";
+    if (/^#{0,6}\s*(?:qa verification result|status|outcome):\s*blocked\b/im.test(content)) return "BLOCKED";
     if (!result.success) {
       if (content.includes("timed out")) return "BLOCKED";
       return "BLOCKED";
@@ -1404,6 +1405,13 @@ async function runBuildOrchestratorInner(params: {
     normalizedPlan.plan.tasks ?? [],
   );
 
+  // A prior QA result predates any planned task still to be executed.
+  const scheduled = phases.flatMap(phase => phase.tasks);
+  if (scheduled.some(task => task.taskIndex >= 0 && !completedTaskTitles.has(task.title))) {
+    for (const task of scheduled) {
+      if (task.taskIndex === -1) completedTaskTitles.delete(task.title);
+    }
+  }
   const totalTasks = phases.reduce((sum, p) => sum + p.tasks.length, 0);
 
   // Emit build started (report resume status if applicable)
@@ -1597,7 +1605,7 @@ async function runBuildOrchestratorInner(params: {
   // Save verification evidence and trigger phase advance (build → review)
   // The QA specialist's result contains test/typecheck output — persist it
   // so the phase gate can evaluate and auto-advance.
-  const qaResult = allResults.find(r => r.task.specialist === "qa-engineer");
+  const qaResult = allResults.find(r => r.task.taskIndex === -1);
   if (qaResult) {
     try {
       const { executeTool } = await import("@/lib/mcp-tools");
@@ -1841,6 +1849,8 @@ async function runBuildOrchestratorInner(params: {
         evidence: {
           kind: updatedBuild.kind,
           processSize: ((updatedBuild.plan as Record<string, unknown> | null)?.processSize as string | undefined) ?? "medium",
+          buildPlan: updatedBuild.buildPlan,
+          taskResults: updatedBuild.taskResults,
           verificationOut: verificationForGate as typeof updatedBuild.verificationOut,
         },
       });

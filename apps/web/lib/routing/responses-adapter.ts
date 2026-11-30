@@ -255,31 +255,26 @@ export const responsesAdapter: ExecutionAdapterHandler = {
       store: false,
     };
 
-    // Responses API conversation chaining: when we have a previous response ID
-    // from an earlier iteration in the same agentic loop, chain to it.
-    // The ChatGPT backend supports this for within-session continuity but
-    // requires store=false. Direct Responses providers retain stored chaining.
-    if (previousResponseId) {
-      body.previous_response_id = previousResponseId;
-      if (!isChatGptBackend(providerId, provider.baseUrl)) {
-        body.store = true;
-      }
-    }
-
-    if (isChatGptBackend(providerId, provider.baseUrl)) {
+    // Subscription requests replay the full transcript in input. This endpoint
+    // rejects server-side continuation, including when storage is disabled.
+    const chatGptBackend = isChatGptBackend(providerId, provider.baseUrl);
+    if (chatGptBackend) {
       body.stream = true;
+    } else if (previousResponseId) {
+      body.previous_response_id = previousResponseId;
+      body.store = true;
     }
 
     if (systemPrompt) {
       body.instructions = systemPrompt;
     }
-    if (plan.maxTokens && (requiredOutputBound || !isChatGptBackend(providerId, provider.baseUrl))) {
+    if (plan.maxTokens && (requiredOutputBound || !chatGptBackend)) {
       body.max_output_tokens = plan.maxTokens;
     }
     // BI-EFA3869E: the Codex backend's reasoning models reject `temperature`
     // ("Unsupported parameter: temperature", HTTP 400) — every model the
     // ChatGPT subscription lists. Sampling is steered by reasoning.effort there.
-    if (plan.temperature !== undefined && !isChatGptBackend(providerId, provider.baseUrl)) {
+    if (plan.temperature !== undefined && !chatGptBackend) {
       body.temperature = plan.temperature;
     }
     // EP-INF-013: explicit reasoning_effort takes precedence; fall back to effort.

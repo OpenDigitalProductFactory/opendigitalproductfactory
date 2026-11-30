@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
 }));
@@ -48,6 +49,7 @@ vi.mock("@/lib/credential-crypto", () => ({
 import { auth } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { prisma } from "@dpf/db";
+import { revalidatePath } from "next/cache";
 import {
   pollAccessToken,
   requestDeviceCode,
@@ -434,6 +436,7 @@ describe("device flow purpose", () => {
       create: expect.objectContaining({ providerId: "github-repository-controller", secretRef: "enc:gho_ctrl", scope: "repo" }),
     }));
     expect(invalidateManagedRepositoryStatus).toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/workspace/inbox");
   });
 
   it.each([null, "hive_contribution" as const])("routes a %s session to hive-contribution, unchanged", async (purpose) => {

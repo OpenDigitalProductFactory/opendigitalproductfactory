@@ -89,6 +89,10 @@ export function providersBusyHandoff(): string {
  * a local model reserved for a local-CI gate, and nobody could act on it.
  */
 export function providersUnavailableHandoff(attempts: readonly EndpointAttempt[]): string {
+  if (attempts.length && attempts.every(attempt =>
+    /unsupported parameter: previous_response_id/i.test(attempt.error))) {
+    return "I could not finish this request. The AI provider rejected the conversation history needed to continue after a tool call.";
+  }
   const seen = new Set<string>();
   const causes = attempts.flatMap((attempt) => {
     const line = `${attempt.endpointId}: ${plainAttemptCause(attempt.error)}`;

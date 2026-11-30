@@ -58,6 +58,8 @@ type ClassRule = {
 // on an AI-operations, capacity, or product surface, so it needs corroboration.
 const EMPLOYEE_RECORD_VALUE_PATTERN =
   /\b(?:salary|performance review|disciplinary|manager-only|payroll record|employee record|personnel file)\b/i;
+const GENERIC_EMPLOYMENT_DESIGN_REQUEST =
+  /^(?:explain how (?:a|an)|design (?:a|an)|which fields belong in (?:a|an)) (?:employee record|performance review|personnel file) (?:schema|workflow|template)(?: should be designed| with synthetic examples)?[.?!]?$/i;
 // BARE `payroll` moved here from the precise set (BI-67CAF494). It names a
 // DOMAIN, not a record: "the payroll module", "design payroll tax acquisition",
 // "help me with payroll" are all requests ABOUT payroll containing no payroll
@@ -177,7 +179,12 @@ const CLASS_RULES: readonly ClassRule[] = [
     dataClass: "employee-records",
     reason: "employee-record-text",
     confidence: "inferred",
-    textPattern: EMPLOYEE_RECORD_VALUE_PATTERN,
+    textPattern: {
+      test(text: string) {
+        return EMPLOYEE_RECORD_VALUE_PATTERN.test(text)
+          && !GENERIC_EMPLOYMENT_DESIGN_REQUEST.test(text.trim());
+      },
+    },
   },
   {
     // Same class, weaker evidence: these words carry employment meaning in an HR

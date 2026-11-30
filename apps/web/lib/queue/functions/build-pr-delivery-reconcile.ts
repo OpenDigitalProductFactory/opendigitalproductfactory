@@ -1,26 +1,18 @@
+import { decideAutonomousRecovery } from "@/lib/build/autonomous-recovery-policy";
+import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { cron } from "@/lib/jobs/triggers";
 import { jobs } from "@/lib/jobs";
 import type { PrDeliveryCaseOutcome } from "@/lib/jobs/run-history";
 import { gateAtEntry } from "../quiescence-gates";
+import { createPrDeliverySaver } from "./build-pr-delivery-save";
 import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
 import type { GithubPrObservation } from "@/lib/build/github-pr-readiness";
-import type { PrRepairPacket } from "@/lib/build/pr-follow-through";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "@/lib/build/pr-ci-repair";
+import type { PrRepairDispatchResult, PrRepairPacket } from "@/lib/build/pr-follow-through";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, readAcceptedRepairDispatch, repairDispatchCommandId, readRepairReservationProgress } from "@/lib/build/pr-ci-repair";
 import { isRecord } from "@/lib/shared/coerce";
 
 export const BUILD_PR_DELIVERY_RECONCILE_CRON = "2,7,12,17,22,27,32,37,42,47,52,57 * * * *";
-
-const FOLLOW_THROUGH_HOLD_ACTIONS = {
-  "repair-identity-unavailable": "workroom-coordinator-confirm-eligible-repair-identity",
-  "repair-identity-refused": "workroom-coordinator-resolve-authorization-refusal",
-  "repair-propose": "workroom-owner-decide-staged-repair",
-  "repair-budget-exhausted": "process-overseer-resolve-exhausted-repair-budget",
-  "unclassified-check-failure": "process-overseer-classify-failing-check",
-  "infrastructure-not-rerunnable": "platform-operator-restore-infrastructure-check",
-  "infrastructure-persists": "platform-operator-resolve-persistent-infrastructure-failure",
-} as const;
-
 const PR_DELIVERY_CLOSEOUT_ACTOR = {
   userId: "system:build-pr-delivery-reconcile",
   agentId: "build-pr-delivery-reconcile",
@@ -145,8 +137,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     carryQueueIntentAcrossAcceptedUpdate,
     executeBuildPrDeliveryAction,
     holdsPrQueueAttempt,
-    projectBuildPrDeliveryReadiness,
-    resolveBuildPrReconcilerMode,
+    projectBuildPrDeliveryReadiness, recordPrDeliveryCaseOutcome, resolveBuildPrReconcilerMode,
   } = await import("@/lib/build/build-pr-delivery-reconciler");
   const {
     createBuildPrDeliveryState,
@@ -200,6 +191,12 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     if (!owner || !repo) continue;
     let state = existing ?? restoreBuildPrQueueHistory(createBuildPrDeliveryState({ repository, prNumber, prUrl }), capsule.workspaceState);
     const withheldKey = `build-pr-delivery:${prNumber}:autonomous-eligibility-withheld`;
+
+    const prCustodyEligible = isEligiblePrCustodyRoom(capsule);
+    const saveDelivery = createPrDeliverySaver(prisma,
+      capsule.headSha && prCustodyEligible ? { ...capsule, headSha: capsule.headSha } : null,
+      { prNumber, prUrl, initialDelivery: state },
+    );
 
     try {
       const { getAutonomousPlaybookMode } = await import(
@@ -265,8 +262,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               lastError: blockers.join(",") || "autonomous-eligibility-withheld",
               lastObservedAt: new Date().toISOString(),
             };
-            const saved = await prisma.workroom.updateMany({
-              where: { id: capsule.id, updatedAt: capsule.updatedAt },
+            const saved = await saveDelivery({
+              where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
               data: {
                 workspaceState: writeBuildPrDeliveryState(
                   capsule.workspaceState,
@@ -290,7 +287,6 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         }
       }
       const custody = readPrCustodyRecord(capsule.workspaceState);
-      const prCustodyEligible = isEligiblePrCustodyRoom(capsule);
       const followPrHead = Boolean(custody && !capsule.featureBuildId && !capsule.worktreePath);
       let observation = await observeGithubPullRequest({ owner, repo, prNumber, token });
       observed += 1;
@@ -298,11 +294,11 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const intentCarried = carryQueueIntentAcrossAcceptedUpdate(state, observation);
       if (intentCarried) {
         // Commit the new room head before any recheck of exact-head review evidence.
-        const saved = await prisma.workroom.updateMany({
-          where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        const saved = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
           data: { headSha: observation.headSha,
             workspaceState: writeBuildPrDeliveryState(capsule.workspaceState, intentCarried) as unknown as import("@dpf/db").Prisma.InputJsonValue },
-        });
+        }, observation);
         if (saved.count === 0) compareAndSwapLost += 1;
         continue;
       }
@@ -312,15 +308,15 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const recheck = resumeClearedEscalation(state, readiness);
       if (recheck.kind === "not-reevaluable") continue;
       if (recheck.kind === "holds") {
-        const looked = await prisma.workroom.updateMany({
-          where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        const looked = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
           data: {
             workspaceState: writeBuildPrDeliveryState(capsule.workspaceState, {
               ...state,
               lastObservedAt: new Date().toISOString(),
             }) as unknown as import("@dpf/db").Prisma.InputJsonValue,
           },
-        });
+        }, observation);
         if (looked.count === 0) compareAndSwapLost += 1;
         continue;
       }
@@ -352,6 +348,20 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           readiness = projectBuildPrDeliveryReadiness(state, observation);
         }
       }
+      if (prCustodyEligible && capsule.headSha && observation.headSha
+        && observation.headSha !== capsule.headSha && observation.number === prNumber && observation.url === prUrl
+        && observation.state === "OPEN" && !observation.merged
+        && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
+          || (readiness.kind === "armed" && readiness.checksFailing))) {
+        // Project the new source before a repair judgment can consume its
+        // only dispatch slot using the old head's authorization snapshot.
+        const saved = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
+          data: { headSha: observation.headSha },
+        }, observation);
+        if (saved.count === 0) compareAndSwapLost += 1;
+        continue;
+      }
       const closeoutPlan = planPrTerminalCloseout({ capsule, observation });
       const prOnlyCloseout = closeoutPlan.kind === "close" && closeoutPlan.outcome === "undelivered";
       const accountableOwnerPrincipalId =
@@ -365,6 +375,63 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const repairAuthority = (capsule.featureBuildId || prCustodyEligible) && posture.authority !== "record"
         ? "dispatch" : posture.authority;
       const repairReceipt: { ref?: string } = {};
+      // Older holds only stored the generic proposal key. Admit one retry
+      // only when the latest exact-head system receipt proves startup exited
+      // before a repair turn. A generic staged/withheld proposal is not proof.
+      const observedHead = observation.headSha;
+      const follow = state.followThrough;
+      let storedStartupRetry: PrRepairDispatchResult | null = null;
+      let interruptedDispatch = false;
+      const legacyOrPending = follow.hold === "awaiting-person" && follow.judgedHeadSha === observedHead
+        && [`follow-through:repair-propose:${observedHead}`, `follow-through:repair-startup-retry-pending:${observedHead}`].includes(follow.attentionKey ?? "");
+      const initialUnprojected = follow.judgedHeadSha !== observedHead
+        || follow.attentionKey === `follow-through:repair-identity-unavailable:${observedHead}`;
+      if (prCustodyEligible && observation.state === "OPEN" && !observation.merged
+        && observation.number === prNumber && observation.url === prUrl && observedHead && capsule.headSha === observedHead
+        && (legacyOrPending || initialUnprojected)) {
+        // A committed repair is evidence even in a now-quiet room. Project
+        // its canonical receipt once without relying on best-effort notes.
+        const readAccepted = (phase: "initial" | "startup-retry") => readAcceptedRepairDispatch(
+          prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId(phase, observedHead),
+        );
+        const accepted = await readAccepted("startup-retry") || (initialUnprojected && await readAccepted("initial"));
+        if (accepted) {
+          state = { ...state, followThrough: {
+            ...follow, hold: "repairing", judgedHeadSha: observedHead, attentionKey: null,
+            attempts: decideAutonomousRecovery({ failureClass: "post-push-ci-failure", state: follow.attempts }).state,
+          } };
+        } else {
+          const readProgress = (phase: "initial" | "startup-retry") => readRepairReservationProgress(prisma, {
+            roomId: capsule.id, headSha: observedHead, phase, prNumber, prUrl,
+          });
+          const retryProgress = await readProgress("startup-retry");
+          if (retryProgress === "in-flight") continue;
+          if (retryProgress !== "none") {
+            if (await readAccepted("startup-retry")) continue;
+            interruptedDispatch = retryProgress === "interrupted";
+            if (!interruptedDispatch) {
+              storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed" : "repair-startup-unavailable";
+              state = { ...state, followThrough: { ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+                attentionKey: `follow-through:repair-startup-retry-pending:${observedHead}` } };
+            }
+          } else {
+            if (initialUnprojected) {
+              const initialProgress = await readProgress("initial");
+              if (initialProgress === "in-flight") continue;
+              if (await readAccepted("initial")) continue;
+              interruptedDispatch = initialProgress === "interrupted";
+            }
+            const proof = !interruptedDispatch && actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
+              && follow.attentionKey !== `follow-through:repair-startup-retry-pending:${observedHead}`
+              ? await readRepairStartupProof(prisma, { roomId: capsule.id, capsuleId: capsule.capsuleId, headSha: observedHead, prNumber, prUrl }) : "none";
+            if (proof === "unsafe" && await readProgress("startup-retry") === "in-flight") continue;
+            if (proof !== "none") state = { ...state, followThrough: {
+              ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+              attentionKey: `follow-through:${proof === "proven" ? "repair-startup-retry-pending" : "repair-propose"}:${observedHead}`,
+            } };
+          }
+        }
+      }
       const outcome = await executeBuildPrDeliveryAction({
         state,
         observation,
@@ -442,6 +509,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           : prCustodyEligible && accountableOwnerPrincipalId && capsule.headBranch
             ? {
                 dispatchRepair: async (packet: PrRepairPacket) => {
+                  if (packet.startupRetry && storedStartupRetry) return storedStartupRetry;
+                  if (interruptedDispatch) return "repair-dispatch-interrupted" as const;
                   const { dispatchWorkroomPrCiRepair } = await import("@/lib/build/pr-ci-repair");
                   return dispatchWorkroomPrCiRepair({
                     capsuleId: capsule.capsuleId,
@@ -452,6 +521,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                     baseBranch: capsule.baseBranch ?? custody?.baseBranch ?? "main",
                     headBranch: capsule.headBranch!,
                     accountableOwnerPrincipalId,
+                    authorizedUpdatedAt: capsule.updatedAt,
                     authorLogin: custody?.authorLogin ?? null,
                     authorType: custody?.authorType ?? null,
                     packet,
@@ -462,6 +532,16 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               }
             : {}),
       });
+      if (interruptedDispatch && outcome.state.lastError !== "repair-dispatch-interrupted") {
+        // Settled runtime facts are visible even when posture only permits
+        // observation. The existing mayRoute boundary still governs notice.
+        const reason = "repair-dispatch-interrupted";
+        const followThrough = { ...outcome.state.followThrough, hold: "awaiting-person" as const,
+          judgedHeadSha: observedHead, attentionKey: `follow-through:${reason}:${observedHead}` };
+        outcome.state = { ...outcome.state, lastError: outcome.state.lastError ?? reason, followThrough };
+        outcome.followThrough = { kind: "attention", reason, target: "platform-operator", headSha: observedHead, followThrough };
+      }
+      if (outcome.state.lastError === "repair-dispatch-in-flight") continue;
       if (outcome.actuated) actuated += 1;
 
       const announcement = planPrFollowThroughAnnouncement({
@@ -485,10 +565,26 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         : mayRoute && announcement?.issue && attentionKey
           ? { headSha, authorityKey, attentionKey, issue: announcement.issue, disposition: { kind: "pending" as const } }
           : null;
+      const originalWorkspace = isRecord(capsule.workspaceState) ? capsule.workspaceState : {};
+      let workspaceBeforeSave = capsule.workspaceState;
+      if (prCustodyEligible && outcome.actuated && outcome.followThrough.kind === "repair") {
+        const fresh = await prisma.workroom.findUnique({
+          where: { id: capsule.id }, select: { updatedAt: true, headSha: true, workspaceState: true },
+        });
+        const freshWorkspace = isRecord(fresh?.workspaceState) ? fresh.workspaceState : {};
+        if (!fresh || fresh.updatedAt.getTime() !== capsule.updatedAt.getTime()
+          || fresh.headSha !== capsule.headSha
+          || ["prDelivery", PR_FOLLOW_THROUGH_HANDOFF_KEY, "prCustody"].some(key =>
+            canonicalJson(freshWorkspace[key] ?? null) !== canonicalJson(originalWorkspace[key] ?? null))) {
+          compareAndSwapLost += 1;
+          continue;
+        }
+        workspaceBeforeSave = fresh.workspaceState;
+      }
       const nextWorkspaceState = writeBuildPrDeliveryState(
         closeoutPlan.kind === "close"
           ? {
-              ...(isRecord(capsule.workspaceState) ? capsule.workspaceState : {}),
+              ...(isRecord(workspaceBeforeSave) ? workspaceBeforeSave : {}),
               prCloseout: {
                 outcome: closeoutPlan.outcome,
                 targetStatus: closeoutPlan.targetStatus,
@@ -501,72 +597,26 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                 closedAt: new Date().toISOString(),
               },
             }
-          : capsule.workspaceState,
+          : workspaceBeforeSave,
         outcome.state,
       );
       if (handoff || priorHandoff) nextWorkspaceState[PR_FOLLOW_THROUGH_HANDOFF_KEY] = handoff;
       const workspacePayload = nextWorkspaceState as unknown as import("@dpf/db").Prisma.InputJsonValue;
-      const saved = await prisma.workroom.updateMany({
-        where: { id: capsule.id, updatedAt: capsule.updatedAt },
+      const saved = await saveDelivery({
+        where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: workspaceBeforeSave as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: workspacePayload,
           // Never erase a room's recorded head on an observation that lacked one.
           ...(outcome.state.lastObservedHeadSha ? { headSha: outcome.state.lastObservedHeadSha } : {}),
         },
-      });
+      }, observation);
       if (saved.count === 0) {
         compareAndSwapLost += 1;
         continue;
       }
 
-      const exactOpen = observation.state === "OPEN" && !observation.merged && headSha
-        && headSha === outcome.state.lastObservedHeadSha && observation.number === prNumber && observation.url === prUrl;
-      if (exactOpen) {
-        const subject = { repository, prNumber, headSha };
-        const hold = outcome.state.queueHold ?? outcome.state.conversationHold;
-        const custodyMatches = custody?.headSha === headSha && custody.repositoryFullName === repository
-          && custody.prNumber === prNumber && custody.prUrl === prUrl;
-        const custodyPayload = isRecord(capsule.workspaceState) && isRecord(capsule.workspaceState.prCustody)
-          ? capsule.workspaceState.prCustody : null;
-        const custodyHold = custodyPayload && isRecord(custodyPayload.hold) ? custodyPayload.hold : null;
-        const key = `${repository.toLowerCase()}:${prNumber}:${headSha.toLowerCase()}`;
-        let outcomeReceipt: PrDeliveryCaseOutcome = { ...subject, kind: "unknown", reason: "no-case-disposition" };
-        if (repairReceipt.ref && outcome.followThrough.kind === "repair"
-          && outcome.followThrough.mode === "dispatch" && outcome.followThrough.headSha === headSha) {
-          outcomeReceipt = { ...subject, kind: "repair-accepted", receiptRef: repairReceipt.ref };
-        } else if (hold?.headSha === headSha) {
-          outcomeReceipt = {
-            ...subject, kind: "held", reason: hold.reason,
-            accountableAction: hold.owner === "hosted-ci-owner" ? "hosted-ci-owner-resolve-queue-failure" : "workroom-owner-resolve-hold",
-            recheck: "next-delivery-reconcile",
-          };
-        } else if (custodyMatches && custody.recoveryReason && !outcome.actuated
-          && custodyHold?.role === "pull-request-flow coordinator" && custodyHold.nextCheck === "next-complete-pr-inventory-sweep"
-          && custodyHold.principalId != null && custody.recoveryReason !== "fork-pull-request" && !custody.isDraft) {
-          outcomeReceipt = {
-            ...subject, kind: "held", reason: custody.recoveryReason,
-            accountableAction: "pull-request-flow-coordinator-resolve-custody-hold", recheck: custodyHold.nextCheck,
-          };
-        } else if (custodyMatches && custody.mode === "observe-only" && custody.recoveryReason && !outcome.actuated) {
-          outcomeReceipt = { ...subject, kind: "observation-only", reason: custody.recoveryReason };
-        } else if (outcome.followThrough.kind !== "none" && outcome.state.followThrough.hold === "awaiting-person"
-          && outcome.state.followThrough.judgedHeadSha === headSha) {
-          const namedHold = Object.entries(FOLLOW_THROUGH_HOLD_ACTIONS).find(([reason]) =>
-            outcome.state.followThrough.attentionKey === `follow-through:${reason}:${headSha}`);
-          if (namedHold) {
-            const [reason, accountableAction] = namedHold;
-            outcomeReceipt = {
-              ...subject, kind: "held", reason, accountableAction,
-              recheck: reason === "repair-identity-unavailable" ? "next-delivery-reconcile" : "owner-action-or-new-head",
-            };
-          }
-        }
-        const previous = caseOutcomes.get(key);
-        if (!previous || previous.kind === "unknown" || outcomeReceipt.kind === "repair-accepted") {
-          caseOutcomes.set(key, outcomeReceipt);
-        }
-      }
-
+      recordPrDeliveryCaseOutcome(caseOutcomes, { repository, prNumber, prUrl, headSha,
+        observation, outcome, custody, workspaceState: capsule.workspaceState, repairReceipt });
       if (closeoutPlan.kind === "close") {
         const { updateWorkCapsuleStatus } = await import("@/lib/work-capsules/work-capsule-store");
         await updateWorkCapsuleStatus({
@@ -648,6 +698,9 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           producer: "pull-request-follow-through",
           subject: { kind: "workroom", id: capsule.capsuleId },
           blockingFacts: issue.blockingFacts,
+          ...(["repair-dispatch-interrupted", "repair-startup-retry-exhausted"].some(
+            reason => attentionKey === `follow-through:${reason}:${headSha}`)
+            ? { blockerClass: "infrastructure" as const } : {}),
           declarations: { proposeBoundary: issue.proposeBoundary },
           report: {
             source: "workroom-pr-follow-through", severity: "high", title: issue.title, description: issue.description,
@@ -657,7 +710,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         }).catch(() => null);
         const disposition = followThroughRouteDisposition(filed);
         if (disposition.kind !== handoff.disposition.kind) {
-          const receipt = await prisma.workroom.updateMany({
+          const receipt = await saveDelivery({
             where: { id: capsule.id, headSha, workspaceState: { equals: workspacePayload } },
             data: { workspaceState: {
               ...nextWorkspaceState, [PR_FOLLOW_THROUGH_HANDOFF_KEY]: { ...handoff, disposition },
@@ -715,8 +768,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         lastObservedAt: new Date().toISOString(),
         lastError: String(error instanceof Error ? error.message : error).slice(0, 240),
       };
-      const saved = await prisma.workroom.updateMany({
-        where: { id: capsule.id, updatedAt: capsule.updatedAt },
+      const saved = await saveDelivery({
+        where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: writeBuildPrDeliveryState(
             capsule.workspaceState,

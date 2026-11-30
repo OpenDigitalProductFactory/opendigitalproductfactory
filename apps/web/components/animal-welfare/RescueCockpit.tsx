@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DEFAULT_LOCALE } from "@dpf/i18n";
 
 import { CockpitShell } from "@/components/page-shells/PageShell";
 import { EmptyState, Notice, StatCard, StatusBadge } from "@/components/ui/report-kit";
@@ -6,6 +7,7 @@ import { Surface } from "@/components/ui/Surface";
 import type { loadRescueCockpitData } from "@/lib/animal-welfare/cockpit-loader";
 import type { IntakeWorkspace } from "@/lib/animal-welfare/intake-workspace";
 import { IntakeOperations } from "./IntakeOperations";
+import { ReadinessHandoff } from "./ReadinessHandoff";
 import { DailyCareOperations } from "./DailyCareOperations";
 import { AdoptionOperations } from "./AdoptionOperations";
 import { VeterinaryOperations } from "./VeterinaryOperations";
@@ -219,9 +221,11 @@ function readableStatus(value: string) {
 function QueuePanel({
   queue,
   timeZone,
+  language,
 }: {
   queue: SourceState<RescueQueueData> | null;
   timeZone: string;
+  language: string;
 }) {
   if (!queue) return null;
   if (queue.state === "unavailable") {
@@ -265,6 +269,7 @@ function QueuePanel({
                   <time dateTime={row.occurredAt}>{formatInstant(row.occurredAt, { timeZone })}</time>
                 ) : null}
               </div>
+              <ReadinessHandoff row={row} timeZone={timeZone} language={language} />
             </li>
           ))}
         </ul>
@@ -281,6 +286,7 @@ export function RescueCockpit({
   care = null,
   adoptions = null,
   veterinary = null,
+  language = DEFAULT_LOCALE,
 }: {
   data: RescueCockpitData;
   area?: RescueArea;
@@ -293,6 +299,7 @@ export function RescueCockpit({
   adoptions?: AdoptionWorkspace | null;
   /** Veterinary visits and partner practices; null when the viewer cannot operate care or it could not load. */
   veterinary?: VeterinaryWorkspace | null;
+  language?: string;
 }) {
   const unavailable = Object.entries(data.sources).filter(([, source]) => source.state === "unavailable");
   const title = area === "overview" ? "Rescue operations" : NAV.find((item) => item.key === area)?.label ?? "Rescue operations";
@@ -319,7 +326,7 @@ export function RescueCockpit({
       {area === "care" && care ? <DailyCareOperations board={care} timeZone={data.presentation.timeZone} /> : null}
       {area === "care" && veterinary ? <VeterinaryOperations workspace={veterinary} timeZone={data.presentation.timeZone} /> : null}
       {area === "adoptions" && adoptions ? <AdoptionOperations workspace={{ ...adoptions, currency: data.presentation.currency }} timeZone={data.presentation.timeZone} /> : null}
-      <QueuePanel queue={data.queue} timeZone={data.presentation.timeZone} />
+      <QueuePanel queue={data.queue} timeZone={data.presentation.timeZone} language={language} />
       {area === "overview" ? (
         <Surface as="section" className="mt-5">
           <h2 className="text-sm font-semibold text-[var(--dpf-text)]">Three connected value streams</h2>

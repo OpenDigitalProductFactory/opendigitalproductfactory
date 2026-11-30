@@ -16,7 +16,7 @@ import {
   screenInferencePayload,
   type ScreenInferencePayloadInput,
 } from "./screen-inference-payload";
-import type { MessageOrigin } from "./types";
+import type { InferenceDataScreenReceipt, MessageOrigin } from "./types";
 
 type RoutedScreenInput = {
   messages: ChatMessage[];
@@ -75,8 +75,17 @@ export function createRoutedInferenceScreen(input: RoutedScreenInput) {
     maskDecision = directMaskDecision ?? projectionScreen?.decisions.find(hasMaskObligation);
   }
 
+  function withoutTransform(reason: NonNullable<InferenceDataScreenReceipt["maskAttemptReason"]>) {
+    const receipt = rawScreen.receipt;
+    return {
+      screenInput,
+      screen: { ...rawScreen, receipt: { ...receipt, maskAttemptReason: reason } },
+      rehydrationHandle: undefined,
+    };
+  }
+
   if (!maskDecision) {
-    return { screenInput, screen: rawScreen, rehydrationHandle: undefined };
+    return withoutTransform("mask-no-obligation");
   }
 
   try {
@@ -104,7 +113,7 @@ export function createRoutedInferenceScreen(input: RoutedScreenInput) {
     );
     const transformation = masked.transformation;
     if (transformation === "none") {
-      return { screenInput, screen: rawScreen, rehydrationHandle: undefined };
+      return withoutTransform("mask-no-transformation");
     }
 
     const appliedTransformation = transformationEvidence(
@@ -141,12 +150,10 @@ export function createRoutedInferenceScreen(input: RoutedScreenInput) {
       rehydrationHandle: masked.rehydrationHandle,
     };
   } catch (error) {
-    if (
-      error instanceof ContextMaskAuthorizationError ||
-      error instanceof ContextMaskCoverageError ||
-      error instanceof ContextMaskMaterialityError
-    ) {
-      return { screenInput, screen: rawScreen, rehydrationHandle: undefined };
+    if (error instanceof ContextMaskAuthorizationError) return withoutTransform("mask-authorization-refused");
+    if (error instanceof ContextMaskCoverageError) return withoutTransform("mask-coverage-unsupported");
+    if (error instanceof ContextMaskMaterialityError) {
+      return withoutTransform(routeBindings.length ? "mask-materiality-refused" : "mask-materiality-unbound");
     }
     throw error;
   }

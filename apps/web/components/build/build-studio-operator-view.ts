@@ -1,5 +1,7 @@
 import type { BuildPhase } from "@/lib/feature-build-types";
 
+import { skippedImplementation } from "@/lib/build/task-results";
+
 export type OperatorBuildInput = {
   id: string;
   buildId: string;
@@ -87,7 +89,7 @@ export function groupOperatorBuilds(builds: OperatorBuildInput[]): OperatorBuild
   ].filter((group) => group.builds.length > 0) as OperatorBuildGroup[];
 }
 
-export function deriveBuildActivityStory(phase: BuildPhase): BuildActivityStep[] {
+export function deriveBuildActivityStory(phase: BuildPhase, implementationSkipped = false): BuildActivityStep[] {
   if (phase === "failed" || phase === "abandoned") {
     return [
       { ...ACTIVITY_STEPS[0]!, state: "complete" },
@@ -108,9 +110,12 @@ export function deriveBuildActivityStory(phase: BuildPhase): BuildActivityStep[]
     return ACTIVITY_STEPS.map((step) => ({ ...step, state: "complete" }));
   }
 
-  const currentIndex = CURRENT_STEP_BY_PHASE[phase];
+  const currentIndex = implementationSkipped ? CURRENT_STEP_BY_PHASE.build : CURRENT_STEP_BY_PHASE[phase];
   return ACTIVITY_STEPS.map((step, index) => ({
     ...step,
-    state: index < currentIndex ? "complete" : index === currentIndex ? "current" : "upcoming",
+    ...(implementationSkipped && step.key === "build" && {
+      label: skippedImplementation.title, detail: skippedImplementation.reason,
+    }),
+    state: implementationSkipped && step.key === "build" ? "attention" : index < currentIndex ? "complete" : index === currentIndex ? "current" : "upcoming",
   }));
 }
