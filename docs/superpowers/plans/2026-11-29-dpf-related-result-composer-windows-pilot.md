@@ -1,0 +1,35 @@
+---
+status: draft
+---
+
+# Deliver the native related-result composer pilot on Windows
+
+Backlog: BI-904D56D3
+Workroom: WC-172B4642
+Design: [Offer a related Workroom result in the DPF composer](../specs/2026-11-29-dpf-related-result-composer-design.md)
+
+This plan is a candidate for independent review. Its scope is one native DPF receiving slice. Link coverage to the approved design baseline before requesting independent plan review. No internal DPF2 dependencies, additional provider access, new delivery workstream, or production action are in scope.
+
+## 1. Prove the native result binding before the UI
+
+- Resolve the exact attested source from one existing Workroom relation and the native outcome, artifact and acceptance evidence. Require current organizations and content grants through the existing authorization services. Check that independent review and acceptance attest to the very same artifact and revision.
+- Test first using the independently authored animal-rescue records. Prove missing or mismatched evidence and unreadable or unrelated results are absent. If the existing supported native carrier cannot bind exact review and acceptance, bring that precise gap to the Workroom owner. Do not substitute an untyped activity, chat message or a fabricated result.
+- Verify the selected bounded content can be read through the real authenticated path without ambient data, private producer dependencies or a new result ledger.
+
+## 2. Add discover and resolve as one receiving capability
+
+- Locate related tests and claim the exact implementation paths after readiness admits the work. Write failing resolver and endpoint tests for refocus, current result, identical-looking replacement, a stale original reference, withdrawal before resolution, revocation and actor or organization mismatch. Then implement the smallest read adapter using the approved DPF boundary.
+- Store no full result in the offer projection. Do not distinguish inaccessible from absent in public responses or disclose protected data in diagnostics. The resolve operation never sends or changes Workroom state.
+- Cover current receiving identities and result races at the final authenticated read. Exercise out-of-order delivery, no silent successor fallback, and stale responses after refocus, replacement or withdrawal.
+
+## 3. Connect the existing composer and prove no send
+
+- Add the source affordance and a labeled Insert into draft control to the existing composer. Preserve ordinary Tab and editing. Apply only after explicit selection, current-result resolution, and current receiving context validation. Apply to the latest draft, not the value before the request.
+- Start with failing coverage for initial draft survival, edits while a request is pending, duplicate click, late response after switching thread, keyboard operation, editable insertion and zero calls to the Send path. Test clear-on-denial without clearing the draft.
+- Reuse the existing route and read/auth tests, scoped types, the UI guard and accessible copy paths. This does not add a new renderer, ungoverned action, outbound turn or system channel.
+
+## 4. Build and verify the exact Windows artifact
+
+- Deliver the bounded change through a DCO-signed commit and ordinary protected review and CI. After merge, resolve the signed immutable artifact and exact Windows DEV installed identity through the existing release-readiness lane. No production release is requested.
+- On the ordinary isolated Windows DEV session, run the synthetic Workroom A/B scenario. Record exact build, host and session identity, test actor's authorized scope, reference change, preservation of draft, keyboard path, and zero sends. Absence, replacement, revoked access, pending withdrawal and thread-switch races must all be observed.
+- When a signed Windows build has those receipts, give the operator one clearly marked way to try it. Do not require Mac first. The independent installed Mac lane remains a separate piece of evidence for AC-RRC-4. No claim of general rollout from Windows alone.
