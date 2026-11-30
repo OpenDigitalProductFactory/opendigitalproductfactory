@@ -28,7 +28,7 @@ import { TERMINAL_WORKROOM_STATUSES } from "@/lib/work-management/standing-room-
 
 import { createEffectWorker, effectResultCommandId, RetireEffectError, type EffectReport } from "./effect-worker.server";
 import { createEnvelopeHeldRequestStore, type HeldRequestStore } from "./held-request-store";
-import { createRuntimeCommitter, PrRepairAuthorityChangedError, StaleEffectSettlementError, type RuntimeCommitter } from "./runtime-commit.server";
+import { createRuntimeCommitter, PrRepairAuthorityChangedError, PrRepairReservationExpiredError, StaleEffectSettlementError, type RuntimeCommitter } from "./runtime-commit.server";
 import type { RoomMessageWakeWrite, RuntimeCommand } from "./runtime-decider";
 import { decideClaudeToolCall } from "./runtime-request-policy";
 import {
@@ -365,6 +365,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
       live.delete(input.capsuleId);
       await session.close().catch(() => {});
       await deps.revokeTokens({ capsuleId: input.capsuleId, reason: "session failed to start", tokenId: token.tokenId });
+      if (error instanceof PrRepairReservationExpiredError) return refuse("repair_reservation_expired", error.message);
       if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
       return refuse("runtime_unavailable", `The ${provider} runtime could not open its thread: ${describe(error)}`);
     }
@@ -377,6 +378,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
     try {
       reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation);
     } catch (error) {
+      if (error instanceof PrRepairReservationExpiredError) return refuse("repair_reservation_expired", error.message);
       if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
       throw error;
     }

@@ -107,7 +107,9 @@ describe("commitRuntimeCommand", () => {
 
   it("fences live repair turns to their reserved runtime generation", async () => {
     const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: true });
-    const commit = createRuntimeCommitter({ db });
+    state().activities.push({ kind: "repair-dispatch-reserved", commandScopeKey: "repair-dispatch:row-1:initial",
+      commandKey: repair.headSha, recordedAt: "2026-11-29T00:00:00.000Z" });
+    const commit = createRuntimeCommitter({ db, now: () => new Date("2026-11-29T00:01:00Z") });
     const turn = { capsuleId: "WC-1", commandId: "repair-dispatch:initial:exact-head", command: request, actor, prRepair: repair };
     await expect(commit({ ...turn, expectedRuntimeGeneration: "retired-generation" })).rejects.toThrow("custody or runtime state changed");
     expect(state().effects).toEqual([]);
@@ -116,6 +118,23 @@ describe("commitRuntimeCommand", () => {
     expect(accepted).toMatchObject({ kind: "command-accepted",
       payload: { commandType: "workroom-runtime.turn.request", result: { reply: { outcome: "started" } } } });
     expect(state().effects).toHaveLength(1);
+  });
+
+  it("cannot accept a retry after its durable reservation expired", async () => {
+    const { db, state } = fakeDb(fail, false, { value: true }, {
+      headSha: repair.headSha, withSession: false,
+    });
+    state().activities.push({ kind: "repair-dispatch-reserved", commandScopeKey: "repair-dispatch:row-1:startup-retry",
+      commandKey: repair.headSha, recordedAt: "2026-11-29T00:00:00.000Z" });
+    const commit = createRuntimeCommitter({ db, now: () => new Date("2026-11-29T00:30:00Z") });
+    await expect(commit({
+      capsuleId: "WC-1", commandId: "repair-dispatch:startup-retry:exact-head", actor, prRepair: repair,
+      command: { type: "session.open", provider: "codex", threadId: "new", tokenId: "new-token",
+        cwd: "/workspace", actor, generation: "new", hostId: "host-a", addressedAs: null, reattach: false, at: "x", prompt: "repair" },
+    })).rejects.toThrow("reservation");
+    expect(state().effects).toEqual([]);
+    expect(state().activities).toHaveLength(1);
+    expect(state().workspaceState.runtimeSession).toBeUndefined();
   });
 
   it("rejects an otherwise current repair after the platform default changed to advise", async () => {

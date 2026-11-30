@@ -64,7 +64,7 @@ export type PrFollowThroughV1 = {
 };
 
 export type PrRepairDispatchResult =
-  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed" | "repair-dispatch-in-flight";
+  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed" | "repair-dispatch-in-flight" | "repair-dispatch-interrupted";
 
 export type PrRepairPacket = {
   headSha: string;
@@ -89,6 +89,7 @@ export const PR_REPAIR_CONSTRAINTS = [
 export type PrAttentionReason =
   | "repair-identity-unavailable"
   | "repair-identity-refused"
+  | "repair-dispatch-interrupted"
   | "repair-startup-retry-exhausted"
   | "infrastructure-persists"
   | "infrastructure-not-rerunnable"

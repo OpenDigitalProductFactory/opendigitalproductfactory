@@ -130,7 +130,9 @@ export function planPrFollowThroughAnnouncement(input: {
         ? "Workroom coordinator: resolve the authorization refusal. Build Studio will keep watching this head, without retrying the refused action."
         : decision.reason === "repair-startup-retry-exhausted"
           ? "Platform operator: inspect the supervised coding runtime and its exact-head dispatch receipt before authorizing further repair. The reconciler will not repeat this startup retry."
-          : null
+          : decision.reason === "repair-dispatch-interrupted"
+            ? "Platform operator: inspect the supervised runtime and exact-head acceptance receipt. The dispatch reservation expired without proof of acceptance. Build Studio will not replay it."
+            : null
     : null;
   const summary = decision.kind === "repair"
     ? decision.mode === "propose"

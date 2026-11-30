@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), roomFindUnique: vi.fn(),
   jobUpsert: vi.fn(), jobUpdateMany: vi.fn(),
   updateMany: vi.fn(),
-  activityCreate: vi.fn(), activityFindFirst: vi.fn(),
+  activityCreate: vi.fn(), activityFindFirst: vi.fn(), lockRoom: vi.fn(),
   observe: vi.fn(),
   createIssue: vi.fn(),
   resolveRecipient: vi.fn(),
@@ -21,14 +21,16 @@ const mocks = vi.hoisted(() => ({
   eligibility: vi.fn(),
 }));
 
-vi.mock("@dpf/db", () => ({
-  prisma: {
+vi.mock("@dpf/db", () => {
+  const delegates = {
     workroom: { findMany: mocks.findMany, findUnique: mocks.roomFindUnique, updateMany: mocks.updateMany },
     workroomActivity: { create: mocks.activityCreate, findFirst: mocks.activityFindFirst },
     scheduledJob: { upsert: mocks.jobUpsert, updateMany: mocks.jobUpdateMany },
     featureBuild: { findUnique: mocks.buildLookup },
-  },
-}));
+    $queryRaw: mocks.lockRoom,
+  };
+  return { prisma: { ...delegates, $transaction: (run: (tx: typeof delegates) => unknown) => run(delegates) } };
+});
 vi.mock("@/lib/contributor-change-lanes/github-rest-reader", () => ({
   resolveGithubToken: vi.fn().mockResolvedValue("token"),
 }));

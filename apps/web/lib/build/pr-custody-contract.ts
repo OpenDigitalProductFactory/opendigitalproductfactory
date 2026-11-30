@@ -1,5 +1,21 @@
 import { isRecord } from "@/lib/shared/coerce";
 
+export type DispatchPhase = "initial" | "startup-retry";
+export const repairDispatchCommandId = (phase: DispatchPhase, headSha: string) => `repair-dispatch:${phase}:${headSha}`;
+
+// A bounded authority window for initialization, aligned with the job
+// worker's default lease period. Expiry fences acceptance, never replays the
+// attempt. The exact acceptance receipt wins if it already committed.
+const REPAIR_DISPATCH_WINDOW_MS = 5 * 60_000;
+export function repairDispatchDeadline(reservedAt: Date): Date {
+  return new Date(+reservedAt + REPAIR_DISPATCH_WINDOW_MS);
+}
+
+export function repairReservationKey(roomId: string, headSha: string, phase: DispatchPhase) {
+  return { workCapsuleId: roomId, kind: "repair-dispatch-reserved",
+    commandScopeKey: `repair-dispatch:${roomId}:${phase}`, commandKey: headSha };
+}
+
 export type PrRepairBinding = {
   headSha: string; prNumber: number; prUrl: string; repositoryFullName: string;
   headBranch: string; accountableOwnerPrincipalId: string; expectedUpdatedAt: string;

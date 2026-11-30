@@ -4,7 +4,7 @@ import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/bui
 export function registerLegacyStartupRetryTests({
   mocks, prUrl, prCustody, custodyRoom, redPolicyGuards, runBuildPrDeliveryReconcile,
 }: {
-  mocks: { findMany: Mock; observe: Mock; activityFindFirst: Mock; dispatchWorkroom: Mock; roomFindUnique: Mock; updateMany: Mock };
+  mocks: { findMany: Mock; observe: Mock; activityFindFirst: Mock; dispatchWorkroom: Mock; roomFindUnique: Mock; updateMany: Mock; lockRoom: Mock };
   prUrl: string;
   prCustody: () => Record<string, unknown>;
   custodyRoom: (overrides: Record<string, unknown>) => Record<string, unknown>;
@@ -90,7 +90,8 @@ export function registerLegacyStartupRetryTests({
       if (where.commandKey === "repair-dispatch:startup-retry:sha1") return accepted ? {
         payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "thread-existing" } } },
       } : null;
-      if (where.kind === "repair-dispatch-reserved") return { sequence: 4 };
+      if (where.kind === "repair-dispatch-reserved") return String(where.commandScopeKey).endsWith("startup-retry")
+        ? { sequence: 4, recordedAt: accepted ? new Date("2020-01-01T00:00:00Z") : new Date() } : null;
       if (typeof where.sequence?.gt === "number") {
         return where.kind === "evidence" ? null : { id: "retry-reservation-already-claimed" };
       }
@@ -106,6 +107,56 @@ export function registerLegacyStartupRetryTests({
     expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough).toMatchObject({
       hold: "repairing", attempts: { attempts: { "post-push-ci-failure": 1 } },
     });
+  });
+
+  it.each(["initial", "startup-retry"])("settles a lost %s worker visibly without replay", async phase => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    if (phase === "startup-retry") {
+      state.followThrough.hold = "awaiting-person";
+      state.followThrough.attentionKey = "follow-through:repair-propose:sha1";
+      state.followThrough.judgedHeadSha = "sha1";
+    }
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (where.kind === "repair-dispatch-reserved" && String(where.commandScopeKey).endsWith(phase)) {
+        return { sequence: 4, recordedAt: new Date("2020-01-01T00:00:00Z") };
+      }
+      return null;
+    });
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    const settled = mocks.updateMany.mock.lastCall?.[0].data.workspaceState;
+    expect(settled.prDelivery.followThrough).toMatchObject({
+      hold: "awaiting-person", judgedHeadSha: "sha1", attentionKey: "follow-through:repair-dispatch-interrupted:sha1",
+      attempts: { attempts: {} },
+    });
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: settled })]);
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+  });
+
+  it("checks for reservations while holding the row lock before saving a stale exhaustion decision", async () => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    state.followThrough.hold = "awaiting-person";
+    state.followThrough.attentionKey = "follow-through:repair-startup-retry-pending:sha1";
+    state.followThrough.judgedHeadSha = "sha1";
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    let reserved = false;
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (reserved && where.kind === "repair-dispatch-reserved" && String(where.commandScopeKey).endsWith("startup-retry")) {
+        return { sequence: 4, recordedAt: new Date() };
+      }
+      return null;
+    });
+    mocks.dispatchWorkroom.mockImplementationOnce(async () => { reserved = true; return "unavailable"; });
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).toHaveBeenCalledOnce();
+    expect((mocks.lockRoom.mock.calls[0]?.[0] as TemplateStringsArray).join("?")).toContain('FOR UPDATE');
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
 }

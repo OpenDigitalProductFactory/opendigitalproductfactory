@@ -506,6 +506,24 @@ describe("BI-C3EBDCEC VERIFY-PR-2: PR-only Build Studio custody repair dispatch"
     expect(claimDispatch).toHaveBeenCalledWith("room-7184", HEAD, "startup-retry", false, expect.any(Date));
   });
 
+  it("defers a competing sweep that sees the local runtime before durable acceptance", async () => {
+    const d = workroomDeps({
+      isSessionLive: vi.fn().mockReturnValue(true),
+      readAcceptedDispatch: vi.fn().mockResolvedValue(false),
+      readReservationProgress: vi.fn().mockResolvedValue("in-flight"),
+    });
+    const outcome = await dispatchWorkroomPrCiRepair({
+      capsuleId: "WC-PR7184", owner: "o", repo: "r", prNumber: 7184,
+      authorizedUpdatedAt: new Date("2026-11-29T00:00:00Z"),
+      prUrl: "https://github.com/o/r/pull/7184", baseBranch: "main",
+      headBranch: "dependabot/npm_and_yarn/minor-and-patch-d73a48238d",
+      accountableOwnerPrincipalId: "prin-owner", packet: policyGuardPacket({ startupRetry: true }),
+    }, d);
+    expect(outcome).toBe("repair-dispatch-in-flight");
+    expect(d.claimDispatch).not.toHaveBeenCalled();
+    expect(d.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("does not duplicate an initial dispatch if its projection write was lost", async () => {
     const claimDispatch = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
     const d = workroomDeps({ claimDispatch });

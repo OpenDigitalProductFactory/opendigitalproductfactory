@@ -227,13 +227,13 @@ async function applyFollowThroughEffects(input: {
         note: dispatched,
       };
     }
-    if (decision.packet.startupRetry && dispatched !== "repair-identity-refused") {
-      const reason = "repair-startup-retry-exhausted";
+    if (dispatched === "repair-dispatch-interrupted" || (decision.packet.startupRetry && dispatched !== "repair-identity-refused")) {
+      const reason = dispatched === "repair-dispatch-interrupted" ? dispatched : "repair-startup-retry-exhausted";
       return {
         decision: {
           kind: "attention", target: "platform-operator", reason, headSha: decision.headSha,
           followThrough: {
-            ...input.prior, failing: decision.followThrough.failing, hold: "awaiting-person",
+            ...input.prior, failing: decision.followThrough.failing, hold: "awaiting-person", judgedHeadSha: decision.headSha,
             attentionKey: attentionKeyFor(reason, decision.headSha),
           },
         },

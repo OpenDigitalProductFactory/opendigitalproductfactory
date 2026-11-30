@@ -6,7 +6,7 @@ import { gateAtEntry } from "../quiescence-gates";
 import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
 import type { BuildPrDeliveryStateV1 } from "@/lib/build/build-pr-delivery-state";
 import type { GithubPrObservation } from "@/lib/build/github-pr-readiness";
-import type { PrRepairPacket } from "@/lib/build/pr-follow-through";
+import type { PrRepairDispatchResult, PrRepairPacket } from "@/lib/build/pr-follow-through";
 import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, readAcceptedRepairDispatch, repairDispatchCommandId, readRepairReservationProgress } from "@/lib/build/pr-ci-repair";
 import { isRecord } from "@/lib/shared/coerce";
 
@@ -190,6 +190,24 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     let state = existing ?? restoreBuildPrQueueHistory(createBuildPrDeliveryState({ repository, prNumber, prUrl }), capsule.workspaceState);
     const withheldKey = `build-pr-delivery:${prNumber}:autonomous-eligibility-withheld`;
 
+    // Serialize projection with both reservation and runtime acceptance, not
+    // just an earlier read of the process-local supervisor. A reservation does
+    // not change updatedAt, so the ordinary revision CAS alone cannot see it.
+    const saveDelivery = (args: import("@dpf/db").Prisma.WorkroomUpdateManyArgs) => {
+      if (!capsule.headSha || !isEligiblePrCustodyRoom(capsule)) return prisma.workroom.updateMany(args);
+      const headSha = capsule.headSha;
+      return prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${capsule.id} FOR UPDATE`;
+        for (const phase of ["initial", "startup-retry"] as const) {
+          const progress = await readRepairReservationProgress(tx, { roomId: capsule.id, headSha, phase, prNumber, prUrl });
+          if (progress === "in-flight" && !await readAcceptedRepairDispatch(
+            tx, capsule.id, capsule.capsuleId, repairDispatchCommandId(phase, headSha),
+          )) return { count: 0 };
+        }
+        return tx.workroom.updateMany(args);
+      });
+    };
+
     try {
       const { getAutonomousPlaybookMode } = await import(
         "@/lib/build/build-studio-config"
@@ -254,8 +272,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               lastError: blockers.join(",") || "autonomous-eligibility-withheld",
               lastObservedAt: new Date().toISOString(),
             };
-            const saved = await prisma.workroom.updateMany({
-              where: { id: capsule.id, updatedAt: capsule.updatedAt },
+            const saved = await saveDelivery({
+              where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
               data: {
                 workspaceState: writeBuildPrDeliveryState(
                   capsule.workspaceState,
@@ -287,8 +305,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const intentCarried = carryQueueIntentAcrossAcceptedUpdate(state, observation);
       if (intentCarried) {
         // Commit the new room head before any recheck of exact-head review evidence.
-        const saved = await prisma.workroom.updateMany({
-          where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        const saved = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
           data: { headSha: observation.headSha,
             workspaceState: writeBuildPrDeliveryState(capsule.workspaceState, intentCarried) as unknown as import("@dpf/db").Prisma.InputJsonValue },
         });
@@ -301,8 +319,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const recheck = resumeClearedEscalation(state, readiness);
       if (recheck.kind === "not-reevaluable") continue;
       if (recheck.kind === "holds") {
-        const looked = await prisma.workroom.updateMany({
-          where: { id: capsule.id, updatedAt: capsule.updatedAt },
+        const looked = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
           data: {
             workspaceState: writeBuildPrDeliveryState(capsule.workspaceState, {
               ...state,
@@ -358,7 +376,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       // before a repair turn. A generic staged/withheld proposal is not proof.
       const observedHead = observation.headSha;
       const follow = state.followThrough;
-      let storedStartupRetry: "repair-startup-unavailable" | "repair-authority-changed" | null = null;
+      let storedStartupRetry: PrRepairDispatchResult | null = null;
+      let interruptedInitial = false;
       const legacyOrPending = follow.hold === "awaiting-person" && follow.judgedHeadSha === observedHead
         && [`follow-through:repair-propose:${observedHead}`, `follow-through:repair-startup-retry-pending:${observedHead}`].includes(follow.attentionKey ?? "");
       if (prCustodyEligible && observation.state === "OPEN" && !observation.merged
@@ -380,7 +399,10 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           });
           if (retryProgress === "in-flight") continue;
           if (retryProgress !== "none") {
-            storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed" : "repair-startup-unavailable";
+            if (await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId,
+              repairDispatchCommandId("startup-retry", observedHead))) continue;
+            storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed"
+              : retryProgress === "interrupted" ? "repair-dispatch-interrupted" : "repair-startup-unavailable";
             state = { ...state, followThrough: { ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
               attentionKey: `follow-through:repair-startup-retry-pending:${observedHead}` } };
           }
@@ -393,7 +415,18 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
             { roomId: capsule.id, headSha: observedHead, phase: "startup-retry", prNumber, prUrl }) === "in-flight") continue;
           const recoverAcceptedInitial = proof === "unsafe" && follow.judgedHeadSha !== observedHead
             && await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("initial", observedHead));
-          if (proof !== "none" && !recoverAcceptedInitial) state = { ...state, followThrough: {
+          if (!recoverAcceptedInitial && proof !== "proven" && follow.judgedHeadSha !== observedHead) {
+            const initialProgress = await readRepairReservationProgress(prisma, {
+              roomId: capsule.id, headSha: observedHead, phase: "initial", prNumber, prUrl,
+            });
+            if (initialProgress === "in-flight") continue;
+            if (initialProgress === "interrupted") {
+              if (await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId,
+                repairDispatchCommandId("initial", observedHead))) continue;
+              interruptedInitial = true;
+            }
+          }
+          if (proof !== "none" && !recoverAcceptedInitial && !interruptedInitial) state = { ...state, followThrough: {
             ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
             attentionKey: `follow-through:${proof === "proven" ? "repair-startup-retry-pending" : "repair-propose"}:${observedHead}`,
           } };
@@ -477,6 +510,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
             ? {
                 dispatchRepair: async (packet: PrRepairPacket) => {
                   if (packet.startupRetry && storedStartupRetry) return storedStartupRetry;
+                  if (!packet.startupRetry && interruptedInitial) return "repair-dispatch-interrupted" as const;
                   const { dispatchWorkroomPrCiRepair } = await import("@/lib/build/pr-ci-repair");
                   return dispatchWorkroomPrCiRepair({
                     capsuleId: capsule.capsuleId,
@@ -558,7 +592,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       );
       if (handoff || priorHandoff) nextWorkspaceState[PR_FOLLOW_THROUGH_HANDOFF_KEY] = handoff;
       const workspacePayload = nextWorkspaceState as unknown as import("@dpf/db").Prisma.InputJsonValue;
-      const saved = await prisma.workroom.updateMany({
+      const saved = await saveDelivery({
         where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: workspaceBeforeSave as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: workspacePayload,
@@ -652,7 +686,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           producer: "pull-request-follow-through",
           subject: { kind: "workroom", id: capsule.capsuleId },
           blockingFacts: issue.blockingFacts,
-          ...(attentionKey === `follow-through:repair-startup-retry-exhausted:${headSha}`
+          ...(["repair-dispatch-interrupted", "repair-startup-retry-exhausted"].some(
+            reason => attentionKey === `follow-through:${reason}:${headSha}`)
             ? { blockerClass: "infrastructure" as const } : {}),
           declarations: { proposeBoundary: issue.proposeBoundary },
           report: {
@@ -663,7 +698,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         }).catch(() => null);
         const disposition = followThroughRouteDisposition(filed);
         if (disposition.kind !== handoff.disposition.kind) {
-          const receipt = await prisma.workroom.updateMany({
+          const receipt = await saveDelivery({
             where: { id: capsule.id, headSha, workspaceState: { equals: workspacePayload } },
             data: { workspaceState: {
               ...nextWorkspaceState, [PR_FOLLOW_THROUGH_HANDOFF_KEY]: { ...handoff, disposition },
@@ -721,7 +756,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         lastObservedAt: new Date().toISOString(),
         lastError: String(error instanceof Error ? error.message : error).slice(0, 240),
       };
-      const saved = await prisma.workroom.updateMany({
+      const saved = await saveDelivery({
         where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
         data: {
           workspaceState: writeBuildPrDeliveryState(

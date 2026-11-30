@@ -12,7 +12,7 @@ import { prisma } from "@dpf/db";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-posture";
 import { lockWorkroomPostureDefault } from "@/lib/work-management/workroom-posture-defaults";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord, type PrRepairBinding } from "@/lib/build/pr-custody-contract";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, repairDispatchCommandId, repairDispatchDeadline, repairReservationKey, type DispatchPhase, type PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { executionHostRef } from "@/lib/agent-toolchain/execution-host-registry";
 import { revalidatePortalContext } from "@/lib/portal-context/invalidation";
 import { publishRecordedWorkCapsuleActivity } from "@/lib/work-capsules/activity-events";
@@ -144,6 +144,7 @@ export class StaleEffectSettlementError extends Error {
 class RoomNotFoundError extends Error {}
 
 export class PrRepairAuthorityChangedError extends Error {}
+export class PrRepairReservationExpiredError extends Error {}
 
 type CommitTx = CapsuleDb & {
   workItemMessage: { update(args: unknown): Promise<unknown> };
@@ -197,6 +198,18 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
             const posture = resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
               platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null });
             if (!posture.actuationAllowed) throw new PrRepairAuthorityChangedError("Workroom posture no longer permits repair actuation");
+            const phase: DispatchPhase = input.commandId === repairDispatchCommandId("startup-retry", repair.headSha)
+              ? "startup-retry" : "initial";
+            const reservation: { recordedAt: Date } | null | undefined = await tx.workroomActivity.findFirst?.({
+              where: repairReservationKey(room.id, repair.headSha, phase), select: { recordedAt: true },
+            });
+            // runReceiptedCommand already holds the room row lock. The delivery
+            // projection uses that same lock before considering expiry final.
+            if (input.commandId !== repairDispatchCommandId(phase, repair.headSha)
+              || (phase === "startup-retry" && input.command.type !== "session.open")
+              || !reservation || !(clock() < repairDispatchDeadline(new Date(reservation.recordedAt)))) {
+              throw new PrRepairReservationExpiredError("PR repair reservation missing or expired before acceptance");
+            }
           }
           const decision = decideRuntimeCommand({ session: before }, input.commandId, input.command);
           const run = tx;
