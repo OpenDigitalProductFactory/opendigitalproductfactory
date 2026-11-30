@@ -1,3 +1,4 @@
+export { resolvePrFollowThroughPosture } from "./pr-follow-through-posture";
 /**
  * Where a room's PR follow-through decision is heard (BI-88341B5D §3.5).
  *
@@ -9,19 +10,11 @@
  * repair is a propose boundary and reaches a person; the rest pass the
  * escalation gate (BI-5E067004).
  */
-import type { ProactivityActionBoundary, ProactivityLevel } from "@dpf/validators/workroom-policy/proactivity-types";
-import { resolveRoomActionBoundary } from "@/lib/work-management/room-turn-authority";
-import { readWorkroomPostureClaim } from "@/lib/work-management/workroom-posture-claim";
-import { readWorkroomShapeClaim } from "@/lib/work-management/workroom-shape-claim";
-import { shapeBiasFor } from "@dpf/validators/workroom-policy/derive";
-import { isGateGovernedExecutor } from "@/lib/work-posture/gate-governed";
 import { isRecord } from "@/lib/shared/coerce";
 import type { OwnerAttentionFiled, OwnerAttentionRoute } from "@/lib/govern/authority/route-to-human";
 
 import {
-  resolvePrRepairAuthority,
   type PrFollowThroughDecision,
-  type PrRepairAuthority,
 } from "./pr-follow-through";
 
 export const PR_FOLLOW_THROUGH_ACTIVITY_KIND = "workroom-pr-follow-through";
@@ -86,38 +79,6 @@ export function followThroughRouteDisposition(
   return { kind: "routed", route: filed.decision.route, reportId: filed.reportId, ownerUserId: filed.ownerUserId };
 }
 
-/**
- * The room's posture for its PR, read with the turn authority's precedence
- * (declared, then shape bias, then platform default). An undeclared level reads
- * `balanced`, as the workroom drive reads it.
- */
-export function resolvePrFollowThroughPosture(input: {
-  scopeClaims: unknown;
-  /** Workroom.executorKind; a gate-governed room's shape yields to the default (BI-D0DFE502). */
-  executorKind?: string | null;
-  platformDefaultActionBoundary: ProactivityActionBoundary | null;
-}): { authority: PrRepairAuthority; actuationAllowed: boolean; level: ProactivityLevel; boundary: ProactivityActionBoundary | null } {
-  const declared = readWorkroomPostureClaim(input.scopeClaims);
-  const level: ProactivityLevel = declared?.proactivityLevel ?? "balanced";
-  const boundary = resolveRoomActionBoundary(
-    {
-      declaredActionBoundary: declared?.actionBoundary ?? null,
-      shapeActionBoundary: shapeBiasFor(readWorkroomShapeClaim(input.scopeClaims))?.actionBoundary ?? null,
-      gateGoverned: isGateGovernedExecutor(input.executorKind),
-    },
-    input.platformDefaultActionBoundary,
-  );
-  return {
-    authority: resolvePrRepairAuthority({ level, boundary }),
-    // Arming auto-merge, updating a stale branch and re-running infrastructure
-    // are the existing low-risk actions (§7 slice 3). Only a quiet room or an
-    // advise-only boundary withholds them.
-    actuationAllowed: level !== "quiet" && boundary !== "advise",
-    level,
-    boundary,
-  };
-}
-
 function checksLine(decision: PrFollowThroughDecision): string {
   const failing = decision.followThrough.failing;
   return failing.length
@@ -167,7 +128,11 @@ export function planPrFollowThroughAnnouncement(input: {
       ? "Workroom coordinator: confirm an eligible repair identity. Build Studio will recheck eligibility on the next delivery tick."
       : decision.reason === "repair-identity-refused"
         ? "Workroom coordinator: resolve the authorization refusal. Build Studio will keep watching this head, without retrying the refused action."
-        : null
+        : decision.reason === "repair-startup-retry-exhausted"
+          ? "Platform operator: inspect the supervised coding runtime and its exact-head dispatch receipt before authorizing further repair. The reconciler will not repeat this startup retry."
+          : decision.reason === "repair-dispatch-interrupted"
+            ? "Platform operator: inspect the supervised runtime and exact-head acceptance receipt. The dispatch reservation expired without proof of acceptance. Build Studio will not replay it."
+            : null
     : null;
   const summary = decision.kind === "repair"
     ? decision.mode === "propose"

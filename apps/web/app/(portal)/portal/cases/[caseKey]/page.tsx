@@ -1,3 +1,4 @@
+import { PrivateCaseDraft } from "@/components/portal/PrivateCaseDraft";
 import { prisma } from "@dpf/db";
 import { notFound, redirect } from "next/navigation";
 
@@ -27,5 +28,8 @@ export default async function PortalCaseDetailPage({ params }: Props) {
   });
   if (!view) notFound();
 
-  return <PortalWorkCaseDetail view={view} />;
+  return <>
+    <PortalWorkCaseDetail view={view} />
+    <PrivateCaseDraft key={caseKey} caseKey={caseKey} />
+  </>;
 }

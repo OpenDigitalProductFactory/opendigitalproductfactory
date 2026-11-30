@@ -167,6 +167,8 @@ export function deriveBuildStudioCustodianPrompt({
   action,
   progressVisibility,
 }: CustodianPromptInput): BuildStudioCustodianPrompt | null {
+  // Keep the direct recovery control visible for historical QA-only builds.
+  if (build.phase === "review" && action.kind === "advance-phase" && action.targetPhase === "build") return null;
   const emptyDiff = isEmptyDiffHonestOutcome({ build, progressVisibility });
 
   // Terminal phases the custodian must never nudge on — except empty-diff ship

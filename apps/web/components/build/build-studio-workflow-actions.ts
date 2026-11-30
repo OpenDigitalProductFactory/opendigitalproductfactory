@@ -4,7 +4,7 @@ import {
   type BuildPhase,
   type FeatureBuildRow,
 } from "@/lib/feature-build-types";
-import { normalizeTaskResults, type NormalizedTaskResult, type NormalizedTaskResults } from "@/lib/build/task-results";
+import { skippedImplementation, skippedPlannedImplementation, normalizeTaskResults, type NormalizedTaskResult, type NormalizedTaskResults } from "@/lib/build/task-results";
 import {
   classifyVerificationFailureAxis,
   normalizeVerificationOutput,
@@ -703,6 +703,15 @@ export function deriveBuildStudioWorkflowAction({
   governedBacklogEnabled,
   progressVisibility,
 }: ActionInput): BuildStudioWorkflowAction {
+  if (build.phase === "review" && skippedPlannedImplementation(build)) {
+    return {
+      kind: "advance-phase", targetPhase: "build", disabledReason: null,
+      title: skippedImplementation.title,
+      message: skippedImplementation.next,
+      primaryLabel: "Return to implementation", coworkerLabel: "Explain skipped tasks",
+      coworkerPrompt: "Identify skipped tasks and resume the approved plan.",
+    };
+  }
   // BI-A2F3FA9D — terminal escalate-to-human handoff. Must be FIRST: an abandoned
   // build has been handed to a human (WIP freed, BI parked as "deferred"), so
   // none of the phase-progression branches apply. Before this branch existed the

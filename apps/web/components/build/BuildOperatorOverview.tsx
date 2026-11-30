@@ -1,6 +1,7 @@
 import type { BuildStudioCustomerStatus } from "@/lib/build/customer-status-projection";
 import { ownerStateBadgeLabel } from "@/lib/build/owner-status-reconciliation";
 import type { BuildPhase } from "@/lib/feature-build-types";
+import { skippedImplementation } from "@/lib/build/task-results";
 import { deriveBuildActivityStory } from "./build-studio-operator-view";
 import {
   fallbackNow,
@@ -34,10 +35,12 @@ export function BuildOperatorOverview({
   phase,
   status,
   attention,
+  implementationSkipped,
 }: {
   title: string;
   outcome: string | null | undefined;
   phase: BuildPhase;
+  implementationSkipped?: boolean;
   status?: BuildStudioCustomerStatus | null;
   /** The row's single attention answer. When it says the owner is needed, its
    *  reason IS the next action — so this card can no longer say "no action
@@ -54,12 +57,12 @@ export function BuildOperatorOverview({
     : status?.ownerState === "failed"
       ? (phase === "failed" ? "failed" : "abandoned")
       : phase;
-  const activity = deriveBuildActivityStory(activityPhase);
-  const lifecyclePosition = status?.lifecyclePosition ?? fallbackNow(phase);
+  const activity = deriveBuildActivityStory(activityPhase, implementationSkipped);
+  const lifecyclePosition = implementationSkipped ? skippedImplementation.title : status?.lifecyclePosition ?? fallbackNow(phase);
   // Precedence matters: an attention reason outranks the generic phase
   // fallback, so the chip and this card cannot disagree.
   const nextAction =
-    status?.nextAction
+    implementationSkipped ? skippedImplementation.next : status?.nextAction
     ?? (attention?.needsOwner ? attention.reason : null)
     ?? fallbackNext(phase);
   const badgeState = status?.ownerState ?? attention?.state;

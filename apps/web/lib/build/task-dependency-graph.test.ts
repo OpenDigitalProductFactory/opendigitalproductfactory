@@ -99,6 +99,16 @@ describe("buildDependencyGraph", () => {
     expect(taskPhases.some(p => p.tasks.length > 1)).toBe(false);
   });
 
+  it("keeps test-first implementation and planned QA before scoped verification", () => {
+    const tasks = ["Write failing probe tests", "Implement the probe", "Verify the contract"].map(title => ({
+      title, testFirst: "Run node --test", implement: title, verify: "pnpm test",
+    }));
+    const scheduled = buildDependencyGraph([], tasks).flatMap(phase => phase.tasks);
+    expect(scheduled.map(task => task.taskIndex).sort()).toEqual([-1, 0, 1, 2]);
+    expect(scheduled.at(-1)?.taskIndex).toBe(-1);
+    expect(scheduled.find(task => task.taskIndex === 1)?.specialist).toBe("software-engineer");
+  });
+
   it("always adds QA phase at the end", () => {
     const files: PlanFileEntry[] = [
       { path: "apps/web/components/Hello.tsx", action: "create", purpose: "UI" },

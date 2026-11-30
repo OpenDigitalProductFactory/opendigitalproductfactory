@@ -95,6 +95,9 @@ export type InferenceDataScreenReceipt = {
   destinationClass: DestinationClass;
   transformation: InferencePayloadReceipt["transformation"];
   explanationCodes: string[];
+  /** Mask attempt diagnostics; dispatch independently verifies policy evidence. */
+  maskAttemptReason?: "mask-no-obligation" | "mask-no-transformation" | "mask-materiality-unbound"
+    | "mask-materiality-refused" | "mask-coverage-unsupported" | "mask-authorization-refused";
   obligationKinds: string[];
   /** Present for policy-pack-aware screens; absent on pre-pack v1 receipts. */
   policyPackVersions?: string[];

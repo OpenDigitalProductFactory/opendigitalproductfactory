@@ -890,6 +890,8 @@ export function BuildStudio({
                 title={activeBuild.title}
                 outcome={ownerChangeView?.outcome}
                 phase={activeBuild.phase}
+                implementationSkipped={workflowAction?.kind === "advance-phase"
+                  && workflowAction.targetPhase === "build" && activeBuild.phase === "review"}
                 status={ownerStatus}
                 attention={deriveBuildAttention(
                   activeBuild,

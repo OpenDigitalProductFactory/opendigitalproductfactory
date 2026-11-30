@@ -1,0 +1,30 @@
+{
+  "version": "1",
+  "decidedOption": "readiness-decision-inline-disclosure",
+  "scope": {
+    "files": [
+      "apps/web/components/animal-welfare/ReadinessHandoff.tsx"
+    ]
+  },
+  "evidence": {
+    "kind": "sweep-measurement",
+    "baselineComparison": "new-route",
+    "measured": {
+      "/workspace/rescue/animals": {
+        "defaultVisibleWords": 95,
+        "leadBandWords": 27,
+        "primaryActions": 1,
+        "visibleFields": 0,
+        "maxChoicesPerControl": 0,
+        "subLegibleControls": 0,
+        "buriedPrimaryAction": 0,
+        "axeViolations": 0
+      }
+    }
+  },
+  "notes": {
+    "routeMeasurement": "RescueCockpit.test.tsx renders the existing Animals route with a historical decision and a ready record with no verification history. It measures the collapsed DOM using measureUxBudget and axe-core. The committed route baseline has no Animals entry.",
+    "separateState": "The existing current status and update time remain outside the disclosure. The verifier and checks come only from the saved custody event.",
+    "limits": "Source-local DOM measurement, not a served browser run. Color contrast is not available in jsdom. Served desktop and phone acceptance remains outstanding."
+  }
+}

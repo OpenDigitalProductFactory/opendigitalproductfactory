@@ -1,3 +1,5 @@
+import type { ReadinessDecision } from "./readiness-handoff";
+
 export type SourceState<T> =
   | { state: "available"; asOf: string; data: T; reason: null }
   | { state: "empty"; asOf: string; data: T; reason: null }
@@ -33,6 +35,7 @@ export type RescueQueueRow = {
   detail: string | null;
   status: string;
   occurredAt: string | null;
+  readinessDecision?: ReadinessDecision;
 };
 
 export type RescueQueueData = {

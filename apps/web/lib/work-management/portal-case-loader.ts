@@ -29,6 +29,7 @@ type PortalWorkItemRecord = {
   effortClass: string;
   status: string;
   assignedToUserId: string | null;
+  assignedToAgentId?: string | null;
   dueAt: Date | string | null;
   createdAt: Date | string;
 };
@@ -377,6 +378,17 @@ export async function loadPortalWorkCaseDetail({
   caseKey: string;
   now?: Date;
 }): Promise<PortalWorkCaseDetailView | null> {
+  const found = await loadOwnedPortalCase(prismaClient, customerAccountId, caseKey);
+  if (!found) return null;
+  const { item, portalCase } = found;
+  return {
+    generatedAt: now.toISOString(),
+    case: portalCase,
+    timeline: buildPortalTimeline(item, portalCase),
+  };
+}
+
+async function loadOwnedPortalCase(prismaClient: PortalCasePrismaClient, customerAccountId: string, caseKey: string) {
   const parsed = decodePortalCaseKey(caseKey);
   if (!parsed) return null;
 
@@ -397,9 +409,11 @@ export async function loadPortalWorkCaseDetail({
   const portalCase = await toPortalCase({ prismaClient, item, customerAccountId });
   if (!portalCase) return null;
 
-  return {
-    generatedAt: now.toISOString(),
-    case: portalCase,
-    timeline: buildPortalTimeline(item, portalCase),
-  };
+  return { item, portalCase };
+}
+
+export async function loadPortalDraftAssignment(prismaClient: PortalCasePrismaClient, customerAccountId: string, caseKey: string) {
+  const found = await loadOwnedPortalCase(prismaClient, customerAccountId, caseKey);
+  if (!found?.item.assignedToAgentId || CLOSED_WORK_ITEM_STATUSES.includes(found.item.status)) return null;
+  return { itemId: found.item.itemId, assignedToAgentId: found.item.assignedToAgentId };
 }
