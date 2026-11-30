@@ -20,7 +20,23 @@ The one deliverable is the native receiving slice in BI-904D56D3. Discovery, exa
 
 The live plan-coverage receipt and independent plan verdict are required before implementation. The governed Workroom is their authoritative record.
 
-## 1. Prove the native result binding before the UI
+## Continue work while an integration dependency is held
+
+This is a sequencing and authority-routing amendment for independent review. The previously approved user interaction still applies. Separate the local composer behavior, the authenticated receiving read, and the workflow authority that releases a result. Any lane whose own inputs are ready can proceed and retain its test evidence. A missing release authority stops live offers and final release, not draft-only UI or read isolation work. The lanes join before protected delivery, with no partial pilot publication.
+
+Reuse the same Workroom and published approval anchor while the implementation is in progress. Do not replace a readable design identity with an unpublished checkpoint. When a dependency is held, record its owner and the observable event that would clear it. Keep working on independent lanes. Resume a held lane on a changed input or native receipt, not an unchanged discovery query or a new human phase prompt. If several checks share an input, validate it once and carry its digest into the later gates. Only a changed binding invalidates its evidence.
+
+### Admit the missing ordinary workflow action
+
+The current lifecycle has no callable exact managed-result acceptance action. Do not make one appear by renaming completion, generic evidence, or document publication. The Work Management outcome owner should extend its existing work-shape stage and command-receipt machinery with a bounded result-review stage and a distinct server-owned accept or withdraw effect. The Documents owner remains the authority for immutable text and current access. This addition needs independent review of the exact entry and authority boundary, not a second intake or a new broad role grant.
+
+- Issue the review binding from the persisted Workroom stage after resolving the named independent reviewer under the existing scheduled room mandate. Pin the organization, Workroom, outcome, document version and digest, plus the exact task and execution fence. A reviewer verdict must be server-attributable to that execution and its authorized immutable read. The artifact author cannot qualify, and a generic stage note cannot mint a verdict.
+- The existing Workroom executor commits the separate acceptance effect only when the current action policy admits that exact result and purpose. Call the guarded outcome transaction with the actual actor, the authenticated review receipt, and the expected predecessor resolved on the server. Withdrawal uses its own current authority and must leave the original acceptance attributable. Reuse ordinary role and grant intersection and existing command serialization. Do not expose a public task-write endpoint or treat review completion as acceptance.
+- Until this stage has a real issuer and writer, discover is absent and exact resolve fails closed. The first integration test uses the normal stage admission and real writer to establish exact-current success, then tries same-text replacement, revoked access, withdrawal and foreign context. Local mock ports qualify only local behavior. They do not qualify the installed Juniper pilot.
+
+The authority gap clears when one existing ordinary pilot Workroom can issue that exact task-bound review and execute the distinct owned effect both ways under its current role and scope. The user sees only the action they actually need to take. Routine evidence, gate sequencing and resume stay backstage.
+
+## 1. Prove the native result binding before enabling live offers
 
 - Resolve the exact attested source from one existing Workroom relation and the native outcome, artifact and acceptance evidence. Require current organizations and content grants through the existing authorization services. Check that independent review and acceptance attest to the very same artifact and revision.
 - Test first using the independently authored animal-rescue records. Prove missing or mismatched evidence and unreadable or unrelated results are absent. The Exact native acceptance binding amendment covers the narrow writer extension. If its existing authority cannot admit the precise write, bring that refusal to the Workroom owner. Do not substitute an untyped activity, chat message or a fabricated result.
@@ -28,7 +44,7 @@ The live plan-coverage receipt and independent plan verdict are required before 
 
 ## Guarded result-binding proof
 
-The first Red-to-Green slice must exercise the real governed acceptance writer and exact read, not just a mock resolver. Acceptance proof is by two independently attributable operations on the same artifact revision: a reviewed verdict and a current accepted outcome. An exact fixture can use independently authored synthetic prose, but must not seed a substitute for the authority receipt.
+The joined Red-to-Green proof must exercise the real governed acceptance writer and exact read, not just a mock resolver. Acceptance proof is by two independently attributable operations on the same artifact revision: a reviewed verdict and a current accepted outcome. An exact fixture can use independently authored synthetic prose, but must not seed a substitute for the authority receipt.
 
 | Check | Proves |
 | --- | --- |
