@@ -17,12 +17,15 @@ Start with one offer in the existing installed DPF composer. Give it a source la
 
 **OBJ-2:** The installed DPF feature behaves the same way on Windows and Mac. Windows is the first evidence lane and does not wait on Mac.
 
+**OBJ-3:** Related-result offers carry native proof of independent review and current acceptance for the exact immutable revision.
+
 | Acceptance | Objective | Statement |
 | --- | --- | --- |
 | AC-RRC-1 | OBJ-1 | Refocusing the receiving Workroom shows the current authorized offer for the same synthetic company, without editing the draft. |
 | AC-RRC-2 | OBJ-1 | After replacement, the old exact reference cannot resolve. Only an explicit user action on a current, authorized result can insert editable text into the matching receiving draft. |
 | AC-RRC-3 | OBJ-1 | Withdrawal or revoked access hides the offer and refuses stale resolution while preserving the draft. Refocus, replacement, insertion, and withdrawal produce no sends. |
 | AC-RRC-4 | OBJ-2 | Independently record exact installed DPF build and synthetic ordinary-session evidence for Windows first and Mac separately. Producer evidence, unit tests, or a host upgrade alone do not satisfy installed acceptance. |
+| AC-RRC-5 | OBJ-3 | The governed writer binds independent review and acceptance to the exact related Workroom artifact revision. Missing proof, different organizations, replacement, withdrawal, and revoked access resolve as absent without editing the draft or sending. |
 
 ## Existing DPF integration points
 
@@ -43,6 +46,20 @@ Use a small native projection for two reads. **Discover** receives the present r
 3. Use a labeled keyboard- and pointer-accessible **Insert into draft** button. Normal Tab navigation remains normal. On click, resolve the exact original offered reference. Do not substitute a successor when resolving an unavailable old reference. Clear a withdrawn or inaccessible offer and its source affordance without showing whether a protected record exists.
 4. Deliver text only after a current authenticated read. Check the current workspace, session, conversation, and offer generation again before applying the response to the latest local draft value. Reject a locally superseded or withdrawn selection. Preserve text typed while the request is pending and append once for that action. Do not rehydrate an old draft snapshot or interpret the text as HTML, slash commands, or a send instruction.
 5. Withdrawal or revocation that precedes the final authorization read prevents delivery. A subsequent invalidation observed before client application prevents insertion. This is not a promise of atomic revocation after delivery or retrospective deletion of text a person already saw. Preserve the draft. Do not log raw result content or drafts.
+
+## Exact native acceptance binding
+
+The first implementation check did not find a current native reader for an ordinary Workroom result that also proves independent review and acceptance of the same revision. The outcome packet's verifier label is not an authority decision. Document lifecycle events bind publication to the document rather than to its exact version and verifier. Neither is enough for this pilot.
+
+Extend the existing Workroom outcome and acceptance path with a narrowly typed reference to the accepted result. Use the existing authoritative result content and history. For the first pilot restrict this to one producing Workroom B linked to receiving Workroom A through an explicitly recorded A-depends-on-B relation. Use one managed plain-text or Markdown document version as the reusable result. Keep its bytes in the existing document store. Neither source title, chat prose, room completion, generic activity notes, nor publication state can substitute for the exact result acceptance.
+
+Use the existing governed acceptance effect to publish the binding, not a caller-writable evidence field. Bind the organization, producing Workroom and outcome identifier, exact artifact version and digest, current outcome state, independent review receipt, and acceptance receipt. Resolve the author, reviewer, and accepting principal from the admitted execution and its authority, not from supplied labels. The independent verdict and acceptance must cover this exact revision and purpose. Verify that the reviewer is independent of the artifact author. Require the current acceptance writer to have its existing action-specific authority and record a stable receipt for replay. If that executable route is not admitted for this ordinary Workroom outcome, leave the offer absent and report the writer or authority gap. Do not insert manual or author-issued acceptance into the fixture.
+
+The precedent is the exact task, actor, artifact and authority check in `bound-review-effect.ts` and the independence/digest checks in `receipt-schema.ts`. Reuse those invariants and shared helpers where applicable, not an initiative-review grant or an unrelated initiative receipt. Preserve the current baseline, read and purpose checks at the Workroom and document boundaries. Make the acceptance effect the single writer of the typed binding with the existing outcome lifecycle owning replacement or withdrawal. Use the existing per-Workroom sequencing and activity indexes for the current pointer or event. Do not backfill legacy unverifiable outcomes or add a new result ledger, scheduler, provider policy, or broader role grant.
+
+Acceptance is a conditional update against the current exact result. Replacement, even with identical text, makes the previous reference unavailable. An unaccepted replacement must not revive a previously accepted version. Withdrawal is terminal for that reference, and current grants are always checked rather than copied into the binding. Resolve current producing/receiving organization, Workroom and artifact content access before exposing even an affordance. Exact resolution checks the offered pointer, acceptance and current artifact version/digest again at the final authenticated read. No full result bytes, verifier identity or grant details go in the discover projection. A stale/foreign/withdrawn result is externally indistinguishable from absent. A later client-observed change before application prevents edit. This is not atomic revocation after response delivery.
+
+The pilot ceiling is one explicit eligible relation and one current artifact in an ordinary same-company session. An ambiguous relation or current outcome is absent. Resolve through existing indexed lookups or a complete bounded uniqueness check, never an unbounded sibling/result scan or arbitrary latest activity. Multi-producer and cross-company discovery remain outside BI-904D56D3 and are not enabled by this amendment.
 
 ## Research & Benchmarking
 
