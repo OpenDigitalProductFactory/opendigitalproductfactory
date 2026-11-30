@@ -213,6 +213,48 @@ async function applyFollowThroughEffects(input: {
       ? await input.dispatchRepair(decision.packet)
       : "unavailable";
     if (dispatched === "dispatched") return { decision, actuated: true, note: null };
+    if (dispatched === "repair-dispatch-in-flight") return {
+      decision: { kind: "hold", headSha: decision.headSha, followThrough: input.prior },
+      actuated: false, note: dispatched,
+    };
+    if (dispatched === "repair-authority-changed") {
+      return {
+        decision: { kind: "hold", headSha: decision.headSha, followThrough: {
+          ...input.prior, hold: "awaiting-person", judgedHeadSha: decision.headSha,
+          failing: decision.followThrough.failing, attentionKey: attentionKeyFor(dispatched, decision.headSha),
+        } },
+        actuated: false,
+        note: dispatched,
+      };
+    }
+    if (dispatched === "repair-dispatch-interrupted" || (decision.packet.startupRetry && dispatched !== "repair-identity-refused")) {
+      const reason = dispatched === "repair-dispatch-interrupted" ? dispatched : "repair-startup-retry-exhausted";
+      return {
+        decision: {
+          kind: "attention", target: "platform-operator", reason, headSha: decision.headSha,
+          followThrough: {
+            ...input.prior, failing: decision.followThrough.failing, hold: "awaiting-person", judgedHeadSha: decision.headSha,
+            attentionKey: attentionKeyFor(reason, decision.headSha),
+          },
+        },
+        actuated: false,
+        note: reason,
+      };
+    }
+    if (dispatched === "repair-startup-unavailable") {
+      const reason = "repair-startup-retry-pending";
+      return {
+        decision: {
+          kind: "hold", headSha: decision.headSha,
+          followThrough: {
+            ...decision.followThrough, hold: "awaiting-person", attempts: input.prior.attempts,
+            attentionKey: attentionKeyFor(reason, decision.headSha),
+          },
+        },
+        actuated: false,
+        note: reason,
+      };
+    }
     if (dispatched === "repair-identity-unavailable" || dispatched === "repair-identity-refused") {
       return {
         decision: {
@@ -467,6 +509,7 @@ export async function executeBuildPrDeliveryAction(input: {
       readiness: readiness,
       checks: input.observation.checks,
       authority: input.repairAuthority ?? "propose",
+      allowStartupRetry: mayActuate && Boolean(input.dispatchRepair),
     }),
     prior: input.state.followThrough,
     mayActuate,

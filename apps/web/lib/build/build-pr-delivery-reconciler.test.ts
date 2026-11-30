@@ -369,6 +369,41 @@ describe("executeBuildPrDeliveryAction — PR follow-through (BI-88341B5D)", () 
     expect(outcome.state.followThrough.attentionKey).toBe("follow-through:repair-propose:sha1");
   });
 
+  it("retries a worker that never started on the same head, then does not dispatch twice", async () => {
+    const dispatchRepair = vi.fn().mockResolvedValueOnce("repair-startup-unavailable").mockResolvedValue("dispatched");
+    const tick = (from?: typeof state) => run({ from, observed: redDefect, repairAuthority: "dispatch", dispatchRepair });
+    const first = await tick();
+    expect(first.state.followThrough.attempts.attempts["post-push-ci-failure"]).toBeUndefined();
+    const second = await tick(first.state);
+    expect(second.actuated).toBe(true);
+    expect(second.state.followThrough.attempts.attempts["post-push-ci-failure"]).toBe(1);
+    await tick(second.state);
+    expect(dispatchRepair).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops and names the operator after the startup retry fails", async () => {
+    const dispatchRepair = vi.fn().mockResolvedValue("repair-startup-unavailable");
+    const tick = (from?: typeof state) => run({ from, observed: redDefect, repairAuthority: "dispatch", dispatchRepair });
+    const first = await tick();
+    const second = await tick(first.state);
+    expect(second.followThrough).toMatchObject({ kind: "attention", target: "platform-operator", reason: "repair-startup-retry-exhausted" });
+    await tick(second.state);
+    expect(dispatchRepair).toHaveBeenCalledTimes(2);
+  });
+
+  it("records a late authority refusal without exhausting or spending the startup retry", async () => {
+    const dispatchRepair = vi.fn()
+      .mockResolvedValueOnce("repair-startup-unavailable").mockResolvedValue("repair-authority-changed");
+    const tick = (from?: typeof state) => run({ from, observed: redDefect, repairAuthority: "dispatch", dispatchRepair });
+    const initial = await tick();
+    const refused = await tick(initial.state);
+    expect(refused.followThrough).toMatchObject({ kind: "hold" });
+    expect(refused.state.lastError).toBe("repair-authority-changed");
+    expect(refused.state.followThrough.attempts.attempts["post-push-ci-failure"]).toBeUndefined();
+    await tick(refused.state);
+    expect(dispatchRepair).toHaveBeenCalledTimes(2);
+  });
+
   it("names a missing custody identity once and rechecks it on the same failing head without spending the attempt", async () => {
     const dispatchRepair = vi.fn()
       .mockResolvedValueOnce("repair-identity-unavailable")

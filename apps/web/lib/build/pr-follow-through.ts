@@ -9,7 +9,8 @@
  * merges, force-pushes, dismisses a check or edits required-check config: the
  * merge queue stays the only writer of `main`.
  */
-import type { ProactivityActionBoundary, ProactivityLevel } from "@dpf/validators/workroom-policy/proactivity-types";
+import type { PrRepairAuthority } from "./pr-follow-through-posture";
+export { resolvePrRepairAuthority, type PrRepairAuthority } from "./pr-follow-through-posture";
 
 import {
   decideAutonomousRecovery,
@@ -62,15 +63,15 @@ export type PrFollowThroughV1 = {
   attentionKey: string | null;
 };
 
-export type PrRepairAuthority = "dispatch" | "propose" | "record";
 export type PrRepairDispatchResult =
-  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused";
+  | "dispatched" | "unavailable" | "repair-identity-unavailable" | "repair-identity-refused" | "repair-startup-unavailable" | "repair-authority-changed" | "repair-dispatch-in-flight" | "repair-dispatch-interrupted";
 
 export type PrRepairPacket = {
   headSha: string;
   failureClass: typeof REPAIR_FAILURE_CLASS;
   attempt: number;
   bound: number;
+  startupRetry?: true;
   failingChecks: PrFailingCheck[];
   /** What the repair may and may not do (§3.5 "Never relaxed"). */
   constraints: readonly string[];
@@ -88,6 +89,8 @@ export const PR_REPAIR_CONSTRAINTS = [
 export type PrAttentionReason =
   | "repair-identity-unavailable"
   | "repair-identity-refused"
+  | "repair-dispatch-interrupted"
+  | "repair-startup-retry-exhausted"
   | "infrastructure-persists"
   | "infrastructure-not-rerunnable"
   | "repair-budget-exhausted"
@@ -154,16 +157,6 @@ export function classifyFailingChecks(checks: readonly GithubCheckObservation[])
   });
 }
 
-/** §3.5: preauthorized dispatches; propose (or nothing declared) stages; advise or quiet records. */
-export function resolvePrRepairAuthority(input: {
-  level: ProactivityLevel | null;
-  boundary: ProactivityActionBoundary | null;
-}): PrRepairAuthority {
-  if (input.level === "quiet" || input.boundary === "advise") return "record";
-  if (input.boundary === "preauthorized") return "dispatch";
-  return "propose";
-}
-
 export function attentionKeyFor(reason: string, headSha: string): string {
   return `follow-through:${reason}:${headSha}`;
 }
@@ -173,6 +166,7 @@ export function decidePrFollowThrough(input: {
   readiness: GithubPrReadiness;
   checks: readonly GithubCheckObservation[];
   authority: PrRepairAuthority;
+  allowStartupRetry?: boolean;
 }): PrFollowThroughDecision {
   const prior = input.followThrough;
   const headSha = input.readiness.headSha;
@@ -196,7 +190,11 @@ export function decidePrFollowThrough(input: {
   const recheckIdentity = input.authority === "dispatch"
     && prior.attentionKey === attentionKeyFor("repair-identity-unavailable", headSha)
     && failing.some((check) => check.class === "defect");
-  if (prior.judgedHeadSha === headSha && !recheckIdentity) {
+  const retryStartup = input.allowStartupRetry === true && input.authority === "dispatch"
+    && prior.judgedHeadSha === headSha
+    && prior.attentionKey === attentionKeyFor("repair-startup-retry-pending", headSha)
+    && failing.some((check) => check.class === "defect");
+  if (prior.judgedHeadSha === headSha && !recheckIdentity && !retryStartup) {
     return { kind: "hold", headSha, followThrough: { ...prior, failing } };
   }
 
@@ -238,7 +236,7 @@ export function decidePrFollowThrough(input: {
       kind: "repair",
       mode: "dispatch",
       headSha,
-      packet: repairPacket(headSha, failing, attempt),
+      packet: { ...repairPacket(headSha, failing, attempt), ...(retryStartup ? { startupRetry: true as const } : {}) },
       followThrough: judged({ hold: "repairing", attempts: recovery.state, attentionKey: null }),
     };
   }
