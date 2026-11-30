@@ -1,3 +1,6 @@
+import type { PrDeliveryCaseOutcome } from "@/lib/jobs/run-history";
+import { isRecord } from "@/lib/shared/coerce";
+import type { PrCustodyRecord } from "./pr-custody-contract";
 import {
   enablePullRequestAutoMerge,
   hasCompleteConversationPage,
@@ -716,4 +719,74 @@ export async function initializeAndReconcileBuildPrDelivery(input: {
     publishedHeadSha: input.publishedHeadSha,
   });
   return { captured: capture.captured, ...outcome };
+}
+
+const FOLLOW_THROUGH_HOLD_ACTIONS = {
+  "repair-identity-unavailable": "workroom-coordinator-confirm-eligible-repair-identity",
+  "repair-identity-refused": "workroom-coordinator-resolve-authorization-refusal",
+  "repair-propose": "workroom-owner-decide-staged-repair",
+  "repair-budget-exhausted": "process-overseer-resolve-exhausted-repair-budget",
+  "repair-startup-retry-exhausted": "platform-operator-verify-supervised-runtime-recovery",
+  "unclassified-check-failure": "process-overseer-classify-failing-check",
+  "infrastructure-not-rerunnable": "platform-operator-restore-infrastructure-check",
+  "infrastructure-persists": "platform-operator-resolve-persistent-infrastructure-failure",
+} as const;
+
+/** Project only outcomes that were persisted on this exact provider observation. */
+export function recordPrDeliveryCaseOutcome(
+  caseOutcomes: Map<string, PrDeliveryCaseOutcome>,
+  { repository, prNumber, prUrl, headSha, observation, outcome, custody, workspaceState, repairReceipt }: {
+    repository: string; prNumber: number; prUrl: string; headSha: string;
+    observation: GithubPrObservation; outcome: Awaited<ReturnType<typeof executeBuildPrDeliveryAction>>;
+    custody: PrCustodyRecord | null; workspaceState: unknown; repairReceipt: { ref?: string };
+  },
+) {
+  const exactOpen = observation.state === "OPEN" && !observation.merged && headSha
+    && headSha === outcome.state.lastObservedHeadSha && observation.number === prNumber && observation.url === prUrl;
+  if (exactOpen) {
+    const subject = { repository, prNumber, headSha };
+    const hold = outcome.state.queueHold ?? outcome.state.conversationHold;
+    const custodyMatches = custody?.headSha === headSha && custody.repositoryFullName === repository
+      && custody.prNumber === prNumber && custody.prUrl === prUrl;
+    const custodyPayload = isRecord(workspaceState) && isRecord(workspaceState.prCustody)
+      ? workspaceState.prCustody : null;
+    const custodyHold = custodyPayload && isRecord(custodyPayload.hold) ? custodyPayload.hold : null;
+    const key = `${repository.toLowerCase()}:${prNumber}:${headSha.toLowerCase()}`;
+    let outcomeReceipt: PrDeliveryCaseOutcome = { ...subject, kind: "unknown", reason: "no-case-disposition" };
+    if (repairReceipt.ref && outcome.followThrough.kind === "repair"
+      && outcome.followThrough.mode === "dispatch" && outcome.followThrough.headSha === headSha) {
+      outcomeReceipt = { ...subject, kind: "repair-accepted", receiptRef: repairReceipt.ref };
+    } else if (hold?.headSha === headSha) {
+      outcomeReceipt = {
+        ...subject, kind: "held", reason: hold.reason,
+        accountableAction: hold.owner === "hosted-ci-owner" ? "hosted-ci-owner-resolve-queue-failure" : "workroom-owner-resolve-hold",
+        recheck: "next-delivery-reconcile",
+      };
+    } else if (custodyMatches && custody.recoveryReason && !outcome.actuated
+      && custodyHold?.role === "pull-request-flow coordinator" && custodyHold.nextCheck === "next-complete-pr-inventory-sweep"
+      && custodyHold.principalId != null && custody.recoveryReason !== "fork-pull-request" && !custody.isDraft) {
+      outcomeReceipt = {
+        ...subject, kind: "held", reason: custody.recoveryReason,
+        accountableAction: "pull-request-flow-coordinator-resolve-custody-hold", recheck: custodyHold.nextCheck,
+      };
+    } else if (custodyMatches && custody.mode === "observe-only" && custody.recoveryReason && !outcome.actuated) {
+      outcomeReceipt = { ...subject, kind: "observation-only", reason: custody.recoveryReason };
+    } else if (outcome.followThrough.kind !== "none" && outcome.state.followThrough.hold === "awaiting-person"
+      && outcome.state.followThrough.judgedHeadSha === headSha) {
+      const namedHold = Object.entries(FOLLOW_THROUGH_HOLD_ACTIONS).find(([reason]) =>
+        outcome.state.followThrough.attentionKey === `follow-through:${reason}:${headSha}`);
+      if (namedHold) {
+        const [reason, accountableAction] = namedHold;
+        outcomeReceipt = {
+          ...subject, kind: "held", reason, accountableAction,
+          recheck: reason === "repair-startup-retry-exhausted" ? "verified-runtime-recovery-or-new-head"
+            : reason === "repair-identity-unavailable" ? "next-delivery-reconcile" : "owner-action-or-new-head",
+        };
+      }
+    }
+    const previous = caseOutcomes.get(key);
+    if (!previous || previous.kind === "unknown" || outcomeReceipt.kind === "repair-accepted") {
+      caseOutcomes.set(key, outcomeReceipt);
+    }
+  }
 }

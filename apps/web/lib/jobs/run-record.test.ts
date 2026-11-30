@@ -10,6 +10,16 @@ function harness(handler: (c: typeof ctx) => unknown) {
 }
 
 describe("withRunRecord", () => {
+  it("carries only the reconciler's bounded case receipts into the run record", async () => {
+    const receipt = { repository: "o/r", prNumber: 7259, headSha: "c67a101fb2d924ca93e4e28c0ebd211c6508c16d", kind: "observation-only", reason: "fork-pull-request" };
+    const result = { caseOutcomes: [{ ...receipt, privateLog: "omit" }] };
+    const { record, run } = harness(() => result);
+    await expect(run(ctx)).resolves.toBe(result);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ caseOutcomes: [receipt] }));
+    await withRunRecord("different/job", () => result, record)(ctx);
+    expect(record.mock.calls[1]?.[0]).not.toHaveProperty("caseOutcomes");
+  });
+
   it("records a completed run with the trigger time and returns the result unchanged", async () => {
     const { record, run } = harness(async () => ({ observed: 3 }));
     await expect(run(ctx)).resolves.toEqual({ observed: 3 });
@@ -64,6 +74,9 @@ describe("recordJobRun", () => {
     expect(jobEventUpsert.mock.calls[0]![0].create.fannedOutAt).toBeInstanceOf(Date);
     const run = jobRunUpsert.mock.calls[0]![0].create;
     expect(run).toMatchObject({ functionKey: "f", eventId: "e1", status: "completed", output: { skipped: true, reason: "disabled-by-operator" } });
+    const caseOutcomes = [{ repository: "o/r", prNumber: 7259, headSha: "c67a101fb2d924ca93e4e28c0ebd211c6508c16d", kind: "unknown", reason: "no-case-disposition" }] as const;
+    await recordJobRun({ functionKey: "build/pr-delivery-reconcile", eventId: "evt-pr", scheduledAt: new Date(), outcome: "completed", caseOutcomes: [...caseOutcomes] });
+    expect(jobRunUpsert.mock.calls[1]?.[0].create).toMatchObject({ output: { caseOutcomes } });
 
     jobEventUpsert.mockRejectedValueOnce(new Error("db down"));
     await expect(recordJobRun({ functionKey: "f", eventId: "e2", scheduledAt: new Date(), outcome: "failed", detail: "x" })).resolves.toBeUndefined();
