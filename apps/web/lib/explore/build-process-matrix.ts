@@ -1,6 +1,5 @@
+import { skippedImplementation, skippedPlannedImplementation } from "@/lib/build/task-results";
 import type { OutcomeDisposition } from "@/lib/shared/outcome-disposition";
-// apps/web/lib/explore/build-process-matrix.ts
-//
 // Right-sizing matrix for Build Studio. Maps (work-type, work-size) -> a
 // LifecyclePolicy that tells the prompt selector + phase gate how much
 // ceremony a given build deserves.
@@ -22,11 +21,8 @@ import { deliveryShapeSize } from "@/lib/work-management/delivery-shapes";
 import { BACKLOG_EFFORT_SIZES } from "./backlog";
 import type { BuildPhase, FeatureBuildKind } from "./feature-build-types";
 import { checkTypecheckPassed, checkVerificationDepthRequirement } from "./verification-depth-requirement";
-import {
-  FEATURE_BUILD_KIND_VALUES,
-} from "./feature-build-types";
+import { FEATURE_BUILD_KIND_VALUES } from "./feature-build-types";
 import { matchDeliverableSensitivityKeyword } from "./sensitivity-keywords";
-
 
 // ─── Enums ──────────────────────────────────────────────────────────────────
 
@@ -803,6 +799,10 @@ export function checkPhaseGate(
   to: BuildPhase,
   evidence: Record<string, unknown>,
 ): PhaseGateResult {
+  if ((from === "build" && to === "review" || from === "review" && to === "ship")
+    && skippedPlannedImplementation(evidence)) {
+    return { allowed: false, reason: `${skippedImplementation.reason} ${skippedImplementation.next}` };
+  }
   if (to === "failed") return { allowed: true };
   if (from === "review" && to === "build") return { allowed: true };
 

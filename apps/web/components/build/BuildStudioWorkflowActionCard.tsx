@@ -82,7 +82,7 @@ export function BuildStudioWorkflowActionCard({
   const primaryEnabled = action.kind !== "review-only" && action.disabledReason == null;
   const operatorGuidance = useMemo(() => deriveBuildStudioOperatorGuidance(action, build), [action, build]);
   const decisionInteraction =
-    action.kind === "advance-phase" && action.targetPhase === "build"
+    build.phase === "plan" && action.kind === "advance-phase" && action.targetPhase === "build"
       ? build.decisionInteraction ?? null
       : null;
 

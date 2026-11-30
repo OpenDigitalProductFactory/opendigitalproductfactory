@@ -112,12 +112,7 @@ function assignSpecialist(task: PlanTask, taskIndex: number, files: PlanFileEntr
 }
 
 function classifyFromTask(task: PlanTask): SpecialistRole {
-  const lower = [
-    task.title,
-    task.testFirst,
-    task.implement,
-    task.verify,
-  ].join(" ").toLowerCase();
+  const lower = task.title.toLowerCase();
 
   if (
     lower.includes("documentation")
@@ -135,6 +130,7 @@ function classifyFromTask(task: PlanTask): SpecialistRole {
   if (lower.includes("schema") || lower.includes("model") || lower.includes("migration") || lower.includes("database")) return "data-architect";
   if (lower.includes("api") || lower.includes("route") || lower.includes("action") || lower.includes("endpoint")) return "software-engineer";
   if (lower.includes("ui") || lower.includes("page") || lower.includes("component") || lower.includes("frontend") || lower.includes("layout")) return "frontend-engineer";
+  if (/^(write|add|create|implement|modify|update|apply|compute)\b/.test(lower)) return "software-engineer";
   if (
     lower.includes("test")
     || lower.includes("verify")
@@ -174,8 +170,10 @@ const FULL_SUITE_VERIFICATION_PATTERNS: RegExp[] = [
  * the always-appended synthetic QA phase already does. Pure + testable.
  */
 export function isRedundantVerificationTask(task: PlanTask): boolean {
-  const text = [task.title, task.testFirst, task.implement, task.verify].join(" ");
-  return FULL_SUITE_VERIFICATION_PATTERNS.some((p) => p.test(text));
+  // A planned code change may include a full-suite verification command.
+  const instruction = task.title || task.implement || task.verify;
+  return FULL_SUITE_VERIFICATION_PATTERNS.some((pattern) => pattern.test(instruction))
+    && !/\b(add|create|write|implement|modify|update|fix|refactor)\b/i.test(task.title + " " + task.implement);
 }
 
 // --- Dependency Ordering -----------------------------------------------------
@@ -220,21 +218,19 @@ export function buildDependencyGraph(
   // Prune redundant full-suite/verification tasks — the synthetic QA phase
   // below always runs scoped verification, so these only add slow, brittle
   // whole-monorepo runs. Right-sizes an over-decomposed plan.
-  const prunableTasks = safeTasks.filter((task) => !isRedundantVerificationTask(task));
-  const prunedCount = safeTasks.length - prunableTasks.length;
+  const assigned = safeTasks.flatMap((task, index) =>
+    isRedundantVerificationTask(task) ? [] : [assignSpecialist(task, index, safeFiles)],
+  );
+  const prunedCount = safeTasks.length - assigned.length;
   if (prunedCount > 0) {
     console.log(
       `[task-graph] pruned ${prunedCount} redundant full-suite/verification task(s); the synthetic QA phase covers verification.`,
     );
   }
 
-  // Assign specialists to tasks
-  const assigned = prunableTasks.map((task, i) => assignSpecialist(task, i, safeFiles));
-
   // Group by priority level
   const byPriority = new Map<number, AssignedTask[]>();
   for (const task of assigned) {
-    if (task.specialist === "qa-engineer") continue; // QA always goes last
     const priority = ROLE_PRIORITY[task.specialist];
     const group = byPriority.get(priority) ?? [];
     group.push(task);

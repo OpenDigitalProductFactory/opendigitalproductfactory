@@ -1,3 +1,4 @@
+import type { TaskResult } from "@/lib/feature-build-types";
 import type { TruthNumericSnapshot } from "./progress-visibility-types";
 import { isRecord } from "../shared/coerce";
 
@@ -29,6 +30,12 @@ const EMPTY_RESULTS: NormalizedTaskResults = {
     observedAt: null,
   },
 };
+
+/** Legacy per-task results use the last result for a retried title. Single-shot
+ * summaries carry no per-task state for these indicators. */
+export function taskPassByTitle(rows: TaskResult[] | null): Map<string, boolean> {
+  return new Map((Array.isArray(rows) ? rows : []).map(row => [row.title, row.testResult?.passed ?? true]));
+}
 
 export function normalizeTaskResults(value: unknown): NormalizedTaskResults {
   if (Array.isArray(value)) {
@@ -68,6 +75,24 @@ export function normalizeTaskResults(value: unknown): NormalizedTaskResults {
       observedAt,
     },
   };
+}
+
+export const skippedImplementation = {
+  title: "Implementation missing",
+  reason: "Only QA ran.",
+  next: "Return to implementation to run the approved plan.",
+} as const;
+
+/** Historical builds could dispatch only synthetic QA for an entire implementation plan. */
+export function skippedPlannedImplementation(evidence: {
+  buildPlan?: unknown; taskResults?: unknown; verificationOut?: unknown;
+}) {
+  const { buildPlan, taskResults, verificationOut } = evidence;
+  if (!isRecord(buildPlan) || !Array.isArray(buildPlan.tasks) || !buildPlan.tasks.length
+    || !isRecord(verificationOut) || !Array.isArray(verificationOut.scopedToChangedFiles)
+    || verificationOut.scopedToChangedFiles.length !== 0) return false;
+  const { tasks } = normalizeTaskResults(taskResults);
+  return tasks.length > 0 && tasks.every(task => task.taskIndex === -1);
 }
 
 function normalizeTaskResult(value: unknown, index: number): NormalizedTaskResult | null {

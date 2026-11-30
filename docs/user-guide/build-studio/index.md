@@ -13,6 +13,8 @@ relatedCode:
 
 Build Studio is the platform's guided way to turn a plain-language outcome into a tested, documented, and deployable platform change. You do not need to manage its internal delivery process. The main workspace stays focused on four questions: what you asked for, what is happening now, whether Build Studio needs a decision, and what evidence has accumulated.
 
+If review shows **Implementation missing**, only the QA check ran and no changed files were recorded. Choose **Return to implementation** to run the approved plan before requesting review again.
+
 Build Studio is not a separate code universe. It works from the install's shared development workspace. In customizable installs, that means Build Studio and VS Code operate on the same source tree while the portal continues to own review, evidence, and governed promotion.
 
 You do not need separate Claude or Codex apps to use embedded Build Studio for

@@ -87,7 +87,7 @@ describe("AgentActivityStrip render gate", () => {
     render(<AgentActivityStrip build={makeRow({ taskResults: agenticSummary })} />);
     // No per-task results → every cell is queued, strip still renders.
     expect(screen.getByTestId("agent-activity-strip")).toBeTruthy();
-    expect(screen.getAllByRole("img", { name: /: queued/i }).length).toBe(5);
+    expect(screen.getAllByRole("img", { name: /: queued/i }).length).toBe(6);
   });
 });
 
@@ -116,9 +116,11 @@ describe("AgentActivityStrip cell state priority", () => {
 
   it("marks tasks with no result as queued initially", () => {
     render(<AgentActivityStrip build={makeRow()} />);
-    // All 5 tasks have no results and no active events — all should be queued
+    // The five planned tasks and the final scoped QA check are queued.
     const cells = screen.getAllByRole("img", { name: /: queued/i });
-    expect(cells.length).toBe(5);
+    expect(cells).toHaveLength(6);
+    expect(screen.getByRole("img", { name: /Write Card test: queued/i })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Scoped verification:.*queued/i })).toBeTruthy();
   });
 
   it("transitions task to running on orchestrator:task_dispatched event", async () => {
@@ -175,7 +177,7 @@ describe("AgentActivityStrip cell state priority", () => {
 describe("AgentActivityStrip meta label", () => {
   it("shows task count summary", () => {
     render(<AgentActivityStrip build={makeRow()} />);
-    expect(screen.getByText(/0 \/ 5 tasks/)).toBeTruthy();
+    expect(screen.getByText(/0 \/ 6 tasks/)).toBeTruthy();
   });
 
   it("updates summary after tasks complete", () => {
@@ -186,6 +188,6 @@ describe("AgentActivityStrip meta label", () => {
       ],
     });
     render(<AgentActivityStrip build={row} />);
-    expect(screen.getByText(/2 \/ 5 tasks/)).toBeTruthy();
+    expect(screen.getByText(/2 \/ 6 tasks/)).toBeTruthy();
   });
 });

@@ -1,17 +1,8 @@
-// apps/web/components/build/AgentActivityStrip.tsx
-//
-// Ambient task-level progress strip shown during the Build phase.
-// Renders every task as a 9×9px cell (done/running/queued/failed),
-// grouped by dependency wave from buildDependencyGraph().
-//
-// Data sources:
-//   - Initial done/failed state: build.taskResults
-//   - Live running state: build-progress-update CustomEvent (orchestrator:task_dispatched / task_complete)
-//
-// Spec: docs/superpowers/specs/2026-06-13-agent-activity-strip-design.md
+// Build-phase task grid, including scoped QA. See docs/superpowers/specs/2026-06-13-agent-activity-strip-design.md.
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
+import { taskPassByTitle } from "@/lib/build/task-results";
 import { buildDependencyGraph } from "@/lib/build/task-dependency-graph";
 import type { FeatureBuildRow } from "@/lib/feature-build-types";
 
@@ -102,16 +93,7 @@ export function AgentActivityStrip({ build }: Props) {
       build.buildPlan.tasks,
     );
 
-    // Build lookup of completed task results: title → passed.
-    // taskResults is typed TaskResult[] but the orchestrator persists a
-    // non-array JSON shape (an empty `{}`, the per-task `{ tasks, ... }`
-    // object, or the agentic single-shot `{ modelId, filesChanged, ... }`
-    // summary). `{} ?? []` returns `{}`, so iterating the raw value throws.
-    // Guard with Array.isArray — mirrors the FleetDensityBar fix (#1978).
-    const resultByTitle = new Map<string, boolean>();
-    (Array.isArray(build.taskResults) ? build.taskResults : []).forEach((r) => {
-      resultByTitle.set(r.title, r.testResult?.passed ?? true);
-    });
+    const resultByTitle = taskPassByTitle(build.taskResults);
 
     return execPhases.map((phase) => {
       const dominantSpec = phase.tasks[0]?.specialist ?? "software-engineer";
