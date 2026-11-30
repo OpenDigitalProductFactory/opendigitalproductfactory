@@ -31,3 +31,36 @@ export async function loadPrivateDraftContact(actor: EffectiveAuthContext, conta
   };
   return { message: { role: "user" as const, content: contact.email }, binding };
 }
+
+/** A dedicated two-message turn keeps the contact path stable and excludes history and tools. */
+export async function composePrivateContactDraft(
+  contactId: string, request: string, resolveCurrentActor: () => Promise<EffectiveAuthContext>,
+) {
+  const contact = await loadPrivateDraftContact(await resolveCurrentActor(), contactId);
+  if (!contact) return null;
+  const messages = [{ role: "user" as const, content: request }, contact.message];
+  const systemPrompt = "Draft a private reply. Use the contact identifier from the second message only where needed.";
+  const { routeAndCall } = await import("@/lib/inference/routed-inference");
+  const result = await routeAndCall(messages, systemPrompt, "internal", {
+    taskType: "draft", agentId: contact.binding.expectedActor.actingAgentId ?? undefined,
+    responseRehydration: contact.binding, interactionMode: "sync", requiresStreaming: false,
+  });
+  if (!result.rehydrationHandle || !result.content || result.routeDecision.inferenceDataScreenReceipt?.transformation !== "tokenized") return null;
+
+  const actor = await resolveCurrentActor();
+  const current = await loadPrivateDraftContact(actor, contactId);
+  if (!current || current.message.content !== contact.message.content) return null;
+  const { screenInferencePayload } = await import("@/lib/inference/data-screening/screen-inference-payload");
+  const fresh = screenInferencePayload({
+    messages, systemPrompt, taskType: "draft", routeContext: { sensitivity: "internal" },
+    purpose: contact.binding.purpose, destinationClass: "in-process",
+  });
+  const currentVersions = fresh.receipt.decisionVersions[0];
+  if (!currentVersions || fresh.receipt.policyEffect === "deny" || fresh.receipt.policyEffect === "review") return null;
+  const { rehydrateResponse } = await import("@/lib/govern/data/response-rehydration");
+  const restored = rehydrateResponse({
+    value: result.content, rehydrationHandle: result.rehydrationHandle, authContext: actor,
+    purpose: contact.binding.purpose, surface: contact.binding.surface, currentVersions,
+  });
+  return restored.evidence.outcome === "rehydrated" ? restored.value : null;
+}
