@@ -117,7 +117,7 @@ export function projectWorkroomOperatorSummary(room: {
       ...room.drive, action: room.drive.action, reason: room.drive.reason ?? "",
       accountability: room.accountability,
     }) : null;
-    const decision = room.drive.action === "attention" && room.drive.attentionRecorded;
+    const decision = projectWorkroomNextAction(room)?.decisionRecorded === true;
     return result(decision ? "needsPerson" : "held", "inventory.status.attention",
       decision ? "inventory.nextAction.decision" : "inventory.nextAction.hold", conclusion?.blockage?.unblockedBy ?? null);
   }
