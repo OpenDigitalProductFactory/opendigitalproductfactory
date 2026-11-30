@@ -10,6 +10,16 @@ Design: [Offer a related Workroom result in the DPF composer](../specs/2026-11-2
 
 This plan is a candidate for independent review. Its scope is one native DPF receiving slice. Link coverage to the approved design baseline before requesting independent plan review. No internal DPF2 dependencies, additional provider access, new delivery workstream, or production action are in scope.
 
+## Backlog coverage and traceability
+
+The one deliverable is the native receiving slice in BI-904D56D3. Discovery, exact resolution, and draft insertion have no independent user outcome, so they ship together. Windows is first acceptance evidence for the same slice. The later Mac check is separate evidence, not a dependency for the Windows artifact.
+
+| Objectives | Contract | Flow | Verification |
+| --- | --- | --- | --- |
+| OBJ-1, OBJ-2 | Native receiving contract | Existing composer refocus and explicit insertion | AC-RRC-1, AC-RRC-2, AC-RRC-3, AC-RRC-4 |
+
+The live plan-coverage receipt and independent plan verdict are required before implementation. The governed Workroom is their authoritative record.
+
 ## 1. Prove the native result binding before the UI
 
 - Resolve the exact attested source from one existing Workroom relation and the native outcome, artifact and acceptance evidence. Require current organizations and content grants through the existing authorization services. Check that independent review and acceptance attest to the very same artifact and revision.
