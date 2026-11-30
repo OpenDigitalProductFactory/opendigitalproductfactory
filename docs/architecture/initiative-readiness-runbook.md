@@ -512,8 +512,13 @@ Each ordinary gate and original request remains visible. Competing originals,
 unknown identity, unresolved historical executions and incomplete observations
 hold readiness; a newer result cannot silently erase them. The existing review
 disclosure shows the gate, artifact version and original request. Its result
-reference uses `tasks/result` with the exact request digest. Ordinary reviews
-never inherit the semantic-review retry action. The canonical wait projector
+reference uses `tasks/result` with the exact request digest. An explicit exact request digest permits the original requester and coworker
+to read bounded historical evidence after the same admitted Workroom's head
+moves. The room, repository, branch, subject, current grants and content
+access still have to match. A historical result is labeled as such and does
+not expose an actionable approval location, establish a current verdict,
+or relax the current-head checks for reassessment, recovery or writer
+admission. Ordinary reviews never inherit the semantic-review retry action. The canonical wait projector
 supplies the recorded blocker reason, while `hasExecutionUncertainty` supplies
 uncertainty. Neither task completion nor generic resume hints prove a verdict.
 
