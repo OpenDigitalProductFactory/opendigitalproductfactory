@@ -132,7 +132,9 @@ export async function dispatchRoutedSemanticReview(
           title: "Review committed change",
           distributionShape: "edge",
           riskClass: "high",
-          successShape: "json",
+          // The transport returns completion text. The caller validates its JSON
+          // below; requiring a provider-enforced schema would filter real routes.
+          successShape: "text",
           contextPolicy: "work-case-packet",
           tokenEnvelope: {
             maxInputTokens: minimumContext - SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS,
