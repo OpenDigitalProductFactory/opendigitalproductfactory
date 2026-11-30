@@ -11,6 +11,7 @@ import { loadVeterinaryWorkspace } from "@/lib/animal-welfare/veterinary";
 import { parseRescueFilter } from "@/lib/animal-welfare/cockpit";
 import { EmptyState } from "@/components/ui/report-kit";
 import { can } from "@/lib/govern/permissions";
+import { getLocaleContext } from "@/lib/i18n/locale-context.server";
 
 export async function RescueRoutePage({
   area,
@@ -35,11 +36,12 @@ export async function RescueRoutePage({
   const canOperate = can(session.user, "operate_animal_welfare");
   const now = new Date();
   const day = rescueDayWindow(now, scope.timeZone);
-  const [data, intake, care, adoptions, veterinary] = await Promise.all([
+  const [data, intake, care, adoptions, veterinary, viewerLocale] = await Promise.all([
     loadRescueCockpitData(scope.organizationId, {
       area,
       filter,
       timeZone: scope.timeZone,
+      canViewReadiness: canOperate,
       canViewFinance: can(session.user, "view_finance"),
     }),
     area === "intake" && canOperate
@@ -57,6 +59,7 @@ export async function RescueRoutePage({
     area === "care" && canOperate
       ? loadVeterinaryWorkspace({ organizationId: scope.organizationId, now }).catch(() => null)
       : Promise.resolve(null),
+    area === "animals" && canOperate ? getLocaleContext() : Promise.resolve(null),
   ]);
-  return <RescueCockpit area={area} filter={filter} data={data} intake={intake} care={care} adoptions={adoptions} veterinary={veterinary} />;
+  return <RescueCockpit area={area} filter={filter} data={data} intake={intake} care={care} adoptions={adoptions} veterinary={veterinary} language={viewerLocale?.language} />;
 }

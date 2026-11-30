@@ -31,6 +31,11 @@ copy to the compact account table and selected-account forms. Pending and result
 feedback use that same catalog with the shared form controls. Provider and
 account labels remain stored user data rather than translation keys.
 
+The Animals roster uses the `rescue` namespace for its readiness disclosure.
+The route resolves the authorized viewer's language, then the server-rendered
+disclosure translates the historical check keys. Staff names are stored data.
+Neither historical event reasons nor medical notes become message arguments.
+
 Use the translator that matches where the code runs:
 
 | Where | How |
