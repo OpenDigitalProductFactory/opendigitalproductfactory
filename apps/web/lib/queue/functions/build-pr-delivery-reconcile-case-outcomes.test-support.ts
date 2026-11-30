@@ -1,4 +1,5 @@
 import { expect, it, type Mock } from "vitest";
+import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import type { runBuildPrDeliveryReconcile as runReconcile } from "./build-pr-delivery-reconcile";
 
 export function registerCaseOutcomeTests({
@@ -93,5 +94,38 @@ export function registerCaseOutcomeTests({
       reason: "repair-identity-unavailable", accountableAction: "workroom-coordinator-confirm-eligible-repair-identity",
       recheck: "next-delivery-reconcile",
     }]);
+  });
+
+  it("reports an owned recovery refusal for a persisted exhausted startup without starting repair again", async () => {
+    const prUrl = "https://github.com/o/r/pull/7184";
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    state.followThrough = {
+      ...state.followThrough,
+      hold: "awaiting-person",
+      judgedHeadSha: "sha1",
+      attentionKey: "follow-through:repair-startup-retry-exhausted:sha1",
+    };
+    const workspaceState = {
+      ...writeBuildPrDeliveryState(prCustody(), { ...state, nextObservationAt: null }),
+      prFollowThroughHandoff: null,
+    };
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+
+    const first = await runBuildPrDeliveryReconcile();
+    const persisted = mocks.updateMany.mock.calls.at(-1)?.[0].data.workspaceState;
+    expect(persisted).toBeDefined();
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: persisted })]);
+    const second = await runBuildPrDeliveryReconcile();
+
+    const ownedRefusal = {
+      repository: "o/r", prNumber: 7184, headSha: "sha1", kind: "held",
+      reason: "repair-startup-retry-exhausted",
+      accountableAction: "platform-operator-verify-supervised-runtime-recovery",
+      recheck: "verified-runtime-recovery-or-new-head",
+    };
+    expect(first.caseOutcomes).toEqual([ownedRefusal]);
+    expect(second.caseOutcomes).toEqual([ownedRefusal]);
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
   });
 }

@@ -726,6 +726,7 @@ const FOLLOW_THROUGH_HOLD_ACTIONS = {
   "repair-identity-refused": "workroom-coordinator-resolve-authorization-refusal",
   "repair-propose": "workroom-owner-decide-staged-repair",
   "repair-budget-exhausted": "process-overseer-resolve-exhausted-repair-budget",
+  "repair-startup-retry-exhausted": "platform-operator-verify-supervised-runtime-recovery",
   "unclassified-check-failure": "process-overseer-classify-failing-check",
   "infrastructure-not-rerunnable": "platform-operator-restore-infrastructure-check",
   "infrastructure-persists": "platform-operator-resolve-persistent-infrastructure-failure",
@@ -778,7 +779,8 @@ export function recordPrDeliveryCaseOutcome(
         const [reason, accountableAction] = namedHold;
         outcomeReceipt = {
           ...subject, kind: "held", reason, accountableAction,
-          recheck: reason === "repair-identity-unavailable" ? "next-delivery-reconcile" : "owner-action-or-new-head",
+          recheck: reason === "repair-startup-retry-exhausted" ? "verified-runtime-recovery-or-new-head"
+            : reason === "repair-identity-unavailable" ? "next-delivery-reconcile" : "owner-action-or-new-head",
         };
       }
     }
