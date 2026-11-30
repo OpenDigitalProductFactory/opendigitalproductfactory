@@ -61,23 +61,28 @@ export async function loadAuthorizedWorkspaceCase(input: AuthorizedCaseInput, de
   // Derive header and inspector guidance from the same authorized room facts as Atlas.
   // Never load recovery content merely because the enclosing case is readable.
   if (detail.room && detail.workroomRowId && await canReadWorkroomContent(detail.workroomRowId)) {
-    const db = dependencies.prismaClient;
-    const [inventory, owners, t] = await Promise.all([
-      loadCapsuleLivenessInventory(db as never, { where: { id: detail.workroomRowId }, take: 1, portalSummary: true }),
-      loadRoomAccountabilityBatch(db as never, [detail.workroomRowId]), getT("workrooms"),
-    ]);
-    const current = inventory.capsulesAll[0];
-    if (current) {
-      const summary = projectWorkroomOperatorSummary({
-        capsuleId: String(current.capsuleId), status: String(current.status),
-        liveness: String(current.liveness), isLive: current.isLive === true,
-        executorKind: typeof current.executorKind === "string" ? current.executorKind : null,
-        accountability: owners.get(detail.workroomRowId)?.accountability,
-        drive: current.drive as Parameters<typeof projectWorkroomOperatorSummary>[0]["drive"],
-        recovery: current.recovery,
-        decisions: current.decisions as Parameters<typeof projectWorkroomOperatorSummary>[0]["decisions"],
-      });
-      Object.assign(detail.room.work, projectCaseGuidance(summary, t));
+    try {
+      const db = dependencies.prismaClient;
+      const [inventory, owners, t] = await Promise.all([
+        loadCapsuleLivenessInventory(db as never, { where: { id: detail.workroomRowId }, take: 1, portalSummary: true }),
+        loadRoomAccountabilityBatch(db as never, [detail.workroomRowId]), getT("workrooms"),
+      ]);
+      const current = inventory.capsulesAll[0];
+      if (current) {
+        const summary = projectWorkroomOperatorSummary({
+          capsuleId: String(current.capsuleId), status: String(current.status),
+          liveness: String(current.liveness), isLive: current.isLive === true,
+          executorKind: typeof current.executorKind === "string" ? current.executorKind : null,
+          accountability: owners.get(detail.workroomRowId)?.accountability,
+          drive: current.drive as Parameters<typeof projectWorkroomOperatorSummary>[0]["drive"],
+          recovery: current.recovery,
+          decisions: current.decisions as Parameters<typeof projectWorkroomOperatorSummary>[0]["decisions"],
+        });
+        Object.assign(detail.room.work, projectCaseGuidance(summary, t));
+      }
+    } catch {
+      // Supplemental guidance must not hide an already authorized case or expose raw errors.
+      // Retain its existing admitted projection and command authorization.
     }
   }
   // BI-A63A9476: link the readable entity ids in the room's messages (content was authorized above).

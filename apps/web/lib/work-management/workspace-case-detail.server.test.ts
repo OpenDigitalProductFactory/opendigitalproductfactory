@@ -1,7 +1,7 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/work-capsules/liveness-inventory", () => ({ loadCapsuleLivenessInventory: (...args: unknown[]) => state.inventory(...args) }));
 vi.mock("./room-workforce.server", () => ({ loadRoomAccountabilityBatch: (...args: unknown[]) => state.owners(...args) }));
 vi.mock("@/lib/i18n/t.server", () => ({ getT: vi.fn(async () => (key: string) => key) }));
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DpfSession } from "@/lib/govern/auth";
 import { buildEffectiveAuthContext } from "@/lib/identity/effective-auth-context";
 import { baseItem, prismaFor } from "./workspace-case-loader.test-fixtures";
@@ -164,3 +164,13 @@ describe("authorized canonical case guidance", () => {
     expect(state.inventory).not.toHaveBeenCalled(); expect(state.owners).not.toHaveBeenCalled();
   });
 });
+
+ it.each(["inventory", "owners"] as const)("retains the authorized case when supplemental %s fails", async reader => {
+  setup(); state.roomAccess.mockResolvedValue({decision:{level:"content"}});
+  const baseline = await loadAuthorizedWorkspaceCase({caseKey:"booking:BK-1",selectedWorkroomId:"WC-SELECTED",user});
+  state[reader].mockRejectedValueOnce(new Error("private supplemental failure"));
+  const result = await loadAuthorizedWorkspaceCase({caseKey:"booking:BK-1",selectedWorkroomId:"WC-SELECTED",user});
+  expect(result).not.toBeNull();
+  expect(result?.detail.room?.work).toEqual(baseline?.detail.room?.work);
+  expect(JSON.stringify(result)).not.toContain("private supplemental failure");
+ });
