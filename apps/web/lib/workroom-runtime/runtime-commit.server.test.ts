@@ -18,19 +18,31 @@ type Row = Record<string, unknown>;
 type State = { activities: Row[]; effects: Row[]; workspaceState: Record<string, unknown> };
 
 const actor = { userId: "user-1", agentId: "agent-1", principalId: "prn-1" };
+const repair = { headSha: "exact-head", prNumber: 42, prUrl: "https://github.com/o/r/pull/42",
+  repositoryFullName: "o/r", headBranch: "bot/fix", accountableOwnerPrincipalId: "owner", expectedUpdatedAt: "2026-11-29T00:00:00.000Z" };
 const supervised = {
   provider: "codex", threadId: "thr-1", tokenId: "tok-1", status: "supervised", openedAt: "x", cwd: "/workspace", actor,
   generation: "gen-1", queuedInputs: [], activeTurnId: null, inFlight: null,
 };
 
-function fakeDb(failOnEffectInsert = { value: false }, effectAlreadyExists = false, leaseAvailable = { value: true }) {
-  let committed: State = { activities: [], effects: [], workspaceState: { runtimeSession: supervised } };
+function fakeDb(failOnEffectInsert = { value: false }, effectAlreadyExists = false, leaseAvailable = { value: true },
+  repairRoom?: { headSha: string; withSession: boolean; observeOnly?: boolean; platformBoundary?: "advise" | "preauthorized" }) {
+  const workspaceState: State["workspaceState"] = !repairRoom || repairRoom.withSession ? { runtimeSession: supervised } : {};
+  if (repairRoom) workspaceState.prCustody = {
+    mode: repairRoom.observeOnly ? "observe-only" : "build-studio-custody", repositoryFullName: "o/r",
+    headRepositoryFullName: "o/r", headRef: repair.headBranch, prNumber: repair.prNumber, prUrl: repair.prUrl,
+    accountableOwnerPrincipalId: repair.accountableOwnerPrincipalId,
+  };
+  let committed: State = { activities: [], effects: [], workspaceState };
   let n = 0;
   const db = {
     async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
       const staged: State = JSON.parse(JSON.stringify(committed));
       const tx = {
-        workroom: { findUnique: async () => ({ id: "row-1", status: "ready", archivedAt: null, workspaceState: staged.workspaceState }) },
+        workroom: { findUnique: async () => ({ id: "row-1", status: "ready", archivedAt: null, workspaceState: staged.workspaceState,
+          ...(repairRoom ? { headSha: repairRoom.headSha, executorKind: "build-studio", featureBuildId: null,
+            repositoryFullName: "o/r", headBranch: repair.headBranch, baseBranch: "main", updatedAt: new Date(repair.expectedUpdatedAt),
+            pullRequestNumber: repair.prNumber, pullRequestUrl: repair.prUrl } : {}) }) },
         workroomActivity: {
           create: async ({ data }: { data: Row }) => { const row = { id: `act-${++n}`, ...data }; staged.activities.push(row); return row; },
           findFirst: async ({ where }: { where: Row }) =>
@@ -38,6 +50,9 @@ function fakeDb(failOnEffectInsert = { value: false }, effectAlreadyExists = fal
         },
         $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
           const sql = strings.join("?");
+          if (sql.includes('"DecisionPerspectiveProfile"')) return [{
+            autonomyPolicy: { workroomPostureDefault: { actionBoundary: repairRoom?.platformBoundary ?? "preauthorized" } },
+          }];
           if (!sql.includes(`"WorkroomEffect"`)) return [{ id: "row-1" }]; // the receipt's room lock
           if (sql.includes(`INSERT INTO "WorkroomEffect"`)) {
             if (failOnEffectInsert.value) throw new Error("effect insert failed");
@@ -76,6 +91,63 @@ describe("commitRuntimeCommand", () => {
     expect(state().workspaceState["runtimeSession"]).toMatchObject({ inFlight: { commandId: "cmd-1", prompt: "go" } });
     expect(state().effects).toEqual([{ commandId: "cmd-1", ordinal: 0, kind: "start-turn", processBound: true, sessionGeneration: "gen-1" }]);
     expect(state().activities).toEqual([expect.objectContaining({ kind: "command-accepted", commandScopeKey: "workroom-runtime:WC-1", commandKey: "cmd-1" })]);
+  });
+
+  it.each([["moved-head", false, false], ["exact-head", true, false], ["exact-head", false, true]])("rejects stale or ineligible repair start (%s)", async (headSha, withSession, observeOnly) => {
+    const { db, state } = fakeDb(fail, false, { value: true }, { headSha, withSession, observeOnly });
+    const commit = createRuntimeCommitter({ db });
+    await expect(commit({ capsuleId: "WC-1", commandId: "session-open:new", actor, prRepair: repair,
+      command: { type: "session.open", provider: "codex", threadId: "new", tokenId: "new-token",
+        cwd: "/workspace", actor, generation: "new", hostId: "host-a", addressedAs: null, reattach: false, at: "x", prompt: "repair" },
+    })).rejects.toThrow("custody or runtime state changed");
+    expect(state().effects).toEqual([]);
+    expect(state().activities).toEqual([]);
+    expect(state().workspaceState.runtimeSession).toEqual(withSession ? supervised : undefined);
+  });
+
+  it("fences live repair turns to their reserved runtime generation", async () => {
+    const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: true });
+    state().activities.push({ kind: "repair-dispatch-reserved", commandScopeKey: "repair-dispatch:row-1:initial",
+      commandKey: repair.headSha, recordedAt: "2026-11-29T00:00:00.000Z" });
+    const commit = createRuntimeCommitter({ db, now: () => new Date("2026-11-29T00:01:00Z") });
+    const turn = { capsuleId: "WC-1", commandId: "repair-dispatch:initial:exact-head", command: request, actor, prRepair: repair };
+    await expect(commit({ ...turn, expectedRuntimeGeneration: "retired-generation" })).rejects.toThrow("custody or runtime state changed");
+    expect(state().effects).toEqual([]);
+    await expect(commit({ ...turn, expectedRuntimeGeneration: "gen-1" })).resolves.toEqual({ outcome: "started" });
+    const accepted = state().activities.find(a => a.commandKey === turn.commandId);
+    expect(accepted).toMatchObject({ kind: "command-accepted",
+      payload: { commandType: "workroom-runtime.turn.request", result: { reply: { outcome: "started" } } } });
+    expect(state().effects).toHaveLength(1);
+  });
+
+  it("cannot accept a retry after its durable reservation expired", async () => {
+    const { db, state } = fakeDb(fail, false, { value: true }, {
+      headSha: repair.headSha, withSession: false,
+    });
+    state().activities.push({ kind: "repair-dispatch-reserved", commandScopeKey: "repair-dispatch:row-1:startup-retry",
+      commandKey: repair.headSha, recordedAt: "2026-11-29T00:00:00.000Z" });
+    const commit = createRuntimeCommitter({ db, now: () => new Date("2026-11-29T00:30:00Z") });
+    await expect(commit({
+      capsuleId: "WC-1", commandId: "repair-dispatch:startup-retry:exact-head", actor, prRepair: repair,
+      command: { type: "session.open", provider: "codex", threadId: "new", tokenId: "new-token",
+        cwd: "/workspace", actor, generation: "new", hostId: "host-a", addressedAs: null, reattach: false, at: "x", prompt: "repair" },
+    })).rejects.toThrow("reservation");
+    expect(state().effects).toEqual([]);
+    expect(state().activities).toHaveLength(1);
+    expect(state().workspaceState.runtimeSession).toBeUndefined();
+  });
+
+  it("rejects an otherwise current repair after the platform default changed to advise", async () => {
+    const { db, state } = fakeDb(fail, false, { value: true }, {
+      headSha: repair.headSha, withSession: true, platformBoundary: "advise",
+    });
+    const commit = createRuntimeCommitter({ db });
+    await expect(commit({
+      capsuleId: "WC-1", commandId: "repair-dispatch:initial:exact-head", command: request, actor,
+      prRepair: repair, expectedRuntimeGeneration: "gen-1",
+    })).rejects.toThrow("posture");
+    expect(state().effects).toEqual([]);
+    expect(state().activities).toEqual([]);
   });
 
   it("a failure after the log rows are written leaves nothing: no log row, no record change, no effect, no receipt", async () => {
