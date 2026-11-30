@@ -104,16 +104,16 @@ No new product standard is introduced by adding a named policy shape.
 
 ## 5. Objectives and acceptance
 
-> **OBJ-E2-POLICY:** DPF can issue the exact E2 present spec-assessment request
-> under an independently approved policy, without rerunning or settling the
-> original review.
+**OBJ-E2-POLICY:** DPF can issue the exact E2 present spec-assessment request
+under an independently approved policy, without rerunning or settling the
+original review.
 
-| ID | Observable acceptance |
-| --- | --- |
-| AC-E2-P1 | Exact v3 E2 shape is accepted; duplicate keys, substituted subject, gate, digest, artifact or unauthorized policy source refuse. Existing consent and S5 stored bytes remain compatible. |
-| AC-E2-P2 | Independent retained baseline, reviewer independence, original requester, current Workroom content access and exact source/lineage are enforced. Missing or conflicting evidence refuses. |
-| AC-E2-P3 | Concurrent admission never accepts a second assessment and never reopens the original. Current declared limits, restricted Q/E capture and late-writer fences remain unchanged. |
-| AC-E2-P4 | On the containing served revision, the bounded issuer read with BI-652100C7 returns one complete E2 spec-approval packet. Verify its binding and non-allocation without submitting it. The same original readback remains held and nonreplayable. If DPF refuses, record the actual reason. |
+| ID | Objective | Observable acceptance |
+| --- | --- | --- |
+| AC-E2-P1 | OBJ-E2-POLICY | Exact v3 E2 shape is accepted; duplicate keys, substituted subject, gate, digest, artifact or unauthorized policy source refuse. Existing consent and S5 stored bytes remain compatible. |
+| AC-E2-P2 | OBJ-E2-POLICY | Independent retained baseline, reviewer independence, original requester, current Workroom content access and exact source/lineage are enforced. Missing or conflicting evidence refuses. |
+| AC-E2-P3 | OBJ-E2-POLICY | Concurrent admission never accepts a second assessment and never reopens the original. Current declared limits, restricted Q/E capture and late-writer fences remain unchanged. |
+| AC-E2-P4 | OBJ-E2-POLICY | On the containing served revision, the bounded issuer read with BI-652100C7 returns one complete E2 spec-approval packet. Verify its binding and non-allocation without submitting it. The same original readback remains held and nonreplayable. If DPF refuses, record the actual reason. |
 
 ## 6. Sequencing and compatibility
 
