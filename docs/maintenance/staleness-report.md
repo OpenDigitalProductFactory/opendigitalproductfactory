@@ -7,115 +7,126 @@
 > whether the doc's wording actually needs updating (BI-AA5DFEA2). It does NOT
 > mean the doc is definitely wrong.
 
-**212** stale-candidate doc(s).
+**219** stale-candidate doc(s).
 
 | Doc | Drift | Most-recently-changed reference(s) |
 | --- | ----- | ---------------------------------- |
-| `docs/personas/README.md` | 172d | `AGENTS.md` (+172d)<br>`docs/user-guide/market-archetypes.md` (+129d)<br>`docs/superpowers/specs/2026-05-24-vertical-workspace-home-design.md` (+68d)<br>…+2 more |
-| `docs/architecture/2026-06-09-dap-experience-layer-design.md` | 156d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+156d)<br>`docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+104d)<br>`docs/founder-kernel/wiki/principles/never-ask-user-to-run-commands.md` (+62d) |
-| `docs/dogfood/2026-05-23-dale-hvac-build-studio.md` | 154d | `packages/db/src/seed.ts` (+154d) |
-| `docs/user-guide/ai-workforce/ai-cost-governance.md` | 148d | `docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+148d)<br>`docs/user-guide/finance/ai-spend.md` (+147d) |
+| `docs/personas/README.md` | 186d | `AGENTS.md` (+186d)<br>`docs/dogfood/2026-05-23-dale-hvac-build-studio.md` (+177d)<br>`docs/user-guide/market-archetypes.md` (+129d)<br>…+2 more |
+| `docs/personas/dale-hvac.md` | 178d | `docs/dogfood/2026-05-23-dale-hvac-build-studio.md` (+178d)<br>`docs/superpowers/specs/2026-05-24-vertical-workspace-home-design.md` (+68d) |
+| `docs/architecture/2026-06-09-dap-experience-layer-design.md` | 169d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+169d)<br>`docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+104d)<br>`docs/founder-kernel/wiki/principles/never-ask-user-to-run-commands.md` (+62d) |
+| `docs/user-guide/ai-workforce/ai-cost-governance.md` | 156d | `docs/user-guide/finance/ai-spend.md` (+156d)<br>`docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+148d) |
 | `docs/edge-node/security-and-sovereignty.md` | 146d | `docs/edge-node/fleet-operations.md` (+146d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+144d)<br>`docs/edge-node/deployment-topology.md` (+70d)<br>…+2 more |
+| `docs/architecture/ui-token-styling.md` | 145d | `scripts/style-drift-baseline.json` (+145d)<br>`scripts/check-style-drift.mjs` (+54d) |
 | `docs/founder-kernel/SCHEMA.md` | 145d | `docs/superpowers/specs/2026-05-09-platform-kernel-wiki-design.md` (+145d)<br>`packages/db/src/wiki-taxonomy.ts` (+84d)<br>`docs/superpowers/specs/2026-05-12-principles-as-wiki-kind-design.md` (+62d) |
 | `docs/edge-node/macvlan-deployment.md` | 139d | `docker-compose.edge.macvlan.yml` (+139d) |
+| `docs/operations/customer-zero-preinstall-readiness.md` | 135d | `docs/index.html` (+135d)<br>`docs/README.md` (+133d)<br>`docs/user-guide/getting-started/index.md` (+75d)<br>…+1 more |
 | `docs/design/golden-triangle-slice0-substrate-audit.md` | 132d | `docs/design/golden-triangle-design.md` (+132d) |
+| `docs/architecture/platform-substrate-boundaries.md` | 131d | `scripts/platform-substrate-baseline.json` (+131d)<br>`docs/architecture/capability-driven-runtime-profiles.md` (+89d)<br>`scripts/platform-substrate-manifest.json` (+88d)<br>…+2 more |
 | `docs/founder-kernel/wiki/index.md` | 127d | `docs/founder-kernel/AUTHORING.md` (+127d)<br>`docs/founder-kernel/RAW-SOURCES-LICENSE.md` (+51d)<br>`docs/founder-kernel/raw-sources/frameworks/csdm.md` (+51d)<br>…+2 more |
+| `docs/founder-kernel/wiki/principles/one-common-process-three-surfaces.md` | 125d | `AGENTS.md` (+125d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+99d)<br>`docs/founder-kernel/wiki/principles/architecture-over-shortcuts.md` (+79d)<br>…+2 more |
+| `docs/founder-kernel/wiki/principles/worktree-is-source-control-not-runtime.md` | 125d | `AGENTS.md` (+125d)<br>`docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d)<br>`docs/founder-kernel/wiki/principles/build-gate-mandatory.md` (+17d)<br>…+1 more |
+| `docs/architecture/customer-zero-and-use-case-zero.md` | 122d | `docs/architecture/vector-decisioning-and-jsi.md` (+122d)<br>`docs/operations/oss-repo-identity-hygiene.md` (+17d)<br>`docs/superpowers/specs/2026-06-07-business-operating-model-portfolio-wiring-design.md` (+4d)<br>…+1 more |
 | `docs/founder-kernel/wiki/principles/evidence-before-diagnosis.md` | 121d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+121d)<br>`docs/founder-kernel/wiki/principles/never-fabricate.md` (+78d)<br>`docs/founder-kernel/wiki/principles/check-tool-signals-first.md` (+21d) |
-| `docs/architecture/platform-substrate-boundaries.md` | 118d | `scripts/platform-substrate-baseline.json` (+118d)<br>`docs/architecture/capability-driven-runtime-profiles.md` (+89d)<br>`scripts/platform-substrate-manifest.json` (+88d)<br>…+2 more |
+| `docs/marketing/dpf-market-vision.md` | 119d | `docs/index.html` (+119d) |
+| `docs/architecture/decision-vectors-by-archetype.md` | 118d | `docs/architecture/decision-vectors.md` (+118d) |
 | `docs/user-guide/operations/infrastructure-discovery.md` | 117d | `docs/edge-node/fleet-operations.md` (+117d) |
-| `docs/founder-kernel/wiki/principles/one-common-process-three-surfaces.md` | 111d | `AGENTS.md` (+111d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+99d)<br>`docs/founder-kernel/wiki/principles/architecture-over-shortcuts.md` (+79d)<br>…+2 more |
-| `docs/founder-kernel/wiki/principles/worktree-is-source-control-not-runtime.md` | 111d | `AGENTS.md` (+111d)<br>`docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d)<br>`docs/founder-kernel/wiki/principles/build-gate-mandatory.md` (+17d)<br>…+1 more |
+| `docs/user-guide/operations/business-journeys.md` | 112d | `docs/user-guide/operations/self-upgrade.md` (+112d)<br>`docs/user-guide/operations/index.md` (+101d) |
+| `docs/founder-kernel/wiki/principles/dco-sign-off-required.md` | 110d | `docs/architecture/build-gate-runbook.md` (+110d) |
 | `docs/user-guide/operations/getting-reached.md` | 105d | `docs/user-guide/operations/index.md` (+105d)<br>`docs/user-guide/operations/business-journeys.md` (+3d) |
 | `docs/install/edge-node-air-gapped-verification-report.md` | 104d | `docs/superpowers/specs/2026-05-09-dpf-edge-node-design.md` (+104d)<br>`scripts/verify-edge-node-air-gap.sh` (+82d) |
+| `docs/architecture/2026-08-09-portal-architecture-hardening-findings.md` | 103d | `AGENTS.md` (+103d)<br>`docs/operations/disaster-recovery.md` (+101d)<br>`docs/architecture/orientation.md` (+97d)<br>…+3 more |
+| `docs/architecture/unified-development-tracking.md` | 103d | `AGENTS.md` (+103d)<br>`docs/superpowers/specs/2026-06-19-delivery-visibility-and-pr-capture-addendum.md` (+19d)<br>`docs/superpowers/specs/2026-06-19-unified-build-studio-tracking-all-surfaces-design.md` (+19d) |
+| `docs/founder-kernel/wiki/principles/mcp-is-the-coordination-plane.md` | 103d | `AGENTS.md` (+103d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+77d)<br>`docs/founder-kernel/wiki/principles/governance-approves-evidence-not-provenance.md` (+27d) |
+| `docs/founder-kernel/wiki/principles/reap-sidecars-to-upgrade-tools.md` | 103d | `AGENTS.md` (+103d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+77d)<br>`docs/founder-kernel/wiki/principles/worktree-selection-and-reaping.md` (+17d) |
+| `docs/architecture/2026-06-14-odysseus-review-depth-pass.md` | 102d | `apps/web/lib/inference/routed-inference.ts` (+102d)<br>`packages/db/prisma/schema/ai-coworker.prisma` (+74d)<br>`apps/web/lib/routing/pipeline-v2.ts` (+57d)<br>…+2 more |
 | `docs/founder-kernel/raw-sources/articles/why-we-ended-up-proposing-two-standards-for-ai-agents.md` | 101d | `docs/architecture/trusted-ai-kernel.md` (+101d)<br>`docs/architecture/2026-04-18-trusted-ai-agent-governance-white-paper.md` (+96d)<br>`docs/architecture/GAID.md` (+96d) |
 | `docs/strategy/2026-09-cada-architects-forum-deck.md` | 101d | `docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+101d)<br>`apps/web/lib/routing/pipeline-v2.ts` (+74d)<br>`apps/web/lib/inference/local-only.ts` (+73d)<br>…+3 more |
-| `docs/user-guide/operations/business-journeys.md` | 101d | `docs/user-guide/operations/index.md` (+101d)<br>`docs/user-guide/operations/self-upgrade.md` (+99d) |
+| `docs/founder-kernel/wiki/principles/reporting-read-model-boundaries.md` | 98d | `docs/architecture/orientation.md` (+98d) |
 | `docs/user-guide/finance/banking-and-reconciliation.md` | 96d | `docs/user-guide/finance/accounts-payable.md` (+96d)<br>`docs/user-guide/finance/reporting-and-close.md` (+96d)<br>`docs/user-guide/finance/accounts-receivable.md` (+61d) |
-| `docs/founder-kernel/wiki/principles/dco-sign-off-required.md` | 95d | `docs/architecture/build-gate-runbook.md` (+95d) |
+| `docs/dogfood/reset-cycle-playbook.md` | 95d | `docs/testing/pre-pr-gate.md` (+95d)<br>`docs/architecture/archetype-operating-model-audit.md` (+9d) |
 | `docs/founder-kernel/wiki/principles/never-ask-user-to-run-commands.md` | 95d | `docs/founder-kernel/wiki/principles/do-the-work-dont-task-the-operator.md` (+95d)<br>`docs/founder-kernel/wiki/principles/state-results-directly.md` (+42d)<br>`docs/founder-kernel/wiki/principles/autonomous-directives-are-blanket-approval.md` (+25d) |
-| `docs/architecture/ui-token-styling.md` | 93d | `scripts/style-drift-baseline.json` (+93d)<br>`scripts/check-style-drift.mjs` (+54d) |
-| `docs/architecture/customer-zero-and-use-case-zero.md` | 92d | `docs/architecture/vector-decisioning-and-jsi.md` (+92d)<br>`docs/operations/oss-repo-identity-hygiene.md` (+17d)<br>`docs/superpowers/specs/2026-06-07-business-operating-model-portfolio-wiring-design.md` (+4d)<br>…+1 more |
-| `docs/operations/customer-zero-preinstall-readiness.md` | 91d | `docs/index.html` (+91d)<br>`docs/README.md` (+87d)<br>`docs/user-guide/getting-started/index.md` (+75d)<br>…+1 more |
-| `docs/architecture/2026-08-09-portal-architecture-hardening-findings.md` | 89d | `AGENTS.md` (+89d)<br>`docs/operations/disaster-recovery.md` (+87d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+87d)<br>…+3 more |
-| `docs/architecture/decision-vectors-by-archetype.md` | 89d | `docs/architecture/decision-vectors.md` (+89d) |
-| `docs/architecture/unified-development-tracking.md` | 89d | `AGENTS.md` (+89d)<br>`docs/superpowers/specs/2026-06-19-delivery-visibility-and-pr-capture-addendum.md` (+19d)<br>`docs/superpowers/specs/2026-06-19-unified-build-studio-tracking-all-surfaces-design.md` (+19d) |
-| `docs/founder-kernel/wiki/principles/mcp-is-the-coordination-plane.md` | 89d | `AGENTS.md` (+89d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+77d)<br>`docs/founder-kernel/wiki/principles/governance-approves-evidence-not-provenance.md` (+27d) |
-| `docs/founder-kernel/wiki/principles/reap-sidecars-to-upgrade-tools.md` | 89d | `AGENTS.md` (+89d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+77d)<br>`docs/founder-kernel/wiki/principles/worktree-selection-and-reaping.md` (+17d) |
-| `docs/architecture/2026-06-14-odysseus-review-depth-pass.md` | 86d | `apps/web/lib/inference/routed-inference.ts` (+86d)<br>`packages/db/prisma/schema/ai-coworker.prisma` (+74d)<br>`apps/web/lib/routing/pipeline-v2.ts` (+57d)<br>…+2 more |
+| `docs/founder-kernel/wiki/principles/runtime-gates-via-shared-lease.md` | 90d | `AGENTS.md` (+90d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+64d)<br>`docs/founder-kernel/wiki/principles/image-identity-equals-bytes.md` (+8d) |
 | `docs/architecture/2026-06-19-cada-cloud-sovereignty-architecture-note.md` | 86d | `docs/founder-kernel/wiki/principles/data-sovereignty-follows-control.md` (+86d) |
-| `docs/dogfood/reset-cycle-playbook.md` | 82d | `docs/testing/pre-pr-gate.md` (+82d)<br>`docs/architecture/archetype-operating-model-audit.md` (+9d) |
+| `docs/founder-kernel/wiki/principles/worktree-selection-and-reaping.md` | 86d | `AGENTS.md` (+86d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+59d)<br>`docs/founder-kernel/wiki/principles/platform-function-never-depends-on-a-client.md` (+21d) |
+| `docs/architecture/2026-08-16-simplify-and-strengthen-architecture-pass.md` | 85d | `docs/architecture/build-studio-namespace.md` (+85d)<br>`docs/architecture/orientation.md` (+84d)<br>`docs/architecture/platform-overview.md` (+84d)<br>…+4 more |
 | `docs/architecture/ux-archetype-audit-rubric.md` | 81d | `docs/platform-usability-standards.md` (+81d)<br>`docs/architecture/theme-aware-styling-runbook.md` (+41d)<br>`docs/architecture/archetype-operating-model-audit.md` (+10d) |
 | `docs/founder-kernel/wiki/entities/it4it.md` | 81d | `docs/founder-kernel/raw-sources/frameworks/it4it-v3.md` (+81d) |
 | `docs/founder-kernel/wiki/entities/value-stream.md` | 81d | `docs/founder-kernel/raw-sources/frameworks/it4it-v3.md` (+81d) |
+| `docs/founder-kernel/wiki/principles/image-identity-equals-bytes.md` | 81d | `AGENTS.md` (+81d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+55d) |
 | `docs/marketing/archetype-persona-creative-narratives.md` | 81d | `docs/marketing/archetype-owner-quick-guide.md` (+81d)<br>`docs/architecture/archetype-owner-positioning.md` (+14d) |
 | `docs/marketing/archetype-visual-asset-pack.md` | 81d | `docs/marketing/archetype-owner-quick-guide.md` (+81d)<br>`docs/architecture/archetype-owner-positioning.md` (+14d) |
 | `docs/architecture/external-planning-reference-boundary.md` | 80d | `docs/architecture/agent-standards-external-alignment.md` (+80d)<br>`docs/architecture/design-research-runbook.md` (+70d) |
 | `docs/founder-kernel/wiki/principles/make-silent-failures-observable.md` | 79d | `docs/founder-kernel/wiki/principles/fail-fast-explain-clearly.md` (+79d)<br>`docs/superpowers/specs/2026-05-24-founder-kernel-evolution-discipline-design.md` (+60d)<br>`docs/superpowers/plans/2026-05-23-governed-platform-upgrade-phase-0-and-1.md` (+53d)<br>…+3 more |
 | `docs/founder-kernel/wiki/principles/remove-avoidable-failure-opportunities.md` | 79d | `docs/founder-kernel/wiki/principles/architecture-over-shortcuts.md` (+79d)<br>`docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d)<br>`docs/founder-kernel/wiki/principles/single-source-of-truth.md` (+18d) |
 | `docs/founder-kernel/wiki/principles/research-before-implementing.md` | 78d | `docs/founder-kernel/wiki/principles/research-and-use-standards.md` (+78d)<br>`docs/founder-kernel/wiki/principles/check-tool-signals-first.md` (+21d) |
-| `docs/architecture/2026-08-16-simplify-and-strengthen-architecture-pass.md` | 76d | `docs/architecture/workroom-vocabulary-boundary.md` (+76d)<br>`docs/superpowers/specs/2026-08-14-portfolio-shaped-information-architecture-design.md` (+76d)<br>`docs/architecture/platform-overview.md` (+73d)<br>…+3 more |
-| `docs/founder-kernel/wiki/principles/runtime-gates-via-shared-lease.md` | 76d | `AGENTS.md` (+76d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+64d)<br>`docs/founder-kernel/wiki/principles/image-identity-equals-bytes.md` (+8d) |
 | `docs/edge-node/deployment-topology.md` | 75d | `docs/edge-node/fleet-operations.md` (+75d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+73d)<br>`docker-compose.edge-standalone.yml` (+38d)<br>…+2 more |
-| `docs/marketing/dpf-market-vision.md` | 75d | `docs/index.html` (+75d) |
-| `docs/founder-kernel/wiki/principles/worktree-selection-and-reaping.md` | 72d | `AGENTS.md` (+72d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+59d)<br>`docs/founder-kernel/wiki/principles/platform-function-never-depends-on-a-client.md` (+21d) |
 | `docs/architecture/field-service-work-item.md` | 71d | `packages/validators/src/field-dispatch.ts` (+71d) |
 | `docs/founder-kernel/wiki/principles/autonomous-directives-are-blanket-approval.md` | 70d | `docs/founder-kernel/wiki/principles/do-the-work-dont-task-the-operator.md` (+70d)<br>`docs/founder-kernel/wiki/principles/state-results-directly.md` (+17d) |
 | `docs/personas/marisol-retail.md` | 70d | `docs/edge-node/deployment-topology.md` (+70d)<br>`docs/superpowers/specs/2026-05-24-vertical-workspace-home-design.md` (+42d)<br>`docs/superpowers/specs/2026-06-19-edge-node-deployment-topology-and-remote-provisioning-design.md` (+0d) |
-| `docs/personas/dale-hvac.md` | 68d | `docs/superpowers/specs/2026-05-24-vertical-workspace-home-design.md` (+68d)<br>`docs/dogfood/2026-05-23-dale-hvac-build-studio.md` (+1d) |
 | `docs/personas/linda-clinic.md` | 68d | `docs/superpowers/specs/2026-05-24-vertical-workspace-home-design.md` (+68d) |
 | `docs/architecture/2026-06-19-edge-node-deployment-sysml-architecture-note.md` | 67d | `docs/superpowers/specs/2026-05-09-dpf-edge-node-design.md` (+67d)<br>`docs/superpowers/specs/2026-06-16-living-architecture-graph-and-operational-bridge-design.md` (+0d) |
-| `docs/founder-kernel/wiki/principles/image-identity-equals-bytes.md` | 67d | `AGENTS.md` (+67d)<br>`docs/superpowers/specs/2026-06-05-unified-delivery-surfaces-execution-alignment-design.md` (+55d) |
 | `docs/user-guide/platform/edge-nodes.md` | 67d | `docs/install/verification-runbook.md` (+67d) |
 | `docs/architecture/archetype-owner-positioning.md` | 66d | `docs/marketing/archetype-owner-quick-guide.md` (+66d)<br>`docs/user-guide/market-archetypes.md` (+60d)<br>`docs/architecture/archetype-business-value-streams.md` (+35d) |
 | `docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` | 65d | `docs/architecture/workroom-vocabulary-boundary.md` (+65d)<br>`docs/architecture/trusted-ai-kernel.md` (+42d)<br>`docs/superpowers/specs/2026-09-06-cross-workroom-learning-review-design.md` (+34d) |
+| `docs/founder-kernel/wiki/principles/platform-function-never-depends-on-a-client.md` | 64d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+64d)<br>`docs/founder-kernel/wiki/principles/install-is-the-tenant.md` (+62d) |
+| `docs/strategy/2026-09-us-dependency-inventory-and-sovereign-channel.md` | 61d | `docs/install/platform-support-watchlist.md` (+61d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+46d)<br>`docs/superpowers/specs/2026-03-19-mobile-companion-app-design.md` (+11d)<br>…+1 more |
 | `docs/founder-kernel/wiki/principles/external-and-internal-work-share-gates.md` | 60d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d)<br>`docs/founder-kernel/wiki/principles/destructive-actions-require-explicit-go.md` (+17d) |
 | `docs/founder-kernel/wiki/principles/security-fix-needs-regression-test-first.md` | 60d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d) |
 | `docs/founder-kernel/wiki/principles/worktree-base-origin-main.md` | 60d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+60d)<br>`docs/founder-kernel/wiki/principles/all-changes-land-via-pr.md` (+22d) |
+| `docs/user-guide/development-workspace.md` | 59d | `docs/user-guide/build-studio/index.md` (+59d)<br>`docs/user-guide/operations/self-upgrade.md` (+55d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+44d)<br>…+1 more |
+| `docs/user-guide/getting-started/index.md` | 59d | `docs/user-guide/build-studio/index.md` (+59d)<br>`docs/user-guide/getting-started/ai-coworker.md` (+44d)<br>`docs/user-guide/workspace/index.md` (+44d)<br>…+3 more |
+| `docs/user-guide/index.md` | 59d | `docs/user-guide/build-studio/index.md` (+59d)<br>`docs/user-guide/admin/index.md` (+55d)<br>`docs/user-guide/hr/index.md` (+55d)<br>…+16 more |
 | `docs/founder-kernel/wiki/principles/check-tool-signals-first.md` | 57d | `docs/founder-kernel/wiki/principles/fail-fast-explain-clearly.md` (+57d)<br>`docs/founder-kernel/wiki/principles/never-fabricate.md` (+57d) |
+| `docs/user-guide/market-archetypes.md` | 57d | `docs/architecture/decision-vectors.md` (+57d)<br>`docs/user-guide/ai-workforce/decision-perspective.md` (+57d)<br>`docs/marketing/archetype-owner-quick-guide.md` (+6d) |
+| `docs/architecture/skill-surfaces-runbook.md` | 55d | `AGENTS.md` (+55d)<br>`docs/architecture/agent-skill-index.md` (+53d)<br>`docs/founder-kernel/wiki/principles/consult-scopes-before-asking.md` (+47d)<br>…+1 more |
+| `docs/architecture/theme-aware-styling-runbook.md` | 55d | `AGENTS.md` (+55d) |
 | `docs/founder-kernel/wiki/principles/never-auto-execute-irreversible-or-estate-wide-response.md` | 54d | `docs/founder-kernel/wiki/principles/never-wipe-db-for-code-fixes.md` (+54d)<br>`docs/founder-kernel/wiki/principles/prefer-reversible-containment.md` (+46d) |
 | `docs/founder-kernel/wiki/principles/propose-acknowledge-reassign.md` | 52d | `docs/founder-kernel/wiki/principles/do-the-work-dont-task-the-operator.md` (+52d) |
-| `docs/founder-kernel/wiki/principles/platform-function-never-depends-on-a-client.md` | 51d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+51d) |
 | `docs/founder-kernel/wiki/stances/trust-the-cmdb-or-rebuild-it.md` | 51d | `docs/founder-kernel/raw-sources/frameworks/csdm.md` (+51d) |
 | `docs/architecture/2026-08-20-governed-autonomy-architecture.md` | 50d | `docs/architecture/trusted-ai-kernel.md` (+50d)<br>`docs/architecture/2026-08-20-assurance-operating-loop-and-capability-completeness.md` (+49d)<br>`docs/architecture/2026-08-20-recurring-obligation-work-shape-and-doc-robustness.md` (+39d)<br>…+1 more |
-| `docs/founder-kernel/wiki/principles/reporting-read-model-boundaries.md` | 49d | `docs/architecture/orientation.md` (+49d) |
 | `docs/founder-kernel/wiki/principles/sweep-main-before-trusting-worktree-specs.md` | 49d | `docs/founder-kernel/wiki/principles/verify-substrate-before-proposing-new.md` (+49d)<br>`docs/founder-kernel/wiki/principles/consult-specs-first.md` (+8d) |
-| `docs/strategy/2026-09-us-dependency-inventory-and-sovereign-channel.md` | 49d | `docs/install/platform-support-watchlist.md` (+49d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+46d)<br>`docs/superpowers/specs/2026-03-19-mobile-companion-app-design.md` (+11d)<br>…+1 more |
+| `docs/user-guide/finance/accounts-receivable.md` | 49d | `docs/user-guide/finance/controls-and-automation.md` (+49d)<br>`docs/user-guide/finance/reporting-and-close.md` (+35d) |
 | `docs/maintenance/staleness-coverage.md` | 48d | `docs/founder-kernel/wiki/principles/gate-coverage-matches-blast-radius.md` (+48d) |
-| `docs/user-guide/finance/accounts-receivable.md` | 47d | `docs/user-guide/finance/controls-and-automation.md` (+47d)<br>`docs/user-guide/finance/reporting-and-close.md` (+35d) |
 | `docs/founder-kernel/RAW-SOURCES-LICENSE.md` | 46d | `docs/superpowers/specs/2026-05-09-platform-kernel-wiki-design.md` (+46d)<br>`docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+11d) |
+| `README.md` | 46d | `docs/architecture/agent-standards-dpf-conformance.md` (+46d)<br>`AGENTS.md` (+45d)<br>`docs/README.md` (+45d)<br>…+13 more |
+| `docs/architecture/design-research-runbook.md` | 45d | `AGENTS.md` (+45d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+29d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d) |
+| `docs/architecture/review-reliability-recovery.md` | 45d | `docs/architecture/contributor-procedure-runbook.md` (+45d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d) |
+| `docs/install/linux.md` | 45d | `docs/architecture/mcp-tool-authorization-runbook.md` (+45d)<br>`docs/install/macos.md` (+30d)<br>`docs/install/verification-runbook.md` (+30d)<br>…+1 more |
 | `docs/runbooks/dependency-compromise.md` | 44d | `docs/architecture/dependency-reduction-routine.md` (+44d) |
-| `docs/user-guide/development-workspace.md` | 44d | `docs/user-guide/build-studio/index.md` (+44d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+44d)<br>`docs/user-guide/operations/self-upgrade.md` (+42d)<br>…+1 more |
-| `docs/user-guide/getting-started/index.md` | 44d | `docs/user-guide/build-studio/index.md` (+44d)<br>`docs/user-guide/workspace/index.md` (+44d)<br>`docs/user-guide/getting-started/roles-and-access.md` (+43d)<br>…+3 more |
-| `docs/user-guide/index.md` | 44d | `docs/user-guide/build-studio/index.md` (+44d)<br>`docs/user-guide/finance/index.md` (+44d)<br>`docs/user-guide/operations/index.md` (+44d)<br>…+16 more |
-| `docs/architecture/orientation.md` | 42d | `docs/architecture/architecture-counts.generated.md` (+42d)<br>`docs/architecture/delivery-surfaces-runbook.md` (+42d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+42d)<br>…+8 more |
-| `docs/architecture/skill-surfaces-runbook.md` | 41d | `AGENTS.md` (+41d)<br>`docs/superpowers/specs/2026-07-03-harness-enforced-decision-routing-and-lease-punt-gates-design.md` (+41d)<br>`docs/founder-kernel/wiki/principles/consult-scopes-before-asking.md` (+38d) |
-| `docs/architecture/theme-aware-styling-runbook.md` | 41d | `AGENTS.md` (+41d) |
+| `docs/architecture/2026-04-18-trusted-ai-agent-governance-white-paper.md` | 43d | `docs/architecture/agent-governance-market-landscape-2026.md` (+43d)<br>`docs/architecture/job-specific-intelligence.md` (+40d)<br>`docs/architecture/gated-permissions-process.md` (+35d)<br>…+2 more |
+| `docs/founder-kernel/wiki/principles/substrate-cleanup-before-substrate-addition.md` | 43d | `docs/user-guide/investment-allocation.md` (+43d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+11d) |
+| `docs/architecture/document-generation-facility.md` | 41d | `docs/install/platform-support-watchlist.md` (+41d) |
 | `docs/founder-kernel/wiki/principles/consult-specs-first.md` | 41d | `docs/founder-kernel/wiki/principles/verify-substrate-before-proposing-new.md` (+41d)<br>`docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+38d)<br>`docs/founder-kernel/wiki/principles/research-and-use-standards.md` (+9d) |
 | `docs/install/cloud-single-vm.md` | 41d | `docs/install/verification-runbook.md` (+41d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+39d)<br>`docs/install/linux.md` (+10d)<br>…+1 more |
 | `docs/operations/oss-repo-identity-hygiene.md` | 41d | `scripts/check-no-private-identity.mjs` (+41d) |
-| `docs/user-guide/market-archetypes.md` | 41d | `docs/user-guide/ai-workforce/decision-perspective.md` (+41d)<br>`docs/architecture/decision-vectors.md` (+27d)<br>`docs/marketing/archetype-owner-quick-guide.md` (+6d) |
+| `docs/architecture/GAID.md` | 40d | `docs/architecture/job-specific-intelligence.md` (+40d)<br>`docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>…+1 more |
+| `docs/architecture/jsi-conformance-tests.md` | 40d | `docs/architecture/job-specific-intelligence.md` (+40d) |
+| `docs/publications/trusted-agent-engineering/chapter-01-engineering-the-working-system.md` | 40d | `docs/architecture/job-specific-intelligence.md` (+40d)<br>`docs/architecture/gated-permissions-process.md` (+35d)<br>`docs/architecture/agent-standards-external-alignment.md` (+5d)<br>…+3 more |
+| `docs/publications/trusted-agent-engineering/chapter-02-synthetic-expense-control-loop.md` | 40d | `docs/architecture/job-specific-intelligence.md` (+40d)<br>`docs/architecture/gated-permissions-process.md` (+35d)<br>`docs/architecture/trusted-agent-reference-contract.md` (+5d)<br>…+2 more |
+| `docs/publications/trusted-agent-engineering/README.md` | 40d | `docs/architecture/job-specific-intelligence.md` (+40d)<br>`docs/architecture/gated-permissions-process.md` (+35d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>…+5 more |
+| `docs/architecture/agent-standards-external-alignment.md` | 38d | `docs/architecture/agent-governance-market-landscape-2026.md` (+38d)<br>`docs/architecture/gated-permissions-process.md` (+29d) |
+| `docs/architecture/agent-standards-family.md` | 38d | `docs/architecture/agent-governance-market-landscape-2026.md` (+38d)<br>`docs/architecture/job-specific-intelligence.md` (+34d)<br>`docs/architecture/gated-permissions-process.md` (+29d) |
+| `docs/operations/antigravity-cli-onboarding.md` | 37d | `AGENTS.md` (+37d)<br>`docs/user-guide/build-studio/sandbox.md` (+6d) |
 | `docs/operations/build-cost-flags-activation-runbook.md` | 37d | `docs/superpowers/specs/2026-07-12-dpf-development-model-and-frontier-harness-positioning-design.md` (+37d) |
 | `docs/architecture/four-portfolio-archetype-standard-profile-catalog.md` | 35d | `docs/superpowers/specs/2026-09-06-cross-workroom-learning-review-design.md` (+35d)<br>`docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+0d) |
+| `docs/architecture/trusted-ai-kernel.md` | 34d | `docs/architecture/job-specific-intelligence.md` (+34d) |
+| `docs/audits/2026-10-22-review-reassessment-restore-availability.md` | 34d | `docs/architecture/build-gate-runbook.md` (+34d)<br>`docs/platform-usability-standards.md` (+15d) |
 | `docs/testing/portal-ux-scorecard-template.md` | 33d | `docs/architecture/portal-ux-evaluation-framework.md` (+33d) |
-| `docs/install/linux.md` | 32d | `docs/architecture/mcp-tool-authorization-runbook.md` (+32d)<br>`docs/install/macos.md` (+30d)<br>`docs/install/verification-runbook.md` (+30d)<br>…+1 more |
-| `docs/README.md` | 32d | `docs/user-guide/contributing/agent-dev-environments.md` (+32d)<br>`docs/user-guide/getting-started/roles-and-access.md` (+31d)<br>`AGENTS.md` (+30d)<br>…+17 more |
-| `docs/architecture/design-research-runbook.md` | 31d | `AGENTS.md` (+31d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+29d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d) |
-| `docs/architecture/document-generation-facility.md` | 30d | `docs/install/platform-support-watchlist.md` (+30d) |
+| `docs/architecture/mcp-tool-surface-ergonomics-audit.md` | 32d | `docs/architecture/mcp-tool-packs.md` (+32d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+31d) |
+| `docs/architecture/ai-coworker-development-principles.md` | 31d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+31d)<br>`docs/superpowers/specs/2026-09-03-coordinated-workrooms-design.md` (+2d) |
+| `docs/architecture/context-engineering-standards.md` | 30d | `docs/install/platform-support-watchlist.md` (+30d)<br>`docs/user-guide/ai-workforce/provider-account-routing.md` (+18d) |
 | `docs/architecture/portal-ux-evaluation-framework.md` | 30d | `docs/platform-usability-standards.md` (+30d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d) |
 | `docs/install/hardware.md` | 30d | `docs/install/macos.md` (+30d)<br>`docs/install/windows.md` (+14d) |
-| `README.md` | 30d | `AGENTS.md` (+30d)<br>`docs/install/macos.md` (+30d)<br>`docs/architecture/platform-overview.md` (+28d)<br>…+12 more |
+| `docs/user-guide/wiki/index.md` | 30d | `docs/architecture/autonomy-and-wwmd.md` (+30d)<br>`docs/user-guide/ai-workforce/coworker-proactivity.md` (+15d) |
 | `docs/architecture/archetype-operating-model-audit.md` | 29d | `docs/architecture/archetypes/pet-rescue-operating-model.md` (+29d)<br>`docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+7d)<br>`docs/architecture/archetype-business-value-streams.md` (+4d) |
 | `docs/architecture/capability-driven-runtime-profiles.md` | 29d | `docs/superpowers/specs/2026-07-18-install-state-readiness-migration-design.md` (+29d)<br>`docs/superpowers/specs/2026-10-06-running-service-compose-convergence-design.md` (+29d) |
-| `docs/founder-kernel/wiki/principles/substrate-cleanup-before-substrate-addition.md` | 29d | `docs/user-guide/investment-allocation.md` (+29d)<br>`docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+11d) |
-| `docs/architecture/data-model-stewardship-runbook.md` | 27d | `apps/web/lib/shared/markdown.ts` (+27d)<br>`packages/db/scripts/schema-regression-guard.mjs` (+27d)<br>`AGENTS.md` (+26d)<br>…+2 more |
+| `docs/architecture/trusted-agent-reference-contract.md` | 29d | `docs/architecture/gated-permissions-process.md` (+29d) |
+| `docs/install/windows.md` | 29d | `docs/install/platform-support-watchlist.md` (+29d)<br>`docs/install/macos.md` (+16d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+13d) |
+| `docs/architecture/backlog-archetype-scope.md` | 28d | `docs/architecture/initiative-readiness-runbook.md` (+28d) |
 | `docs/founder-kernel/wiki/principles/prose-is-not-a-control-gate.md` | 27d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+27d) |
 | `docs/user-guide/storefront/index.md` | 27d | `docs/user-guide/market-archetypes.md` (+27d) |
-| `docs/architecture/2026-04-18-trusted-ai-agent-governance-white-paper.md` | 26d | `docs/architecture/gated-permissions-process.md` (+26d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>`docs/architecture/trusted-ai-kernel.md` (+5d) |
-| `docs/architecture/agent-governance-market-landscape-2026.md` | 26d | `docs/architecture/gated-permissions-process.md` (+26d)<br>`docs/architecture/agent-standards-family.md` (+5d) |
+| `docs/design/golden-triangle-design.md` | 26d | `docs/user-guide/ai-workforce/decision-perspective.md` (+26d)<br>`docs/user-guide/workroom-approval-recovery.md` (+24d)<br>`apps/web/lib/routing/cost-ranking.ts` (+13d)<br>…+3 more |
 | `docs/founder-kernel/wiki/principles/validate-an-archetype-by-running-its-business.md` | 26d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+26d) |
-| `docs/publications/trusted-agent-engineering/chapter-01-engineering-the-working-system.md` | 26d | `docs/architecture/gated-permissions-process.md` (+26d)<br>`docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>…+3 more |
-| `docs/publications/trusted-agent-engineering/chapter-02-synthetic-expense-control-loop.md` | 26d | `docs/architecture/gated-permissions-process.md` (+26d)<br>`docs/architecture/trusted-agent-reference-contract.md` (+5d)<br>`docs/architecture/trusted-ai-kernel.md` (+5d)<br>…+2 more |
-| `docs/publications/trusted-agent-engineering/README.md` | 26d | `docs/architecture/gated-permissions-process.md` (+26d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>`docs/architecture/trusted-agent-reference-contract.md` (+5d)<br>…+5 more |
 | `docs/security/tool-evaluations/2026-09-29-cloudflare-tunnel.md` | 26d | `docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+26d)<br>`docs/superpowers/specs/2026-09-02-install-public-reachability-design.md` (+18d) |
 | `docs/user-guide/compliance/regulatory-submissions.md` | 26d | `docs/user-guide/compliance/regulations-and-obligations.md` (+26d)<br>`docs/user-guide/compliance/controls-and-evidence.md` (+25d) |
 | `docs/founder-kernel/wiki/principles/destructive-actions-require-explicit-go.md` | 25d | `docs/founder-kernel/wiki/principles/autonomous-directives-are-blanket-approval.md` (+25d)<br>`docs/founder-kernel/wiki/principles/never-wipe-db-for-code-fixes.md` (+7d) |
@@ -123,103 +134,99 @@
 | `docs/founder-kernel/wiki/principles/outbound-actions-require-explicit-go.md` | 25d | `docs/founder-kernel/wiki/principles/autonomous-directives-are-blanket-approval.md` (+25d) |
 | `docs/user-guide/compliance/audits-and-corrective-actions.md` | 25d | `docs/user-guide/compliance/controls-and-evidence.md` (+25d)<br>`docs/user-guide/compliance/incidents-risks-and-response.md` (+16d)<br>`docs/user-guide/compliance/posture-and-gaps.md` (+8d) |
 | `docs/architecture/tak-conformance-tests.md` | 24d | `docs/architecture/trusted-ai-kernel.md` (+24d) |
+| `docs/user-guide/build-studio/sandbox.md` | 24d | `docs/user-guide/build-studio/deployment.md` (+24d) |
 | `docs/architecture/2026-06-14-ai-cockpit-sysml-architecture-note.md` | 22d | `docs/architecture/2026-06-14-odysseus-review-depth-pass.md` (+22d)<br>`docs/architecture/2026-06-14-odysseus-ux-routing-model-review.md` (+19d)<br>`docs/superpowers/specs/2026-07-26-ai-routing-architecture-explainability-design.md` (+5d)<br>…+1 more |
-| `docs/operations/antigravity-cli-onboarding.md` | 22d | `AGENTS.md` (+22d)<br>`docs/user-guide/build-studio/sandbox.md` (+6d) |
+| `docs/user-guide/ai-workforce/how-governed-work-runs.md` | 22d | `docs/user-guide/ai-workforce/decision-perspective.md` (+22d)<br>`docs/architecture/initiative-readiness-runbook.md` (+20d)<br>`docs/architecture/gated-permissions-process.md` (+15d)<br>…+6 more |
 | `docs/user-guide/customers/customer-map.md` | 22d | `docs/user-guide/customers/index.md` (+22d) |
-| `docs/architecture/agent-standards-external-alignment.md` | 20d | `docs/architecture/gated-permissions-process.md` (+20d) |
-| `docs/architecture/agent-standards-family.md` | 20d | `docs/architecture/gated-permissions-process.md` (+20d) |
-| `docs/architecture/trusted-agent-reference-contract.md` | 20d | `docs/architecture/gated-permissions-process.md` (+20d) |
-| `docs/architecture/context-engineering-standards.md` | 19d | `docs/install/platform-support-watchlist.md` (+19d)<br>`docs/user-guide/ai-workforce/provider-account-routing.md` (+18d) |
-| `docs/architecture/contributor-procedure-runbook.md` | 19d | `docs/architecture/dependency-reduction-routine.md` (+19d)<br>`docs/founder-kernel/wiki/principles/escalation-is-a-gate-not-a-trust-tier.md` (+19d)<br>`docs/founder-kernel/wiki/principles/consult-scopes-before-asking.md` (+15d) |
-| `docs/architecture/mcp-tool-surface-ergonomics-audit.md` | 19d | `docs/architecture/mcp-tool-authorization-runbook.md` (+19d)<br>`docs/architecture/mcp-tool-packs.md` (+18d) |
-| `docs/audits/2026-10-22-review-reassessment-restore-availability.md` | 19d | `docs/architecture/build-gate-runbook.md` (+19d)<br>`docs/platform-usability-standards.md` (+15d) |
-| `docs/architecture/ai-coworker-development-principles.md` | 18d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+18d)<br>`docs/superpowers/specs/2026-09-03-coordinated-workrooms-design.md` (+2d) |
+| `docs/operations/install.md` | 21d | `packages/dpf-skill-pack/README.md` (+21d)<br>`docs/user-guide/ai-workforce/connecting-providers.md` (+12d)<br>`docs/superpowers/specs/2026-05-26-agent-toolchain-bootstrap-design.md` (+10d)<br>…+2 more |
 | `docs/founder-kernel/wiki/principles/optimize-for-the-whole.md` | 18d | `docs/founder-kernel/raw-sources/frameworks/csdm.md` (+18d) |
 | `docs/professions/frontend-engineer/wiki/compose-report-kit-for-reporting-ux.md` | 18d | `docs/founder-kernel/wiki/principles/no-hardcoded-colors.md` (+18d) |
 | `docs/user-guide/compliance/posture-and-gaps.md` | 18d | `docs/user-guide/compliance/regulations-and-obligations.md` (+18d)<br>`docs/user-guide/compliance/controls-and-evidence.md` (+17d) |
 | `docs/architecture/2026-08-20-recurring-obligation-work-shape-and-doc-robustness.md` | 17d | `docs/user-guide/ai-workforce/provider-ollama.md` (+17d)<br>`docs/architecture/2026-08-20-assurance-operating-loop-and-capability-completeness.md` (+9d) |
 | `docs/founder-kernel/wiki/principles/schema-honesty-over-aspirational-naming.md` | 17d | `docs/founder-kernel/wiki/principles/single-source-of-truth.md` (+17d) |
-| `docs/install/windows.md` | 17d | `docs/install/platform-support-watchlist.md` (+17d)<br>`docs/install/macos.md` (+16d)<br>`docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+13d) |
 | `docs/runbooks/bet5-windows-self-upgrade.md` | 17d | `docs/superpowers/specs/2026-07-18-install-state-readiness-migration-design.md` (+17d) |
 | `docs/user-guide/compliance/policies-and-acknowledgements.md` | 17d | `docs/user-guide/compliance/controls-and-evidence.md` (+17d)<br>`docs/user-guide/compliance/regulations-and-obligations.md` (+17d) |
-| `docs/architecture/backlog-archetype-scope.md` | 16d | `docs/architecture/initiative-readiness-runbook.md` (+16d) |
+| `docs/security/2026-05-24-shift-left-rollout.md` | 16d | `docs/architecture/build-gate-runbook.md` (+16d)<br>`docs/testing/pre-pr-gate.md` (+13d) |
+| `docs/strategy/2026-10-11-company-led-capability-consolidation-handoff.md` | 16d | `docs/architecture/agent-standards-dpf-conformance.md` (+16d)<br>`docs/architecture/job-specific-intelligence.md` (+13d)<br>`docs/architecture/gated-permissions-process.md` (+9d)<br>…+1 more |
+| `docs/user-guide/ai-workforce/index.md` | 16d | `docs/user-guide/build-studio/index.md` (+16d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+0d) |
+| `docs/user-guide/contributing/developer-setup.md` | 16d | `docs/user-guide/contributing/dev-container.md` (+16d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+13d) |
 | `docs/architecture/agent-client-governance.md` | 15d | `docs/architecture/failure-analysis-and-recovery.md` (+15d) |
-| `docs/architecture/review-reliability-recovery.md` | 15d | `docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d)<br>`docs/architecture/contributor-procedure-runbook.md` (+13d) |
 | `docs/founder-kernel/wiki/principles/architecture-over-shortcuts.md` | 15d | `docs/founder-kernel/wiki/principles/absorb-dont-adopt.md` (+15d) |
-| `docs/user-guide/wiki/index.md` | 15d | `docs/user-guide/ai-workforce/coworker-proactivity.md` (+15d) |
+| `docs/user-guide/contributing/agent-dev-environments.md` | 15d | `docs/user-guide/build-studio/index.md` (+15d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+12d)<br>`docs/architecture/branch-and-worktree-runbook.md` (+11d)<br>…+1 more |
 | `docs/founder-kernel/wiki/principles/data-sovereignty-follows-control.md` | 14d | `docs/strategy/2026-10-11-rea-absorption-and-hardware-neutral-business-ai.md` (+14d) |
+| `docs/platform-usability-standards.md` | 14d | `docs/testing/ci-evidence.md` (+14d)<br>`docs/user-guide/ai-workforce/provider-account-routing.md` (+2d) |
 | `docs/professions/legal-compliance/wiki/ai-provider-account-and-sovereignty-review.md` | 14d | `docs/strategy/2026-10-11-rea-absorption-and-hardware-neutral-business-ai.md` (+14d) |
 | `docs/professions/software-engineer/wiki/tool-evaluation-pipeline.md` | 14d | `docs/strategy/2026-10-11-rea-absorption-and-hardware-neutral-business-ai.md` (+14d) |
 | `docs/testing/archetype-exercise-harness.md` | 14d | `docs/testing/archetype-job-validation.md` (+14d) |
+| `docs/user-guide/ai-workforce/decision-perspective-in-practice.md` | 14d | `docs/architecture/autonomy-and-wwmd.md` (+14d)<br>`docs/user-guide/ai-workforce/decision-perspective.md` (+12d)<br>`docs/architecture/platform-overview.md` (+6d)<br>…+1 more |
+| `docs/user-guide/finance/accounts-payable.md` | 14d | `docs/user-guide/finance/controls-and-automation.md` (+14d)<br>`docs/user-guide/finance/reporting-and-close.md` (+0d) |
+| `docs/user-guide/finance/reporting-and-close.md` | 14d | `docs/user-guide/finance/controls-and-automation.md` (+14d) |
+| `docs/user-guide/getting-started/ai-coworker.md` | 14d | `docs/architecture/autonomy-and-wwmd.md` (+14d) |
 | `docs/architecture/ai-routing-document-map.md` | 13d | `docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+13d)<br>`docs/user-guide/ai-workforce/provider-account-routing.md` (+12d) |
-| `docs/architecture/autonomy-and-wwmd.md` | 13d | `docs/architecture/gated-permissions-process.md` (+13d) |
-| `docs/design/golden-triangle-design.md` | 13d | `apps/web/lib/routing/cost-ranking.ts` (+13d)<br>`apps/web/lib/tak/agentic-loop.ts` (+13d)<br>`docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+13d)<br>…+3 more |
+| `docs/architecture/work-shapes-and-the-decision-gate.md` | 13d | `docs/architecture/workroom-cycle-continuity.md` (+13d)<br>`docs/architecture/gated-permissions-process.md` (+6d) |
+| `docs/user-guide/ai-workforce/coworker-proactivity.md` | 13d | `docs/user-guide/workspace/attention-inbox.md` (+13d) |
 | `docs/user-guide/ai-workforce/priority-and-outcomes.md` | 13d | `docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+13d)<br>`docs/user-guide/workspace/work-rooms.md` (+13d)<br>`docs/user-guide/platform/ai-operations.md` (+12d)<br>…+1 more |
-| `docs/user-guide/contributing/developer-setup.md` | 13d | `docs/user-guide/contributing/agent-dev-environments.md` (+13d) |
-| `docs/user-guide/finance/accounts-payable.md` | 12d | `docs/user-guide/finance/controls-and-automation.md` (+12d)<br>`docs/user-guide/finance/reporting-and-close.md` (+0d) |
-| `docs/user-guide/finance/reporting-and-close.md` | 12d | `docs/user-guide/finance/controls-and-automation.md` (+12d) |
+| `docs/user-guide/workspace/index.md` | 13d | `docs/user-guide/workspace/attention-inbox.md` (+13d)<br>`docs/user-guide/operations/index.md` (+0d)<br>`docs/user-guide/platform/authority-and-audit.md` (+0d) |
+| `docs/architecture/ai-agent-meta-model.md` | 12d | `docs/architecture/mcp-tool-authorization-runbook.md` (+12d) |
+| `docs/architecture/dpf-patterns.md` | 12d | `packages/db/prisma/schema/build-delivery.prisma` (+12d)<br>`packages/db/prisma/schema/work-coordination.prisma` (+12d)<br>`docs/architecture/delivery-surfaces-runbook.md` (+11d)<br>…+1 more |
+| `docs/architecture/failure-analysis-and-recovery.md` | 12d | `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` (+12d) |
 | `docs/architecture/2026-07-06-it4it-dppm-workforce-portfolio-white-paper.md` | 11d | `docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+11d) |
+| `docs/architecture/enforced-ci-gates.md` | 11d | `docs/architecture/backlog-and-planning-runbook.md` (+11d)<br>`docs/architecture/failure-analysis-and-recovery.md` (+0d) |
+| `docs/prompts/a2a-coworker-substrate-prompt.md` | 11d | `docs/superpowers/specs/2026-10-29-foreground-recovery-implementation.md` (+11d) |
 | `docs/Reference/operating-model-axes-additions.md` | 11d | `docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+11d) |
 | `docs/founder-kernel/wiki/principles/governance-approves-evidence-not-provenance.md` | 10d | `docs/founder-kernel/wiki/principles/structural-verification-is-not-functional.md` (+10d) |
-| `docs/operations/install.md` | 10d | `docs/superpowers/specs/2026-05-26-agent-toolchain-bootstrap-design.md` (+10d)<br>`packages/dpf-skill-pack/README.md` (+9d)<br>`docs/edge-node/fleet-operations.md` (+8d)<br>…+2 more |
-| `docs/prompts/a2a-coworker-substrate-prompt.md` | 10d | `docs/superpowers/specs/2026-10-29-foreground-recovery-implementation.md` (+10d) |
-| `docs/architecture/job-specific-intelligence.md` | 9d | `docs/architecture/agent-standards-dpf-conformance.md` (+9d)<br>`docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/trusted-ai-kernel.md` (+5d) |
+| `docs/user-guide/build-studio/autonomous-builds.md` | 10d | `docs/operations/autonomous-build-completion.md` (+10d) |
+| `docs/user-guide/operations/index.md` | 10d | `docs/user-guide/operations/self-upgrade.md` (+10d) |
 | `docs/founder-kernel/wiki/principles/claim-a-workroom-before-you-work.md` | 9d | `docs/founder-kernel/wiki/principles/worktree-selection-and-reaping.md` (+9d) |
 | `docs/founder-kernel/wiki/principles/responsible-capacity-utilization.md` | 9d | `docs/founder-kernel/wiki/principles/autonomous-directives-are-blanket-approval.md` (+9d) |
-| `docs/maintenance/README.md` | 9d | `docs/maintenance/staleness-report.md` (+9d) |
 | `docs/operations/dpf-production-runtime.md` | 9d | `docs/superpowers/specs/2026-05-09-deployment-contracts.md` (+9d) |
-| `docs/user-guide/ai-workforce/how-governed-work-runs.md` | 9d | `docs/user-guide/ai-workforce/coworker-proactivity.md` (+9d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+9d)<br>`docs/user-guide/workspace/work-rooms.md` (+9d)<br>…+5 more |
 | `docs/user-guide/compliance/incidents-risks-and-response.md` | 9d | `docs/user-guide/compliance/controls-and-evidence.md` (+9d) |
+| `docs/architecture/gated-permissions-process.md` | 8d | `docs/architecture/agent-governance-market-landscape-2026.md` (+8d)<br>`docs/architecture/workroom-cycle-continuity.md` (+7d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+6d)<br>…+1 more |
 | `docs/operations/workroom-pagination.md` | 8d | `docs/superpowers/specs/2026-10-27-work-atlas-design.md` (+8d) |
-| `docs/user-guide/ai-workforce/decision-perspective-in-practice.md` | 8d | `docs/user-guide/ai-workforce/index.md` (+8d)<br>`docs/user-guide/platform/authority-and-audit.md` (+8d)<br>`docs/user-guide/ai-workforce/decision-perspective.md` (+6d)<br>…+1 more |
-| `docs/user-guide/build-studio/sandbox.md` | 8d | `docs/user-guide/build-studio/deployment.md` (+8d) |
 | `docs/architecture/archetypes/campground-operating-model.md` | 7d | `docs/architecture/archetype-operating-model-audit.md` (+7d) |
 | `docs/architecture/operational-precedent-corpus.md` | 7d | `apps/web/data/design-intelligence/operational-precedents.csv` (+7d) |
+| `docs/architecture/orientation.md` | 7d | `docs/architecture/autonomy-and-wwmd.md` (+7d)<br>`docs/architecture/mcp-tool-packs.md` (+6d)<br>`docs/architecture/architecture-counts.generated.md` (+5d)<br>…+3 more |
+| `docs/dogfood/2026-05-23-dale-hvac-build-studio.md` | 7d | `packages/db/src/seed.ts` (+7d) |
 | `docs/founder-kernel/wiki/principles/relations-are-typed-never-generic.md` | 7d | `docs/superpowers/specs/2026-10-27-typed-relation-vocabulary-design.md` (+7d) |
-| `docs/user-guide/ai-workforce/connecting-providers.md` | 7d | `docs/user-guide/ai-workforce/sensitive-data-policy-packs.md` (+7d) |
+| `docs/user-guide/finance/index.md` | 7d | `docs/user-guide/finance/ai-spend.md` (+7d) |
 | `docs/edge-node/unifi-adapter.md` | 6d | `services/edge-node/src/collectors/unifi.ts` (+6d) |
+| `docs/user-guide/workspace/work-rooms.md` | 6d | `docs/architecture/gated-permissions-process.md` (+6d) |
 | `docs/architecture/agent-standards-contribution-roadmap.md` | 5d | `docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d) |
-| `docs/architecture/GAID.md` | 5d | `docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>`docs/architecture/trusted-ai-kernel.md` (+5d) |
 | `docs/operations/mobile-store-launch-runbook.md` | 5d | `apps/mobile/eas.json` (+5d) |
 | `docs/publications/trusted-agent-engineering/publisher-proposal.md` | 5d | `docs/architecture/agent-standards-family.md` (+5d) |
 | `docs/publications/trusted-agent-tbm/README.md` | 5d | `docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d) |
 | `docs/publications/trusted-agent-tbm/sources.md` | 5d | `docs/architecture/agent-standards-external-alignment.md` (+5d)<br>`docs/architecture/agent-standards-family.md` (+5d)<br>`docs/architecture/trusted-agent-reference-contract.md` (+5d) |
-| `docs/user-guide/contributing/dev-container.md` | 4d | `docs/user-guide/contributing/developer-setup.md` (+4d) |
+| `docs/user-guide/ai-workforce/model-routing-lifecycle.md` | 4d | `docs/user-guide/ai-workforce/sensitive-data-policy-packs.md` (+4d)<br>`docs/user-guide/ai-workforce/connecting-providers.md` (+1d) |
 | `docs/user-guide/customers/marketing.md` | 4d | `docs/user-guide/customers/index.md` (+4d)<br>`docs/user-guide/storefront/setup-and-launch.md` (+2d) |
+| `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` | 3d | `apps/web/lib/build/build-orchestrator.ts` (+3d)<br>`docs/architecture/autonomy-and-wwmd.md` (+2d)<br>`apps/web/lib/jobs/inngest-adapter.ts` (+1d)<br>…+3 more |
 | `docs/architecture/archetype-business-value-streams.md` | 3d | `docs/architecture/four-portfolio-archetype-ai-workforce-operating-standard.md` (+3d) |
-| `docs/architecture/workroom-cycle-continuity.md` | 3d | `docs/user-guide/workroom-approval-recovery.md` (+3d) |
+| `docs/install/platform-support-watchlist.md` | 3d | `docs/architecture/build-gate-runbook.md` (+3d) |
 | `docs/install/serve-the-directory.md` | 3d | `docs/superpowers/specs/2026-08-23-directory-service-identity-absorption-design.md` (+3d) |
 | `docs/user-guide/platform/address-validation-providers.md` | 3d | `docs/user-guide/customers/customer-map.md` (+3d) |
-| `docs/architecture/gated-permissions-process.md` | 2d | `docs/architecture/mcp-tool-authorization-runbook.md` (+2d)<br>`apps/web/lib/tak/scheduled-task-runs.ts` (+1d) |
-| `docs/architecture/work-shapes-and-the-decision-gate.md` | 2d | `docs/architecture/workroom-vocabulary-boundary.md` (+2d)<br>`docs/user-guide/workspace/work-rooms.md` (+2d) |
-| `docs/platform-usability-standards.md` | 2d | `docs/user-guide/ai-workforce/provider-account-routing.md` (+2d) |
-| `docs/strategy/2026-10-11-company-led-capability-consolidation-handoff.md` | 2d | `docs/architecture/workroom-vocabulary-boundary.md` (+2d) |
+| `AGENTS.md` | 2d | `docs/architecture/build-gate-runbook.md` (+2d)<br>`docs/user-guide/investment-allocation.md` (+0d) |
+| `docs/architecture/data-model-stewardship-runbook.md` | 2d | `AGENTS.md` (+2d)<br>`scripts/unfiltered-organization-findfirst-baseline.json` (+1d) |
+| `docs/architecture/job-specific-intelligence.md` | 2d | `docs/architecture/agent-standards-dpf-conformance.md` (+2d) |
 | `docs/strategy/2026-10-11-rea-absorption-and-hardware-neutral-business-ai.md` | 2d | `docs/superpowers/specs/2026-09-03-coordinated-workrooms-design.md` (+2d) |
+| `docs/testing/pre-pr-gate.md` | 2d | `docs/architecture/build-gate-runbook.md` (+2d) |
+| `docs/user-guide/ai-workforce/connecting-providers.md` | 2d | `docs/user-guide/ai-workforce/sensitive-data-policy-packs.md` (+2d) |
 | `docs/user-guide/compliance/index.md` | 2d | `docs/user-guide/compliance/licensing-readiness.md` (+2d) |
-| `AGENTS.md` | 1d | `docs/architecture/backlog-and-planning-runbook.md` (+1d)<br>`docs/architecture/build-gate-runbook.md` (+1d)<br>`docs/architecture/delivery-surfaces-runbook.md` (+1d)<br>…+4 more |
-| `docs/architecture/2026-06-09-long-running-agentic-process-architecture.md` | 1d | `apps/web/instrumentation.ts` (+1d)<br>`apps/web/lib/coworker/authorized-surface-runtime.ts` (+1d)<br>`apps/web/lib/mcp/packs/surface-pack.ts` (+1d)<br>…+5 more |
-| `docs/architecture/initiative-readiness-runbook.md` | 1d | `apps/web/lib/mcp/packs/coworker-pack.ts` (+1d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+1d)<br>`apps/web/lib/work-capsules/governed-work-claim.ts` (+0d) |
+| `docs/user-guide/workroom-approval-recovery.md` | 2d | `docs/architecture/workroom-cycle-continuity.md` (+2d) |
+| `docs/architecture/backlog-and-planning-runbook.md` | 1d | `AGENTS.md` (+1d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+1d) |
+| `docs/architecture/branch-and-worktree-runbook.md` | 1d | `AGENTS.md` (+1d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+1d) |
+| `docs/architecture/delivery-surfaces-runbook.md` | 1d | `AGENTS.md` (+1d) |
+| `docs/architecture/initiative-readiness-runbook.md` | 1d | `docs/architecture/mcp-tool-authorization-runbook.md` (+1d)<br>`apps/web/lib/mcp/packs/coworker-pack.ts` (+0d) |
+| `docs/operations/autonomous-build-completion.md` | 1d | `docs/user-guide/operations/self-upgrade.md` (+1d) |
+| `docs/README.md` | 1d | `docs/architecture/autonomy-and-wwmd.md` (+1d)<br>`docs/index.html` (+1d) |
 | `docs/Reference/html-living-standard.md` | 1d | `docs/Reference/sysml-v2.md` (+1d) |
 | `docs/security/README.md` | 1d | `docs/user-guide/operations/index.md` (+1d) |
 | `docs/security/secrets-scan.md` | 1d | `docs/user-guide/operations/index.md` (+1d) |
 | `docs/testing/pr-health.md` | 1d | `docs/architecture/failure-analysis-and-recovery.md` (+1d) |
-| `docs/user-guide/admin/index.md` | 1d | `docs/user-guide/operations/index.md` (+1d)<br>`docs/operations/acceptance-sweep.md` (+0d)<br>`docs/user-guide/ai-workforce/index.md` (+0d) |
 | `docs/user-guide/customers/index.md` | 1d | `docs/user-guide/platform/map-packs.md` (+1d) |
 | `docs/user-guide/platform/tools-and-integrations.md` | 1d | `docs/user-guide/platform/address-validation-providers.md` (+1d) |
-| `docs/architecture/ai-agent-meta-model.md` | 0d | `docs/architecture/mcp-tool-authorization-runbook.md` (+0d) |
-| `docs/architecture/backlog-and-planning-runbook.md` | 0d | `docs/architecture/enforced-ci-gates.md` (+0d)<br>`docs/architecture/mcp-tool-authorization-runbook.md` (+0d) |
-| `docs/architecture/branch-and-worktree-runbook.md` | 0d | `docs/architecture/mcp-tool-authorization-runbook.md` (+0d) |
-| `docs/architecture/dpf-patterns.md` | 0d | `docs/architecture/delivery-surfaces-runbook.md` (+0d)<br>`docs/founder-kernel/wiki/principles/do-the-work-dont-task-the-operator.md` (+0d)<br>`packages/db/prisma/schema/build-delivery.prisma` (+0d)<br>…+1 more |
-| `docs/architecture/enforced-ci-gates.md` | 0d | `docs/architecture/failure-analysis-and-recovery.md` (+0d) |
-| `docs/architecture/mcp-tool-authorization-runbook.md` | 0d | `docs/architecture/agent-client-capability-parity.md` (+0d)<br>`docs/superpowers/specs/2026-10-27-agent-dialog-broker-design.md` (+0d) |
-| `docs/architecture/mcp-tool-packs.md` | 0d | `docs/user-guide/workspace/work-rooms.md` (+0d) |
-| `docs/install/platform-support-watchlist.md` | 0d | `docs/architecture/build-gate-runbook.md` (+0d) |
-| `docs/operations/autonomous-build-completion.md` | 0d | `docs/user-guide/build-studio/autonomous-builds.md` (+0d) |
-| `docs/security/2026-05-24-shift-left-rollout.md` | 0d | `docs/architecture/build-gate-runbook.md` (+0d)<br>`docs/testing/pre-pr-gate.md` (+0d) |
-| `docs/testing/pre-pr-gate.md` | 0d | `docs/architecture/build-gate-runbook.md` (+0d)<br>`docs/architecture/failure-analysis-and-recovery.md` (+0d)<br>`docs/install/platform-support-watchlist.md` (+0d) |
-| `docs/user-guide/ai-workforce/index.md` | 0d | `docs/user-guide/build-studio/index.md` (+0d)<br>`docs/user-guide/contributing/agent-dev-environments.md` (+0d) |
+| `docs/architecture/mcp-tool-authorization-runbook.md` | 0d | `AGENTS.md` (+0d) |
+| `docs/architecture/workroom-bound-launch-contract-v1.md` | 0d | `packages/dpf-skill-pack/hooks/hooks.json` (+0d) |
+| `docs/architecture/workroom-vocabulary-boundary.md` | 0d | `docs/architecture/work-shapes-and-the-decision-gate.md` (+0d) |
 | `docs/user-guide/compliance/controls-and-evidence.md` | 0d | `docs/user-guide/compliance/regulations-and-obligations.md` (+0d) |
-| `docs/user-guide/contributing/agent-dev-environments.md` | 0d | `docs/architecture/mcp-tool-authorization-runbook.md` (+0d)<br>`docs/user-guide/build-studio/index.md` (+0d) |
 | `docs/user-guide/finance/expense-workflows.md` | 0d | `docs/user-guide/finance/reporting-and-close.md` (+0d) |
 | `docs/user-guide/platform/ai-operations.md` | 0d | `docs/user-guide/ai-workforce/model-routing-lifecycle.md` (+0d) |
 | `docs/user-guide/platform/index.md` | 0d | `docs/user-guide/platform/ai-operations.md` (+0d) |
