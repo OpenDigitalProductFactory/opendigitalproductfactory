@@ -1,4 +1,5 @@
 "use server";
+import { skippedPlannedImplementation } from "@/lib/build/task-results";
 import { persistCoworkerResponse } from "./coworker-response-persistence";
 import { RESPONSE_FEEDBACK_BINDING_SELECT, type ResponseProducer } from "../routing/response-producer";
 import { randomUUID } from "node:crypto";
@@ -1669,15 +1670,13 @@ export async function sendMessage(input: {
     const activeBuild = await prisma.featureBuild.findFirst({
       where: { createdById: user.id!, phase: "build" },
       orderBy: { updatedAt: "desc" },
-      select: { buildId: true, buildPlan: true, taskResults: true },
+      select: { buildId: true, buildPlan: true, taskResults: true, verificationOut: true },
     });
     const buildPlan = activeBuild?.buildPlan as import("@/lib/explore/feature-build-types").BuildPlanDoc | undefined;
 
-    // Guard: don't re-trigger orchestrator if all tasks already completed.
-    // Without this, any user message (e.g. "yes" to "Ready for review?")
-    // while phase is still "build" re-dispatches the entire build.
+    // Resume when the only completed task was synthetic QA.
     const storedResults = activeBuild?.taskResults as { completedTasks?: number; totalTasks?: number } | null;
-    const buildAlreadyComplete = storedResults
+    const buildAlreadyComplete = activeBuild && !skippedPlannedImplementation(activeBuild) && storedResults
       && typeof storedResults.completedTasks === "number"
       && typeof storedResults.totalTasks === "number"
       && storedResults.totalTasks > 0

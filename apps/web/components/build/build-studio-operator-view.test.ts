@@ -65,6 +65,12 @@ describe("Build Studio operator view model", () => {
     );
   });
 
+  it("marks implementation missing when a review only contains the synthetic QA result", () => {
+    const story = deriveBuildActivityStory("review", true);
+    expect(story.find(step => step.key === "build")).toMatchObject({ state: "attention", label: "Implementation missing" });
+    expect(story.find(step => step.key === "check")?.state).toBe("upcoming");
+  });
+
   it("treats a failed build as attention-worthy without pretending progress was lost", () => {
     const story = deriveBuildActivityStory("failed");
 

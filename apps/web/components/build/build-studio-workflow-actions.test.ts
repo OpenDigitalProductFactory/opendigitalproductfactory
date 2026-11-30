@@ -10,6 +10,16 @@ import {
 } from "@/lib/feature-build-types";
 import type { BuildProgressVisibility } from "@/lib/build/progress-visibility";
 
+it("returns an affected review to implementation using the saved task evidence", () => {
+  const evidence = {
+    phase: "review", buildPlan: { tasks: [{ title: "Create the probe" }] },
+    taskResults: { tasks: [{ title: "Scoped verification", taskIndex: -1, outcome: "DONE" }] },
+    verificationOut: { scopedToChangedFiles: [], typecheckPassed: true },
+  } as unknown as Partial<FeatureBuildRow>;
+  const action = deriveBuildStudioWorkflowAction({ build: makeBuild(evidence), governedBacklogEnabled: true });
+  expect(action).toMatchObject({ kind: "advance-phase", targetPhase: "build", primaryLabel: "Return to implementation" });
+});
+
 function makeBuild(overrides: Partial<FeatureBuildRow> = {}): FeatureBuildRow {
   return {
     id: "build-row-1",
