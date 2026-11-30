@@ -19,10 +19,16 @@
 
 import type { prisma } from "@dpf/db";
 import { hasContributionToken } from "@/lib/actions/platform-dev-config";
-import type { ManagedRepositoryStatus } from "@/lib/forge/managed-repository-access";
+import type { ManagedRepositoryStatus, ManagedRepositoryStatusView } from "@/lib/forge/managed-repository-access";
+import { ROUTES } from "@/lib/routes";
 import type { AttentionItem } from "../types";
 
-export const CONTRIBUTION_SETUP_ROUTE = "/admin/platform-development";
+export const CONTRIBUTION_SETUP_ROUTE = ROUTES.adminPlatformDevelopment;
+
+type RepositoryReminderState = {
+  repository: Pick<NonNullable<ManagedRepositoryStatusView["repository"]>, "fullName"> | null;
+  status: ManagedRepositoryStatus;
+};
 
 export type ContributionSetupState = {
   /** PlatformDevConfig.contributionMode, or null when no row exists. */
@@ -65,8 +71,12 @@ function contributionGap(state: ContributionSetupState): "decide" | "connect" | 
   return state.hasContributionCredential ? null : "connect";
 }
 
-export function contributionSetupToAttentionItem(gap: ContributionSetupGap, nowIso: string): AttentionItem {
-  if (gap === "repository") return managedRepositoryItem(nowIso);
+export function contributionSetupToAttentionItem(
+  gap: ContributionSetupGap,
+  nowIso: string,
+  repositoryState?: RepositoryReminderState,
+): AttentionItem {
+  if (gap === "repository") return managedRepositoryItem(nowIso, repositoryState);
   const connect = gap === "connect";
   const href = connect ? `${CONTRIBUTION_SETUP_ROUTE}#connect-github` : CONTRIBUTION_SETUP_ROUTE;
   return {
@@ -94,24 +104,58 @@ export function contributionSetupToAttentionItem(gap: ContributionSetupGap, nowI
   };
 }
 
-function managedRepositoryItem(nowIso: string): AttentionItem {
+function repositoryReminder(state?: RepositoryReminderState) {
+  if (state?.repository === null) return {
+    title: "Choose a GitHub repository",
+    context: "Choose which repository DPF should use to manage issues.",
+    label: "Set repository",
+    residueReason: "input-required",
+  } as const;
+  if (state?.status === "check-failed") return {
+    title: "Check the GitHub connection",
+    context: "DPF couldn't verify whether it can manage issues.",
+    label: "Check access",
+    residueReason: "input-required",
+  } as const;
+  if (state?.status === "read-only" || state?.status === "no-access") return {
+    title: "Review GitHub repository access",
+    context: "The connected GitHub account needs permission to manage issues.",
+    label: "Review access",
+    residueReason: "needs-credential",
+  } as const;
+  if (state?.status === "login-expired") return {
+    title: "Reconnect the GitHub issue repository",
+    context: "The GitHub login DPF uses to manage issues expired.",
+    label: "Reconnect GitHub",
+    residueReason: "needs-credential",
+  } as const;
+  return {
+    title: "Connect the GitHub issue repository",
+    context: "Issue intake needs its own GitHub connection.",
+    label: "Connect GitHub",
+    residueReason: "needs-credential",
+  } as const;
+}
+
+function managedRepositoryItem(nowIso: string, state?: RepositoryReminderState): AttentionItem {
   const href = `${CONTRIBUTION_SETUP_ROUTE}#managed-repository`;
+  const { title, context, label, residueReason } = repositoryReminder(state);
   return {
     id: "contribution-setup:repository",
     source: "contribution-setup",
-    title: "Connect your repository",
-    context: "Issue intake needs a working GitHub login.",
+    title,
+    context,
     decisionClass: { scorability: "unscorable" },
     riskClass: "bounded-write",
     triage: {
       timeToAct: "none",
-      residueReason: "needs-credential",
+      residueReason,
       blastRadius: "Managed repository issue intake",
       decideEffort: "one-tap",
       irreversible: false,
     },
     createdAtIso: nowIso,
-    actions: [{ kind: "open-in-context", label: "Connect", href }],
+    actions: [{ kind: "open-in-context", label, href }],
     deepLink: href,
     audience: { operator: true },
   };
@@ -135,10 +179,10 @@ export async function loadContributionSetupItems(db: Db, now: Date = new Date())
   const managesRepository = declared ? declaresRepositoryManagement(declared) : false;
   // Read only for an install that manages a repository; cached five minutes,
   // so the inbox never asks GitHub on every load.
-  let managedRepositoryStatus: ManagedRepositoryStatus | null = null;
+  let repositoryState: ManagedRepositoryStatusView | null = null;
   if (managesRepository) {
     const { loadManagedRepositoryStatus } = await import("@/lib/forge/managed-repository-access");
-    managedRepositoryStatus = (await loadManagedRepositoryStatus(db).catch(() => null))?.status ?? null;
+    repositoryState = await loadManagedRepositoryStatus(db);
   }
   const gap = contributionSetupGap({
     contributionMode: config?.contributionMode ?? null,
@@ -146,7 +190,7 @@ export async function loadContributionSetupItems(db: Db, now: Date = new Date())
     hasContributionCredential: await hasContributionToken(),
     installationPurpose: typeof purpose === "string" ? purpose : null,
     managesRepository,
-    managedRepositoryStatus,
+    managedRepositoryStatus: repositoryState?.status,
   });
-  return gap ? [contributionSetupToAttentionItem(gap, now.toISOString())] : [];
+  return gap ? [contributionSetupToAttentionItem(gap, now.toISOString(), repositoryState ?? undefined)] : [];
 }

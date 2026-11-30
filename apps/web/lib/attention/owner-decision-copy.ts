@@ -114,6 +114,8 @@ export function headlineFor(item: AttentionItem): string {
   if (item.source === "agent-proposal" && !/proactiv/i.test(item.title)) {
     return "Approve this coworker action?";
   }
+  // This source owns multiple different tasks, not one decision headline.
+  if (item.source === "contribution-setup" && item.title) return item.title;
   if (item.source === "coworker-envelope" && item.envelope?.decision) {
     return item.envelope.decision.headline;
   }
