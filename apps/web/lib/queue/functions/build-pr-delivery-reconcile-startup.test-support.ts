@@ -4,7 +4,7 @@ import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/bui
 export function registerLegacyStartupRetryTests({
   mocks, prUrl, prCustody, custodyRoom, redPolicyGuards, runBuildPrDeliveryReconcile,
 }: {
-  mocks: { findMany: Mock; observe: Mock; activityFindFirst: Mock; dispatchWorkroom: Mock; roomFindUnique: Mock; updateMany: Mock; lockRoom: Mock };
+  mocks: { findMany: Mock; observe: Mock; activityFindFirst: Mock; dispatchWorkroom: Mock; roomFindUnique: Mock; updateMany: Mock; lockRoom: Mock; createIssue: Mock };
   prUrl: string;
   prCustody: () => Record<string, unknown>;
   custodyRoom: (overrides: Record<string, unknown>) => Record<string, unknown>;
@@ -24,12 +24,18 @@ export function registerLegacyStartupRetryTests({
     mocks.findMany.mockResolvedValue([initial]);
     mocks.roomFindUnique.mockResolvedValue({ ...initial, workspaceState: { ...workspaceState, runtimeSession } });
     mocks.observe.mockResolvedValue(redPolicyGuards());
-    mocks.activityFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({
-      sequence: 3,
-      summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
-      payload: { prNumber: 7184, headSha: "sha1", prUrl: prUrl, provider: "codex", error: "runtime_unavailable",
-        detail: scenario !== "ambiguous" ? "The codex runtime could not start: initialize: the runtime exited (1)" : "Runtime state is unknown" },
-    }).mockResolvedValueOnce(String(scenario).endsWith("later-command") ? { id: "session-already-accepted" } : null);
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (where.kind !== "evidence") {
+        return typeof where.sequence?.gt === "number" && String(scenario).endsWith("later-command")
+          ? { id: "session-already-accepted" } : null;
+      }
+      return {
+        sequence: 3,
+        summary: "[not-dispatched head=sha1] runtime_unavailable: Merge Readiness",
+        payload: { prNumber: 7184, headSha: "sha1", prUrl, provider: "codex", error: "runtime_unavailable",
+          detail: scenario !== "ambiguous" ? "The codex runtime could not start: initialize: the runtime exited (1)" : "Runtime state is unknown" },
+      };
+    });
     expect((await runBuildPrDeliveryReconcile()).actuated).toBe(shouldDispatch ? 1 : 0);
     if (shouldDispatch) {
       expect(mocks.dispatchWorkroom).toHaveBeenCalledWith(expect.objectContaining({
@@ -109,6 +115,28 @@ export function registerLegacyStartupRetryTests({
     });
   });
 
+  it.each(["opening-window", "expired-window"])("projects durable initial acceptance with no other evidence (%s)", async window => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => {
+      if (where.kind === "command-accepted" && where.commandKey === "repair-dispatch:initial:sha1") return {
+        payload: { commandType: "workroom-runtime.session.open", result: { reply: { threadId: "accepted-initial" } } },
+      };
+      if (where.kind === "repair-dispatch-reserved" && String(where.commandScopeKey).endsWith(":initial")) {
+        return { sequence: 4, recordedAt: window === "expired-window" ? new Date("2020-01-01T00:00:00Z") : new Date() };
+      }
+      return null;
+    });
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough).toMatchObject({
+      hold: "repairing", judgedHeadSha: "sha1", attentionKey: null,
+      attempts: { attempts: { "post-push-ci-failure": 1 } },
+    });
+  });
+
   it.each(["initial", "startup-retry"])("settles a lost %s worker visibly without replay", async phase => {
     const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
     if (phase === "startup-retry") {
@@ -135,6 +163,36 @@ export function registerLegacyStartupRetryTests({
     mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState: settled })]);
     await runBuildPrDeliveryReconcile();
     expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+  });
+
+  it.each([["CLOSED", "sha1"], ["OPEN", "sha2"]])("lets verified current provider state (%s, %s) invalidate an opening reservation", async (status, headSha) => {
+    const original = custodyRoom({ workspaceState: prCustody() });
+    mocks.findMany.mockResolvedValue([original]);
+    mocks.observe.mockResolvedValue({ ...redPolicyGuards() as object, state: status, headSha });
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => where.kind === "repair-dispatch-reserved"
+      ? { sequence: 4, recordedAt: new Date() } : null);
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(mocks.updateMany.mock.calls[0]?.[0].data).toMatchObject({ headSha, updatedAt: expect.any(Date) });
+  });
+
+  it("records an expired retry without routing or dispatching in a quiet room", async () => {
+    const state = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl });
+    state.followThrough.hold = "awaiting-person";
+    state.followThrough.attentionKey = "follow-through:repair-propose:sha1";
+    state.followThrough.judgedHeadSha = "sha1";
+    const workspaceState = writeBuildPrDeliveryState(prCustody(), state);
+    mocks.findMany.mockResolvedValue([custodyRoom({ workspaceState, scopeClaims: [
+      { workroomPosture: { proactivityLevel: "quiet" }, recordedAt: "2026-11-29T00:00:00Z" },
+    ] })]);
+    mocks.observe.mockResolvedValue(redPolicyGuards());
+    mocks.activityFindFirst.mockImplementation(async ({ where }) => where.kind === "repair-dispatch-reserved" && String(where.commandScopeKey).endsWith("startup-retry")
+      ? { sequence: 4, recordedAt: new Date("2020-01-01T00:00:00Z") } : null);
+    await runBuildPrDeliveryReconcile();
+    expect(mocks.dispatchWorkroom).not.toHaveBeenCalled();
+    expect(mocks.createIssue).not.toHaveBeenCalled();
+    expect(mocks.updateMany.mock.lastCall?.[0].data.workspaceState.prDelivery.followThrough.attentionKey)
+      .toBe("follow-through:repair-dispatch-interrupted:sha1");
   });
 
   it("checks for reservations while holding the row lock before saving a stale exhaustion decision", async () => {

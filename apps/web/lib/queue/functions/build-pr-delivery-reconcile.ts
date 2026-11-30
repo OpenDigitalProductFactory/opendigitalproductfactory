@@ -193,11 +193,18 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     // Serialize projection with both reservation and runtime acceptance, not
     // just an earlier read of the process-local supervisor. A reservation does
     // not change updatedAt, so the ordinary revision CAS alone cannot see it.
-    const saveDelivery = (args: import("@dpf/db").Prisma.WorkroomUpdateManyArgs) => {
+    const saveDelivery = (args: import("@dpf/db").Prisma.WorkroomUpdateManyArgs, provider?: GithubPrObservation) => {
       if (!capsule.headSha || !isEligiblePrCustodyRoom(capsule)) return prisma.workroom.updateMany(args);
       const headSha = capsule.headSha;
       return prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${capsule.id} FOR UPDATE`;
+        // Verified closeout or a different exact head invalidates startup
+        // authority. Commit a distinct revision under the same lock.
+        if (provider?.number === prNumber && provider.url === prUrl && provider.headSha
+          && (provider.state !== "OPEN" || provider.merged || provider.headSha !== headSha)) {
+          return tx.workroom.updateMany({ ...args,
+            data: { ...args.data, updatedAt: new Date(Math.max(Date.now(), +capsule.updatedAt + 1)) } });
+        }
         for (const phase of ["initial", "startup-retry"] as const) {
           const progress = await readRepairReservationProgress(tx, { roomId: capsule.id, headSha, phase, prNumber, prUrl });
           if (progress === "in-flight" && !await readAcceptedRepairDispatch(
@@ -309,7 +316,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
           data: { headSha: observation.headSha,
             workspaceState: writeBuildPrDeliveryState(capsule.workspaceState, intentCarried) as unknown as import("@dpf/db").Prisma.InputJsonValue },
-        });
+        }, observation);
         if (saved.count === 0) compareAndSwapLost += 1;
         continue;
       }
@@ -327,7 +334,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               lastObservedAt: new Date().toISOString(),
             }) as unknown as import("@dpf/db").Prisma.InputJsonValue,
           },
-        });
+        }, observation);
         if (looked.count === 0) compareAndSwapLost += 1;
         continue;
       }
@@ -359,6 +366,20 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           readiness = projectBuildPrDeliveryReadiness(state, observation);
         }
       }
+      if (prCustodyEligible && capsule.headSha && observation.headSha
+        && observation.headSha !== capsule.headSha && observation.number === prNumber && observation.url === prUrl
+        && observation.state === "OPEN" && !observation.merged
+        && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
+          || (readiness.kind === "armed" && readiness.checksFailing))) {
+        // Project the new source before a repair judgment can consume its
+        // only dispatch slot using the old head's authorization snapshot.
+        const saved = await saveDelivery({
+          where: { id: capsule.id, updatedAt: capsule.updatedAt, workspaceState: { equals: capsule.workspaceState as import("@dpf/db").Prisma.InputJsonValue } },
+          data: { headSha: observation.headSha },
+        }, observation);
+        if (saved.count === 0) compareAndSwapLost += 1;
+        continue;
+      }
       const closeoutPlan = planPrTerminalCloseout({ capsule, observation });
       const prOnlyCloseout = closeoutPlan.kind === "close" && closeoutPlan.outcome === "undelivered";
       const accountableOwnerPrincipalId =
@@ -377,59 +398,55 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const observedHead = observation.headSha;
       const follow = state.followThrough;
       let storedStartupRetry: PrRepairDispatchResult | null = null;
-      let interruptedInitial = false;
+      let interruptedDispatch = false;
       const legacyOrPending = follow.hold === "awaiting-person" && follow.judgedHeadSha === observedHead
         && [`follow-through:repair-propose:${observedHead}`, `follow-through:repair-startup-retry-pending:${observedHead}`].includes(follow.attentionKey ?? "");
+      const initialUnprojected = follow.judgedHeadSha !== observedHead
+        || follow.attentionKey === `follow-through:repair-identity-unavailable:${observedHead}`;
       if (prCustodyEligible && observation.state === "OPEN" && !observation.merged
         && observation.number === prNumber && observation.url === prUrl && observedHead && capsule.headSha === observedHead
-        && (legacyOrPending || follow.judgedHeadSha !== observedHead)) {
-        // Read acceptance first, even in a now-quiet room. A committed repair
-        // is evidence to project, not authority to touch the worker again.
-        const acceptedRetry = await readAcceptedRepairDispatch(
-          prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("startup-retry", observedHead),
+        && (legacyOrPending || initialUnprojected)) {
+        // A committed repair is evidence even in a now-quiet room. Project
+        // its canonical receipt once without relying on best-effort notes.
+        const readAccepted = (phase: "initial" | "startup-retry") => readAcceptedRepairDispatch(
+          prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId(phase, observedHead),
         );
-        if (acceptedRetry) {
+        const accepted = await readAccepted("startup-retry") || (initialUnprojected && await readAccepted("initial"));
+        if (accepted) {
           state = { ...state, followThrough: {
             ...follow, hold: "repairing", judgedHeadSha: observedHead, attentionKey: null,
             attempts: decideAutonomousRecovery({ failureClass: "post-push-ci-failure", state: follow.attempts }).state,
           } };
         } else {
-          const retryProgress = await readRepairReservationProgress(prisma, {
-            roomId: capsule.id, headSha: observedHead, phase: "startup-retry", prNumber, prUrl,
+          const readProgress = (phase: "initial" | "startup-retry") => readRepairReservationProgress(prisma, {
+            roomId: capsule.id, headSha: observedHead, phase, prNumber, prUrl,
           });
+          const retryProgress = await readProgress("startup-retry");
           if (retryProgress === "in-flight") continue;
           if (retryProgress !== "none") {
-            if (await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId,
-              repairDispatchCommandId("startup-retry", observedHead))) continue;
-            storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed"
-              : retryProgress === "interrupted" ? "repair-dispatch-interrupted" : "repair-startup-unavailable";
-            state = { ...state, followThrough: { ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
-              attentionKey: `follow-through:repair-startup-retry-pending:${observedHead}` } };
-          }
-        }
-        if (!acceptedRetry && !storedStartupRetry && actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
-          && follow.attentionKey !== `follow-through:repair-startup-retry-pending:${observedHead}`) {
-          const proof = await readRepairStartupProof(prisma, { roomId: capsule.id, capsuleId: capsule.capsuleId,
-            headSha: observedHead, prNumber, prUrl });
-          if (proof === "unsafe" && await readRepairReservationProgress(prisma,
-            { roomId: capsule.id, headSha: observedHead, phase: "startup-retry", prNumber, prUrl }) === "in-flight") continue;
-          const recoverAcceptedInitial = proof === "unsafe" && follow.judgedHeadSha !== observedHead
-            && await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId, repairDispatchCommandId("initial", observedHead));
-          if (!recoverAcceptedInitial && proof !== "proven" && follow.judgedHeadSha !== observedHead) {
-            const initialProgress = await readRepairReservationProgress(prisma, {
-              roomId: capsule.id, headSha: observedHead, phase: "initial", prNumber, prUrl,
-            });
-            if (initialProgress === "in-flight") continue;
-            if (initialProgress === "interrupted") {
-              if (await readAcceptedRepairDispatch(prisma, capsule.id, capsule.capsuleId,
-                repairDispatchCommandId("initial", observedHead))) continue;
-              interruptedInitial = true;
+            if (await readAccepted("startup-retry")) continue;
+            interruptedDispatch = retryProgress === "interrupted";
+            if (!interruptedDispatch) {
+              storedStartupRetry = retryProgress === "authority-changed" ? "repair-authority-changed" : "repair-startup-unavailable";
+              state = { ...state, followThrough: { ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+                attentionKey: `follow-through:repair-startup-retry-pending:${observedHead}` } };
             }
+          } else {
+            if (initialUnprojected) {
+              const initialProgress = await readProgress("initial");
+              if (initialProgress === "in-flight") continue;
+              if (await readAccepted("initial")) continue;
+              interruptedDispatch = initialProgress === "interrupted";
+            }
+            const proof = !interruptedDispatch && actuationAllowed && mode === "enforce" && repairAuthority === "dispatch"
+              && follow.attentionKey !== `follow-through:repair-startup-retry-pending:${observedHead}`
+              ? await readRepairStartupProof(prisma, { roomId: capsule.id, capsuleId: capsule.capsuleId, headSha: observedHead, prNumber, prUrl }) : "none";
+            if (proof === "unsafe" && await readProgress("startup-retry") === "in-flight") continue;
+            if (proof !== "none") state = { ...state, followThrough: {
+              ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
+              attentionKey: `follow-through:${proof === "proven" ? "repair-startup-retry-pending" : "repair-propose"}:${observedHead}`,
+            } };
           }
-          if (proof !== "none" && !recoverAcceptedInitial && !interruptedInitial) state = { ...state, followThrough: {
-            ...follow, hold: "awaiting-person", judgedHeadSha: observedHead,
-            attentionKey: `follow-through:${proof === "proven" ? "repair-startup-retry-pending" : "repair-propose"}:${observedHead}`,
-          } };
         }
       }
       const outcome = await executeBuildPrDeliveryAction({
@@ -510,7 +527,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
             ? {
                 dispatchRepair: async (packet: PrRepairPacket) => {
                   if (packet.startupRetry && storedStartupRetry) return storedStartupRetry;
-                  if (!packet.startupRetry && interruptedInitial) return "repair-dispatch-interrupted" as const;
+                  if (interruptedDispatch) return "repair-dispatch-interrupted" as const;
                   const { dispatchWorkroomPrCiRepair } = await import("@/lib/build/pr-ci-repair");
                   return dispatchWorkroomPrCiRepair({
                     capsuleId: capsule.capsuleId,
@@ -531,6 +548,15 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
               }
             : {}),
       });
+      if (interruptedDispatch && outcome.state.lastError !== "repair-dispatch-interrupted") {
+        // Settled runtime facts are visible even when posture only permits
+        // observation. The existing mayRoute boundary still governs notice.
+        const reason = "repair-dispatch-interrupted";
+        const followThrough = { ...outcome.state.followThrough, hold: "awaiting-person" as const,
+          judgedHeadSha: observedHead, attentionKey: `follow-through:${reason}:${observedHead}` };
+        outcome.state = { ...outcome.state, lastError: reason, followThrough };
+        outcome.followThrough = { kind: "attention", reason, target: "platform-operator", headSha: observedHead, followThrough };
+      }
       if (outcome.state.lastError === "repair-dispatch-in-flight") continue;
       if (outcome.actuated) actuated += 1;
 
@@ -599,7 +625,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
           // Never erase a room's recorded head on an observation that lacked one.
           ...(outcome.state.lastObservedHeadSha ? { headSha: outcome.state.lastObservedHeadSha } : {}),
         },
-      });
+      }, observation);
       if (saved.count === 0) {
         compareAndSwapLost += 1;
         continue;
