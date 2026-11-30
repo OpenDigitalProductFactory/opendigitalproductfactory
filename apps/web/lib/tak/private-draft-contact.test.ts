@@ -31,3 +31,31 @@ it("requires the directory record to remain active in a currently authorized acc
   expect(await loadPrivateDraftContact(actor, "contact-1")).toBeNull();
   expect(findFirst.mock.calls[0][0].where.account.accountId).toEqual({ in: ["account-1"] });
 });
+
+it("restores a tokenized private reply only while contact authority remains current", async () => {
+  const { createRoutedInferenceScreen } = await import("@/lib/inference/data-screening/routed-screening");
+  const { composePrivateContactDraft } = await import("./private-draft-contact");
+  const routed = await import("@/lib/inference/routed-inference");
+  const route = vi.spyOn(routed, "routeAndCall").mockImplementation(async (messages, systemPrompt, sensitivity, options) => {
+    const projected = createRoutedInferenceScreen({
+      messages, systemPrompt, taskType: "draft", routeContext: { sensitivity: "internal" },
+      responseRehydration: options?.responseRehydration,
+    });
+    expect(JSON.stringify(projected.screenInput.messages)).not.toContain("synthetic@example.com");
+    return {
+      content: String(projected.screenInput.messages[1].content),
+      rehydrationHandle: projected.rehydrationHandle,
+      routeDecision: { inferenceDataScreenReceipt: projected.screen.receipt },
+    } as Awaited<ReturnType<typeof routed.routeAndCall>>;
+  });
+  try {
+    findFirst.mockResolvedValue({ id: "contact-1", email: "synthetic@example.com" });
+    const allowed = { ...actor, sensitivityClearance: ["public", "internal", "confidential", "restricted"] } as EffectiveAuthContext;
+    expect(await composePrivateContactDraft("contact-1", "Draft a greeting", async () => allowed)).toBe("synthetic@example.com");
+    const revoked = { ...allowed, accountScope: { ...allowed.accountScope, contactIds: [] } };
+    const resolve = vi.fn().mockResolvedValueOnce(allowed).mockResolvedValueOnce(revoked);
+    expect(await composePrivateContactDraft("contact-1", "Draft a greeting", resolve)).toBeNull();
+  } finally {
+    route.mockRestore();
+  }
+});
