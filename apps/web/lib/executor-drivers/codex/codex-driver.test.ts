@@ -2,6 +2,10 @@
 // command line and one app-server session, called by the Workroom runtime,
 // Build Studio dispatch, Ideate and inference routing.
 
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetProviderBearerToken = vi.fn();
@@ -15,6 +19,7 @@ vi.mock("@/lib/ai-provider-routes", () => ({ providerSetupLocation: (id: string)
 import { codexAuthJson, resolveCodexAuth } from "./auth";
 import { CODEX_INFERENCE_ONLY_ARGS, codexExecArgs } from "./exec";
 import { createCodexDriver } from "./index";
+import { CODEX_SESSION_SCRIPT } from "./session";
 import type { RuntimeEvent } from "../types";
 import type { RuntimeLaunch, RuntimeProcess } from "@/lib/workroom-runtime/sandbox-launcher";
 
@@ -97,6 +102,50 @@ describe("codexExecArgs: one command line for every `codex exec` caller", () => 
         ...CODEX_INFERENCE_ONLY_ARGS, "--skip-git-repo-check", "-i", "/a.png", "-m", "gpt-5.5"]);
     expect(codexExecArgs({ sandbox: "bypass", fileCredentialStore: true }))
       .toEqual(["exec", "-c", 'cli_auth_credentials_store="file"', "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"]);
+  });
+});
+
+describe("the supervised Codex launcher shell", () => {
+  function runLauncher(homeSetupExit: number) {
+    const fixture = mkdtempSync(join(tmpdir(), "dpf-codex-launch-"));
+    try {
+      writeFileSync(join(fixture, "codex"), '#!/bin/sh\nprintf "codex:%s\\n" "$@"\n', { mode: 0o700 });
+      // The real launcher uses sh -c. Stub only filesystem setup and the CLI
+      // executable, so neither a provider nor real credentials are reachable.
+      const prepare = 'mkdir() { test "$#" -eq 2 && test "$1" = -p && test "$2" = "$CODEX_HOME" || return 91; printf "prepare\\n"; return "$SETUP_EXIT"; }';
+      const result = spawnSync("sh", ["-c", `${prepare}\n${CODEX_SESSION_SCRIPT}`], {
+        cwd: fixture,
+        env: {
+          NODE_ENV: "test",
+          PATH: [fixture, process.env.PATH].filter(Boolean).join(delimiter),
+          CODEX_HOME: join(fixture, "synthetic-home"),
+          DPF_MCP_URL: "https://example.invalid/api/mcp/v1",
+          SETUP_EXIT: String(homeSetupExit),
+        },
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      if (result.error) throw result.error;
+      return { status: result.status, lines: result.stdout.trim().split("\n").filter(Boolean) };
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  }
+
+  it("prepares the scoped home before executing the one stdio app-server command", () => {
+    const result = runLauncher(0);
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual([
+      "prepare",
+      "codex:-c", "codex:cli_auth_credentials_store=ephemeral",
+      "codex:-c", 'codex:mcp_servers.dpf.url="https://example.invalid/api/mcp/v1"',
+      "codex:-c", 'codex:mcp_servers.dpf.bearer_token_env_var="DPF_MCP_TOKEN"',
+      "codex:app-server", "codex:--stdio",
+    ]);
+  });
+
+  it("does not execute Codex if preparing its scoped home fails", () => {
+    expect(runLauncher(37)).toEqual({ status: 37, lines: ["prepare"] });
   });
 });
 
