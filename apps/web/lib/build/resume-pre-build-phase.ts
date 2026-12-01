@@ -931,18 +931,19 @@ export async function resumePreBuildPhase(params: {
               buildPlan: build.buildPlan,
             });
             if (regeneration.due) {
-              const marker = await prisma.buildActivity.create({ data: {
-                buildId,
-                tool: PLAN_TRACEABILITY_REGENERATION_TOOL,
-                summary: "Regenerating the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
-              } });
               const { dispatchPlanForApprovedBuild } = await import("@/lib/build/plan-on-approval");
               const regenerated = await dispatchPlanForApprovedBuild({ buildId, userId, forceRegenerate: true });
+              // BI-D95E97B1: the one-shot is spent only by an operation that may have
+              // reached a provider. A proven whole-operation hold writes nothing, so
+              // nothing has to be released (and no release can fail silently).
               if (regenerated.kind === "routing-blocked") {
-                // BI-D95E97B1: a proven non-dispatch must not spend the one regeneration.
-                await prisma.buildActivity.delete({ where: { id: marker.id } }).catch(() => undefined);
                 return { kind: "skipped", phase, reason: `plan regeneration held before any provider call: ${regenerated.reason}` };
               }
+              await prisma.buildActivity.create({ data: {
+                buildId,
+                tool: PLAN_TRACEABILITY_REGENERATION_TOOL,
+                summary: "Regenerated the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
+              } });
               return { kind: "resumed", phase, via: "dispatchPlanForApprovedBuild:traceability", detail: regenerated.kind };
             }
             return { kind: "skipped", phase, reason: `plan → build ${outcome.kind}: ${outcome.reason}` };

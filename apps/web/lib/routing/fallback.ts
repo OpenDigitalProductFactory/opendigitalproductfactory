@@ -44,7 +44,7 @@ import {
 } from "@/lib/inference/provider-reconciliation";
 import {
   assertInferenceDispatchScreen,
-  isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals,
+  isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals, PROJECTION_ROUTE_REFUSAL,
   requiresInferenceDispatchScreen,
 } from "./inference-dispatch-guard";
 import {
@@ -331,7 +331,7 @@ export async function callWithFallbackChain(
     }
 
     const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter);
-    if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal }); continue; } // BI-D95E97B1: the attempt's real transport
+    if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
     const releaseAccount = reserveProviderAccount(entry);
     try {
       // A retry or fallback can happen well after routing. Re-screen the actual

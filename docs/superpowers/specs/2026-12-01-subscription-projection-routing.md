@@ -115,9 +115,14 @@ route", bucketed as `projection-route`. The dispatch guard applies the same
 account test to every fallback candidate, and the fallback chain checks the
 execution plan each attempt will actually use, so neither a fallback nor a
 recipe that swaps in an HTTP adapter can carry the payload. When that check
-refuses every entry, no provider call started, and the chain raises the same
-typed `projection-route` refusal marked not dispatched. Local endpoints remain eligible; restricted and residency floors are
-unchanged.
+refuses every entry (recorded by a guard-only attempt code, never inferred
+from error text), no provider call started, and the chain raises the same
+typed `projection-route` refusal marked not dispatched. A plan operation that
+reached a provider on any earlier attempt or round is never reported as a
+whole-operation hold, and the one-shot traceability regeneration is recorded
+only after an operation that may have dispatched. Restricted and residency floors are unchanged; with the platform local-only
+switch on, a projected request is held (cloud is excluded by residency, local
+cannot carry a projection).
 
 ### Held work is a typed, non-dispatched refusal
 
@@ -138,14 +143,21 @@ The screen's reason and the capacity outcome stay separate: the reason says
 why the work could not leave; the routing summary says what could have served
 it.
 
-### Residual boundary (not changed here)
+### Local endpoints and residual boundaries
 
-Local eligibility is decided by provider id (`local`, `ollama`), exactly as the
-existing local-only clamp already decides it. An installation that points one
-of those ids at a remote URL sends raw local-only payloads there today; a
-tokenized projection carries strictly less. Verifying that a "local" endpoint
-resolves to the installation's own runtime is a separate residency repair for
-all local-only work, not part of this change.
+A tokenized projection is never sent to an endpoint labelled `local` or
+`ollama`. Locality is still decided by provider id, which cannot prove an
+on-box destination: a remote URL configured under one of those ids would
+otherwise turn a request that used to be refused into a remote dispatch.
+Work that cannot leave keeps its existing untokenized local-only path, whose
+reliance on provider id is a pre-existing residency gap tracked separately.
+
+Plan calls for a Build carry the owner's fixed funding guidance line, which
+the provider adapter appends after screening for every routed plan attempt
+today. It is the same text regardless of payload, and it already leaves the
+installation on every plan that was not clamped to local; this change does
+not add a new class of data to it. Screening adapter-time additions is a
+separate repair.
 
 ### Unchanged
 
@@ -163,7 +175,7 @@ all local-only work, not part of this change.
 | AC-2 | Same file: missing room, archived room, ownerless room, unbound span outside the covered path and restricted content stay local-only and surface a typed non-dispatched refusal. |
 | AC-3 | Same file and `apps/web/lib/routing/tokenized-projection-route.test.ts`: tokenized work never selects or falls back to a direct-API or API-key account; with no subscription route it is held. |
 | AC-4 | Held work never reaches `callProvider` and is classified `routing-blocked`, not a capacity wait. |
-| AC-5 | Local-only switch, restricted denial and capability floors still exclude; tier stays a preference. |
+| AC-5 | Local-only switch, restricted denial and capability floors still exclude (a projected review under the switch is held, never dispatched); tier stays a preference. |
 | AC-6 | `embedding.ts` unchanged; its tests pass unmodified. |
 | AC-7 | `apps/web/lib/build/plan-on-approval-projection.test.ts`: plan generation passes the Build Workroom's binding through the same helper; the coding path is shown not to use the screened route. |
 | AC-8 | After deployment, a matched-window comparison of local-only screen outcomes against the prior baseline, with no causal savings claimed from unmatched traces. |

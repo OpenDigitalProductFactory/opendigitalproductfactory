@@ -83,6 +83,16 @@ describe("plan entry projection and typed hold (BI-D95E97B1)", () => {
     expect(mocks.routeAndCall.mock.calls[0]?.[3]).not.toHaveProperty("responseRehydration");
   });
 
+  it("does not report a hold as a non-dispatch once an earlier attempt reached a provider", async () => {
+    mocks.ceiling.mockResolvedValue("public");
+    mocks.routeAndCall.mockReset()
+      .mockResolvedValueOnce({ content: "not json", providerId: "anthropic-sub" })
+      .mockRejectedValueOnce(held());
+    const outcome = await dispatchPlanForApprovedBuild({ buildId: "FB-SYNTHETIC", userId: "user-synthetic" });
+    expect(mocks.routeAndCall).toHaveBeenCalledTimes(2);
+    expect(outcome).toMatchObject({ kind: "dispatched-failure" });
+  });
+
   it("keeps an untyped provider failure as a dispatched failure", async () => {
     mocks.ceiling.mockResolvedValue("public");
     mocks.routeAndCall.mockRejectedValue(new Error("synthetic provider failure"));

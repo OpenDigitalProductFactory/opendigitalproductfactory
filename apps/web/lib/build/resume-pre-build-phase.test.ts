@@ -14,7 +14,6 @@ const autoResolveDecomposeMock = vi.fn();
 const buildActivityFindManyMock = vi.fn();
 const backlogItemActivityFindFirstMock = vi.fn();
 const buildActivityCreateMock = vi.fn();
-const buildActivityDeleteMock = vi.fn();
 const decideRegenerationMock = vi.fn();
 vi.mock("@/lib/build/plan-traceability-regeneration", () => ({
   PLAN_TRACEABILITY_REGENERATION_TOOL: "plan-coverage:regenerated",
@@ -28,7 +27,6 @@ vi.mock("@dpf/db", () => ({
     buildActivity: {
       findMany: (...args: unknown[]) => buildActivityFindManyMock(...args),
       create: (...args: unknown[]) => buildActivityCreateMock(...args),
-      delete: (...args: unknown[]) => buildActivityDeleteMock(...args),
     },
     backlogItemActivity: { findFirst: (...args: unknown[]) => backlogItemActivityFindFirstMock(...args) },
     // abandonStrandedPreBuild wraps its work in a $transaction; run the callback
@@ -191,12 +189,11 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     });
     performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
     decideRegenerationMock.mockResolvedValue({ due: true });
-    buildActivityCreateMock.mockResolvedValue({ id: "marker-1" });
-    buildActivityDeleteMock.mockReset().mockResolvedValue({});
     dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
       eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
     const out = await resumePreBuildPhase({ buildId: "FB-TRACE-HOLD", phase: "plan", userId: "uT" });
-    expect(buildActivityDeleteMock).toHaveBeenCalledWith({ where: { id: "marker-1" } });
+    // The one-shot marker is written only after an operation that may have dispatched.
+    expect(buildActivityCreateMock).not.toHaveBeenCalled();
     expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("held before any provider call") });
   });
 

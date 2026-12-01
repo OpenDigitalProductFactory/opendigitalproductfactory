@@ -183,13 +183,18 @@ export function tokenizedAttemptRefusal(
  * BI-D95E97B1: when every chain entry was refused by the projection transport
  * check, no provider call started; report the typed hold, not a provider failure.
  */
+/** Attempt code recorded only by the pre-attempt transport guard; no provider error uses it. */
+export const PROJECTION_ROUTE_REFUSAL = "projection-route-refused-before-attempt";
+
 export function throwIfOnlyProjectionRefusals(
   decision: GuardedDecision & { taskType: string },
-  attempts: ReadonlyArray<{ endpointId: string; error: string }>,
+  attempts: ReadonlyArray<{ endpointId: string; error: string; code?: string }>,
   chainLength: number,
 ): void {
+  // Each guard refusal `continue`s before any adapter call and records exactly
+  // one attempt; any adapter invocation records a provider code instead.
   if (chainLength === 0 || attempts.length !== chainLength
-    || !attempts.every((attempt) => attempt.error === TOKENIZED_PROJECTION_ROUTE_EXCLUSION)) return;
+    || !attempts.every((attempt) => attempt.code === PROJECTION_ROUTE_REFUSAL)) return;
   const error = new NoEligibleEndpointsError(decision.taskType, TOKENIZED_PROJECTION_ROUTE_EXCLUSION, chainLength, undefined, undefined,
     routingEligibilitySummary(decision.sensitivity, "unknown", chainLength,
       attempts.map((attempt) => `${attempt.endpointId}: ${attempt.error}`), decision.inferenceDataScreenReceipt?.maskAttemptReason));

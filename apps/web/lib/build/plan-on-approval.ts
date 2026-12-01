@@ -239,6 +239,10 @@ export async function generateNormalizedPlan(args: {
    *  tokenize protected values for a subscription route; plan output is never
    *  restored. Absent, or resolving to undefined, leaves routing unchanged. */
   resolveProjection?: () => Promise<import("@/lib/govern/data/rehydration-token-vault").RehydrationRouteBinding | undefined>;
+  /** Called once any routed attempt may have reached a provider (a response, or a
+   *  failure not proven pre-dispatch), so the caller never reports a later
+   *  pre-dispatch hold as if the whole operation had not dispatched. */
+  onDispatched?: () => void;
   log: (summary: string) => Promise<void>;
 }): Promise<{ plan: { fileStructure?: unknown[]; tasks?: unknown[] } } | { error: string }> {
   const { routeAndCall } = await import("@/lib/inference/routed-inference");
@@ -293,6 +297,7 @@ export async function generateNormalizedPlan(args: {
         ...(denial ? { deniedProviders: denial } : {}),
       },
     );
+    args.onDispatched?.();
     planObj = parsePlanJson(response.content);
     if (!planObj) {
       await args.log(
@@ -375,6 +380,10 @@ async function dispatchPlanForApprovedBuildInner(params: {
 
   const log = (summary: string) =>
     logBuildActivity(buildId, "plan_dispatch", summary);
+  // BI-D95E97B1: once any generation reached a provider, a later pre-dispatch
+  // hold is not a whole-operation non-dispatch.
+  let providerReached = false;
+  const onDispatched = () => { providerReached = true; };
 
   try {
     // 1. Fetch build state.
@@ -508,6 +517,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
       modelTier: planModelTier,
       sensitivity: planRouteSensitivity,
       resolveProjection,
+      onDispatched,
       log,
     });
     if ("error" in gen) {
@@ -555,6 +565,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
         modelTier: planModelTier,
         sensitivity: planRouteSensitivity,
         resolveProjection,
+        onDispatched,
         log,
       });
       if ("error" in revised) {
@@ -642,7 +653,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
     }
     const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
     const { NoEligibleEndpointsError } = await import("@/lib/routing/inference-error");
-    if (err instanceof NoEligibleEndpointsError && err.providerDispatch === "not-started") {
+    if (!providerReached && err instanceof NoEligibleEndpointsError && err.providerDispatch === "not-started") {
       const { readRoutingEligibility } = await import("@/lib/inference/routing-exclusion-buckets");
       const eligibility = readRoutingEligibility(err.eligibility);
       if (eligibility) {

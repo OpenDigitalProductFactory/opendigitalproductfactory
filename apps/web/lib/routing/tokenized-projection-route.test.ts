@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { makeContract, makeEndpoint } from "./__fixtures__/pipeline-v2-fixtures";
 import { getExclusionReasonV2 } from "./pipeline-v2";
-import { isEligibleForScreenedDispatch } from "./inference-dispatch-guard";
+import { isEligibleForScreenedDispatch, PROJECTION_ROUTE_REFUSAL, throwIfOnlyProjectionRefusals } from "./inference-dispatch-guard";
 import { isTokenizedProjectionAdapterAllowed, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
 import { bucketExclusionReason, readRoutingEligibility, routingEligibilitySummary } from "@/lib/inference/routing-exclusion-buckets";
 
@@ -19,7 +19,8 @@ describe("tokenized projection route floor", () => {
     expect(getExclusionReasonV2(apiKeyCli, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
     expect(getExclusionReasonV2(subscription, projected)).toBeNull();
     expect(getExclusionReasonV2(chatgptHttp, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
-    expect(getExclusionReasonV2(local, projected)).toBeNull();
+    // Locality is decided by provider id, which cannot prove an on-box destination.
+    expect(getExclusionReasonV2(local, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
     expect(getExclusionReasonV2(directApi, makeContract())).toBeNull();
   });
 
@@ -33,7 +34,7 @@ describe("tokenized projection route floor", () => {
     expect(isEligibleForScreenedDispatch(decision, candidate("anthropic", "direct-api", "api_key"))).toBe(false);
     expect(isEligibleForScreenedDispatch(decision, candidate("codex", "subscription-cli", "api_key"))).toBe(false);
     expect(isEligibleForScreenedDispatch(decision, candidate("anthropic-sub", "subscription-cli", "oauth2_authorization_code"))).toBe(true);
-    expect(isEligibleForScreenedDispatch(decision, candidate("local"))).toBe(true);
+    expect(isEligibleForScreenedDispatch(decision, candidate("local"))).toBe(false);
     const untransformed = { ...decision, inferenceDataScreenReceipt: receipt("none") };
     expect(isEligibleForScreenedDispatch(untransformed, candidate("anthropic", "direct-api", "api_key"))).toBe(true);
   });
@@ -45,7 +46,18 @@ describe("tokenized projection route floor", () => {
     expect(isTokenizedProjectionAdapterAllowed("chatgpt", "responses")).toBe(false);
     expect(isTokenizedProjectionAdapterAllowed("codex", { kind: "codex-cli", authMode: "api-key" })).toBe(false);
     expect(isTokenizedProjectionAdapterAllowed("anthropic-sub", undefined)).toBe(false);
-    expect(isTokenizedProjectionAdapterAllowed("local", "chat")).toBe(true);
+    expect(isTokenizedProjectionAdapterAllowed("local", "chat")).toBe(false);
+    expect(isTokenizedProjectionAdapterAllowed("chatgpt", "codex-cli")).toBe(false);
+  });
+
+  it("attests a chain non-dispatch only from guard-recorded codes, never from error text", () => {
+    const decision = { taskType: "build-review", sensitivity: "internal" as const, policyRulesApplied: [],
+      inferenceDataScreenReceipt: { transformation: "tokenized", maskAttemptReason: undefined } as never };
+    const refused = { endpointId: "sub", error: TOKENIZED_PROJECTION_ROUTE_EXCLUSION, code: PROJECTION_ROUTE_REFUSAL };
+    expect(() => throwIfOnlyProjectionRefusals(decision, [refused], 1)).toThrow(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
+    // Same text from an adapter failure (no guard code) is not proof of non-dispatch.
+    expect(() => throwIfOnlyProjectionRefusals(decision, [{ endpointId: "sub", error: TOKENIZED_PROJECTION_ROUTE_EXCLUSION, code: "provider_error" }], 1)).not.toThrow();
+    expect(() => throwIfOnlyProjectionRefusals(decision, [refused, { endpointId: "b", error: "boom" }], 2)).not.toThrow();
   });
 
   it("names the hold and keeps only a bounded screen reason", () => {

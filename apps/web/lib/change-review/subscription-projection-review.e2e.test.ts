@@ -267,10 +267,13 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     expect(isSemanticReviewCapacityReason(result.inconclusiveReason)).toBe(false);
   });
 
-  it("AC-5: the explicit local-only switch still keeps a projected review local", async () => {
+  it("AC-5: the explicit local-only switch still wins: a projected review never leaves and is held", async () => {
     mocks.getLocalOnlyInference.mockResolvedValue(true);
     mocks.loadEndpointManifests.mockResolvedValue([subscription(), directApi(), local()]);
-    await dispatchRoutedSemanticReview(PROMPT, { ...context }, undefined, noCraft, routeFor(PUBLIC_ROOM));
-    expect(mocks.callProvider.mock.calls.map(call => call[0])).toEqual(["local"]);
+    const result = await dispatchRoutedSemanticReview(PROMPT, { ...context }, undefined, noCraft, routeFor(PUBLIC_ROOM));
+    // Cloud is excluded by residency; the id-labelled local endpoint cannot carry a projection.
+    expect(mocks.callProvider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ decision: "inconclusive", inconclusiveReason: "review-endpoint-ineligible",
+      routingEligibility: [expect.objectContaining({ residencyPolicy: "local_only" })] });
   });
 });
