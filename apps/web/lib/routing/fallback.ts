@@ -330,8 +330,7 @@ export async function callWithFallbackChain(
       continue;
     }
 
-    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter);
-    if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
+    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
     const releaseAccount = reserveProviderAccount(entry);
     try {
       // A retry or fallback can happen well after routing. Re-screen the actual
