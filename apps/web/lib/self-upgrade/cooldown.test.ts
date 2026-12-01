@@ -14,11 +14,6 @@ vi.mock("@dpf/db", () => ({
     quiescenceRun: { findUnique: mocks.findDrain },
   },
 }));
-vi.mock("./quiescence", () => ({
-  getQuiescenceConfig: mocks.readQuiescence,
-  invalidateQuiescenceCache: vi.fn(),
-}));
-
 import { isInCooldown, DEFAULT_COOLDOWN_MINUTES, claimConfirmedDeadlineRetry, PRE_SWAP_DEADLINE_REASON } from "./cooldown";
 import { currentUpgradeConfirmationMatches, readyToSwapBudgetMs } from "./ready-to-swap-window";
 
@@ -84,7 +79,7 @@ describe("confirmed pre-swap deadline retry", () => {
   it("claims one exact freshly confirmed longer run without clearing automatic backoff", async () => {
     setup();
     expect(currentUpgradeConfirmationMatches(current.confirmedReadyToSwapMaxMs)).toBe(true);
-    expect(await claimConfirmedDeadlineRetry(current.runId, NOW)).toBe(true);
+    expect(await claimConfirmedDeadlineRetry(current.runId, NOW, mocks.readQuiescence)).toBe(true);
     expect(mocks.config.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ value: { equals: value } }),
       data: { value: { ...value, retryRunId: current.runId } },
@@ -106,12 +101,12 @@ describe("confirmed pre-swap deadline retry", () => {
     ["exception already used", { cooldown: { retryRunId: "SUR-OTHER" } }],
   ] as const)("keeps backoff after %s", async (_label, patch) => {
     setup(patch);
-    expect(await claimConfirmedDeadlineRetry(current.runId, NOW)).toBe(false);
+    expect(await claimConfirmedDeadlineRetry(current.runId, NOW, mocks.readQuiescence)).toBe(false);
     expect(mocks.config.updateMany).not.toHaveBeenCalled();
   });
 
   it("does not proceed when another attempt wins the atomic claim", async () => {
     setup({ compareAndSetCount: 0 });
-    expect(await claimConfirmedDeadlineRetry(current.runId, NOW)).toBe(false);
+    expect(await claimConfirmedDeadlineRetry(current.runId, NOW, mocks.readQuiescence)).toBe(false);
   });
 });

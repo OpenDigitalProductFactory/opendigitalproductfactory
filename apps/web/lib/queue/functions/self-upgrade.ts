@@ -37,7 +37,7 @@ import {
   DEFAULT_COOLDOWN_MINUTES,
 } from "@/lib/self-upgrade/cooldown";
 import { emitUpgradeEvent } from "@/lib/self-upgrade/notifications";
-import { startQuiescence, type QuiescenceOutcome } from "@/lib/self-upgrade/quiescence";
+import { getQuiescenceConfig, invalidateQuiescenceCache, startQuiescence, type QuiescenceOutcome } from "@/lib/self-upgrade/quiescence";
 import { DEFAULT_DRAIN_WAIT_BUDGET_MS } from "@/lib/self-upgrade/drain-wait";
 import { finishSelfUpgrade, type SelfUpgradeSwapContext } from "./self-upgrade-swap";
 import { runSelfUpgradeInSteps, type SelfUpgradeBegin, type SelfUpgradePhases } from "./self-upgrade-steps";
@@ -148,7 +148,10 @@ export async function beginSelfUpgrade(params: SelfUpgradeRunEventData): Promise
   if (!params.dryRun && !params.force) {
     const cooldownUntil = await getCooldownUntil();
     if (isInCooldown(cooldownUntil, now)
-      && (params.scheduled || !ownedRunId || !await claimConfirmedDeadlineRetry(ownedRunId, now))) {
+      && (params.scheduled || !ownedRunId || !await claimConfirmedDeadlineRetry(ownedRunId, now, () => {
+        invalidateQuiescenceCache();
+        return getQuiescenceConfig();
+      }))) {
       const cooldownIso = cooldownUntil?.toISOString() ?? null;
       return await skipAttempt(
         "cooldown",

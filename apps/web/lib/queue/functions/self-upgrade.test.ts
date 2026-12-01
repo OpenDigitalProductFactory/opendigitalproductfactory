@@ -1318,7 +1318,7 @@ describe("cooldown backoff", () => {
     mocks.getCooldownUntil.mockResolvedValue(new Date(Date.now() + 20 * 60 * 1000));
     mocks.claimConfirmedDeadlineRetry.mockResolvedValueOnce(confirmed);
     const result = await runSelfUpgrade({ runId: "SUR-COOL", triggeredBy: "manual:operator" });
-    expect(mocks.claimConfirmedDeadlineRetry).toHaveBeenCalledWith("SUR-COOL", expect.any(Date));
+    expect(mocks.claimConfirmedDeadlineRetry).toHaveBeenCalledWith("SUR-COOL", expect.any(Date), expect.any(Function));
     if (confirmed) expect(mocks.recordCheckedAt).toHaveBeenCalled();
     else expect(result).toMatchObject({ skipped: true, reason: "cooldown" });
   });

@@ -51,7 +51,11 @@ export async function getCooldownUntil(): Promise<Date | null> {
 
 /** Spend only the backoff exception, not approval to drain or swap. The
  * worker already owns this persisted request and still runs every other gate. */
-export async function claimConfirmedDeadlineRetry(runId: string, now: Date): Promise<boolean> {
+export async function claimConfirmedDeadlineRetry(
+  runId: string,
+  now: Date,
+  readAdmission: () => Promise<{ level: string; runId: string | null }>,
+): Promise<boolean> {
   const row = await prisma.platformConfig.findUnique({ where: { key: COOLDOWN_CONFIG_KEY } });
   const value = row?.value;
   if (!value || typeof value !== "object" || Array.isArray(value) || !isInCooldown(readUntil(value), now)) return false;
@@ -77,9 +81,7 @@ export async function claimConfirmedDeadlineRetry(runId: string, now: Date): Pro
     || drain.swapStartedAt || drain.swapCompletedAt || drain.abortRequestedAt
     || drain.readyToSwapBudgetMs == null || request.confirmedReadyToSwapMaxMs <= drain.readyToSwapBudgetMs) return false;
 
-  const { getQuiescenceConfig, invalidateQuiescenceCache } = await import("./quiescence");
-  invalidateQuiescenceCache();
-  const admission = await getQuiescenceConfig();
+  const admission = await readAdmission();
   if (admission.level !== "normal" || admission.runId !== null) return false;
 
   // Keep the deadline intact for the rest of the fleet. A concurrent writer
