@@ -27,19 +27,20 @@ export const snapshotPaths = [
   "sbom/singleton-baseline.json",
 ];
 
-function snapshot(checkout, sha, destination) {
-  if (!/^[a-f0-9]{40}$/.test(sha ?? "") || gitText(["rev-parse", "HEAD"], { cwd: checkout }) !== sha) {
-    throw new Error("checkout does not match requested SHA");
+function snapshot(objects, sha, destination) {
+  if (!/^[a-f0-9]{40}$/.test(sha ?? "") || gitText(["rev-parse", "--is-bare-repository"], { cwd: objects }) !== "true"
+      || gitText(["rev-parse", "--verify", `${sha}^{commit}`], { cwd: objects }) !== sha) {
+    throw new Error("exact candidate commit is not in the bare object store");
   }
   // Read only regular blobs by name from the exact tree, never checkout
   // symlinks, filters, attributes, .git config or candidate executable files.
   mkdirSync(destination, { mode: 0o755 });
   for (const path of snapshotPaths) {
-    const entry = gitText(["ls-tree", sha, "--", path], { cwd: checkout });
+    const entry = gitText(["ls-tree", sha, "--", path], { cwd: objects });
     if (!/^100(?:644|755) blob [a-f0-9]{40}\t/.test(entry)) throw new Error("snapshot is missing a regular source file");
     const file = join(destination, path);
     mkdirSync(dirname(file), { recursive: true, mode: 0o755 });
-    writeFileSync(file, gitText(["cat-file", "blob", `${sha}:${path}`], { cwd: checkout, binary: true }), { mode: 0o644, flag: "wx" });
+    writeFileSync(file, gitText(["cat-file", "blob", `${sha}:${path}`], { cwd: objects, binary: true }), { mode: 0o644, flag: "wx" });
   }
 }
 

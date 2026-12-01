@@ -84,25 +84,29 @@ jobs:
           VERIFY_DISPATCH_ACTOR_ID: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
           VERIFY_PUBLIC_KEY: ${{ vars.DPF_PR_VERIFY_PUBLIC_KEY }}
         run: node trusted/scripts/pr-head-verification.mjs admit
-      - name: Acquire exact candidate Git objects
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          ref: ${{ inputs.head_sha }}
-          persist-credentials: false
-          path: candidate
-      - name: Acquire exact base Git objects
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          ref: ${{ inputs.base_sha }}
-          persist-credentials: false
-          path: baseline
+      - name: Fetch exact PR objects without checking out either snapshot
+        env:
+          VERIFY_HEAD: ${{ inputs.head_sha }}
+          VERIFY_BASE: ${{ inputs.base_sha }}
+          VERIFY_CONTENTS_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERIFY_HEAD" =~ ^[a-f0-9]{40}$ && "$VERIFY_BASE" =~ ^[a-f0-9]{40}$ ]]
+          objects="$RUNNER_TEMP/verify-objects"
+          git init --bare "$objects"
+          authorization="$(printf 'x-access-token:%s' "$VERIFY_CONTENTS_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $authorization" \
+            GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false \
+            git -C "$objects" fetch --no-tags --no-recurse-submodules --no-auto-maintenance --depth=1 -- \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$VERIFY_HEAD" "$VERIFY_BASE"
       - name: Prepare bounded source snapshots and the pinned runtime
         env:
           VERIFY_HEAD: ${{ inputs.head_sha }}
           VERIFY_BASE: ${{ inputs.base_sha }}
         run: |
-          node trusted/scripts/pr-head-verification.mjs snapshot candidate "$VERIFY_HEAD" "$RUNNER_TEMP/verify-head"
-          node trusted/scripts/pr-head-verification.mjs snapshot baseline "$VERIFY_BASE" "$RUNNER_TEMP/verify-base"
+          node trusted/scripts/pr-head-verification.mjs snapshot "$RUNNER_TEMP/verify-objects" "$VERIFY_HEAD" "$RUNNER_TEMP/verify-head"
+          node trusted/scripts/pr-head-verification.mjs snapshot "$RUNNER_TEMP/verify-objects" "$VERIFY_BASE" "$RUNNER_TEMP/verify-base"
           docker pull "$VERIFY_IMAGE"
       - name: Run trusted dependency guards in separate offline read-only containers
         run: |

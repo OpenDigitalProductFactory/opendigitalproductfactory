@@ -94,8 +94,13 @@ test("runs the real main-owned dependency guards on clean and changed data and r
   const base = join(snapshot, "base");
   const head = join(snapshot, "head");
   const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const bare = join(snapshot, "objects");
+  const init = spawnSync("git", ["init", "--bare", bare], { encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  const fetch = spawnSync("git", ["-C", bare, "fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--depth=1", "--", root, sha], { encoding: "utf8" });
+  assert.equal(fetch.status, 0, fetch.stderr);
   for (const dest of [head, base]) {
-    const capture = spawnSync(process.execPath, [runner, "snapshot", root, sha, dest], { encoding: "utf8" });
+    const capture = spawnSync(process.execPath, [runner, "snapshot", bare, sha, dest], { encoding: "utf8" });
     assert.equal(capture.status, 0, capture.stderr);
   }
   // The trusted New Dependency Gate runs the same disposition renderer as
@@ -118,4 +123,12 @@ test("runs the real main-owned dependency guards on clean and changed data and r
   const incomplete = spawnSync(process.execPath, [runner, "diagnose", head, pin], { encoding: "utf8" });
   assert.equal(incomplete.status, 2);
   assert.equal(incomplete.stdout, "");
+});
+
+test("never checks out the head or base, even during authenticated data acquisition", () => {
+  assert.doesNotMatch(workflow, /ref:\s*\$\{\{\s*inputs\./);
+  assert.equal((workflow.match(/uses: actions\/checkout@/g) ?? []).length, 2);
+  assert.equal((workflow.match(/persist-credentials: false/g) ?? []).length, 2);
+  assert.match(workflow, /git init --bare/);
+  assert.doesNotMatch(workflow, /(?:git checkout|git switch|contents: write|actions: write)/);
 });
