@@ -3,7 +3,6 @@ import { isDecisionVersionSnapshotStillFresh } from "@/lib/govern/data/policy-en
 import { isLocalProviderId } from "./provider-locality";
 import { isTokenizedProjectionAdapterAllowed, isTokenizedProjectionRouteEligible, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
 import { NoEligibleEndpointsError } from "./inference-error";
-import { routingEligibilitySummary } from "@/lib/inference/routing-exclusion-buckets";
 import type { SensitivityLevel } from "./types";
 
 type GuardedDecision = {
@@ -195,9 +194,12 @@ export function throwIfOnlyProjectionRefusals(
   // one attempt; any adapter invocation records a provider code instead.
   if (chainLength === 0 || attempts.length !== chainLength
     || !attempts.every((attempt) => attempt.code === PROJECTION_ROUTE_REFUSAL)) return;
-  const error = new NoEligibleEndpointsError(decision.taskType, TOKENIZED_PROJECTION_ROUTE_EXCLUSION, chainLength, undefined, undefined,
-    routingEligibilitySummary(decision.sensitivity, "unknown", chainLength,
-      attempts.map((attempt) => `${attempt.endpointId}: ${attempt.error}`), decision.inferenceDataScreenReceipt?.maskAttemptReason));
+  // Bounded, content-free eligibility; every reader validates it again (readRoutingEligibility).
+  const screenReason = decision.inferenceDataScreenReceipt?.maskAttemptReason;
+  const error = new NoEligibleEndpointsError(decision.taskType, TOKENIZED_PROJECTION_ROUTE_EXCLUSION, chainLength, undefined, undefined, {
+    sensitivity: decision.sensitivity, residencyPolicy: "unknown", excludedCount: chainLength,
+    exclusions: [{ bucket: "projection-route", count: chainLength }], ...(screenReason ? { screenReason } : {}),
+  });
   error.providerDispatch = "not-started";
   error.chainDispatchFree = true;
   throw error;
