@@ -101,7 +101,12 @@ export async function importOrganizationJoinFileAction(fileText: string): Promis
 function joinIssueFailure(reason: string, detail?: string): OrganizationJoinActionFailure {
   switch (reason) {
     case "not-the-authority":
-      return { ok: false, error: "not_ready", message: "Only the organization installation (the one that holds the organization's certificate authority) can create join files" };
+      return {
+        ok: false,
+        error: "not_ready",
+        message: "Only the organization installation (the one that holds the organization's certificate authority) can create join files."
+          + (detail ? ` The issuer reports: ${detail}. If it names another machine, open Connections on that machine's DPF portal, not its certificate service.` : ""),
+      };
     case "invalid-intended-peer":
       return { ok: false, error: "invalid_input", message: "The installation name is not a valid host name or address" };
     case "own-address-unknown":

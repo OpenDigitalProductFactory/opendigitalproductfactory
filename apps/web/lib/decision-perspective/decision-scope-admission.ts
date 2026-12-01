@@ -45,7 +45,7 @@ export const DECISION_SCOPE_PICK_LIST: readonly DecisionScopePick[] = [
     ref: "wwmd",
     title: "Platform / build decision",
     definition:
-      "How the platform itself is built, operated or released — architecture, engineering trade-offs, a pull request, a deployment, a tool's own behaviour. Also any question about how a supplier's product works.",
+      "How shared platform defaults and mechanisms are designed, built, operated or released, including how a tool or a supplier's product works. How an organization chooses to use those mechanisms on its own installations belongs to WWWD.",
     authority: "The founder kernel; escalates to the platform contributor or Build Studio owner.",
     route: "principle_decide",
   },
@@ -53,7 +53,7 @@ export const DECISION_SCOPE_PICK_LIST: readonly DecisionScopePick[] = [
     ref: "wwwd",
     title: "This organization's business decision",
     definition:
-      "What this business sells, who it serves, what it charges, what it promises, how it treats customers and their data, and how it spends its own money. The test is whether the business itself is free to answer differently from another business in the same trade.",
+      "How this organization operates and manages its business, including how it runs its own installations and approvals, what it sells or charges, who it serves, what it promises, how it treats customers and their data, and how it spends its own money. The test is whether the organization is free to answer differently from another in the same trade.",
     authority: "The organization's own recorded stance; escalates to the business owner or operator.",
     route: "evaluate_org_business_decision",
   },

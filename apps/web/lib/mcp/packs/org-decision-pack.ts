@@ -14,7 +14,7 @@ import type { ToolPack } from "../tool-pack";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
 // Static: the module is pure and dependency-free, so a lazy import buys nothing
 // and gives the bundler a second copy of the same chunk to place.
-import { admitToOrgBusinessGate } from "@/lib/decision-perspective/decision-scope-admission";
+import { admitToOrgBusinessGate, DECISION_SCOPE_PICK_LIST } from "@/lib/decision-perspective/decision-scope-admission";
 import { TOOL_CONSEQUENCES, type ToolConsequence } from "@/lib/tool-consequence";
 
 const definitions: RegisteredToolDefinition[] = [
@@ -78,7 +78,9 @@ const definitions: RegisteredToolDefinition[] = [
           type: "string",
           enum: ["wwmd", "wwwd", "wsid"],
           description:
-            "Which scope OWNS this question — name it before the gate answers. wwwd: what this business sells, who it serves, what it charges or promises, how it treats customers and their data; the test is whether this business is free to answer differently from another in the same trade. wwmd: how the platform is built, operated or released, or how a supplier's product works. wsid: what a qualified practitioner should do — legal, privacy, regulatory, clinical, accounting; a business sets its posture around these but does not decide the craft answer, and lawful basis is not a business preference. Omitting it is refused with decision_scope_required and a pick list: put that list to the owner and re-call, never guess. It is deliberately NOT inferred from the question wording — that is how a question this business never owned reaches its queue unanswerable.",
+            "Name the scope that owns this question before asking the gate to answer. "
+            + DECISION_SCOPE_PICK_LIST.map(({ ref, definition }) => `${ref}: ${definition}`).join(" ")
+            + " If no scope is declared, the tool returns decision_scope_required with a pick list. Consult the owning scope and re-call with the explicit choice. The tool does not infer scope from the question wording.",
         },
       },
       required: ["question", "options", "domainClass", "riskTier"],

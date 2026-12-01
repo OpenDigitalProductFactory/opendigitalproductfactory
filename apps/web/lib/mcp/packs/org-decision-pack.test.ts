@@ -201,6 +201,14 @@ describe("org-decision pack — evaluate_org_business_decision optionFeatures (B
 });
 
 describe("evaluate_org_business_decision — scope admission (BI-13C38318)", () => {
+  it("routes organization installation and approval policy to WWWD, and platform defaults and mechanisms to WWMD", () => {
+    const tool = orgDecisionPack.definitions.find((definition) => definition.name === "evaluate_org_business_decision");
+    const properties = tool?.inputSchema.properties as Record<string, { description?: string }> | undefined;
+    const guidance = properties?.["decisionScope"]?.description;
+    expect(guidance).toMatch(/wwwd:[^.]*its own installations and approvals/i);
+    expect(guidance).toMatch(/wwmd:[^.]*platform defaults and mechanisms/i);
+  });
+
   const run = (params: Record<string, unknown>) =>
     orgDecisionPack.handlers["evaluate_org_business_decision"]!(params, "user-1", undefined as never) as Promise<{
       success: boolean; error?: string; data?: unknown;
