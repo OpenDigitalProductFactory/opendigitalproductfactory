@@ -23,6 +23,7 @@ const definitions: RegisteredToolDefinition[] = [
       + "Use it ONLY to carry the owner's own words: never to resolve a review on your own judgement, and never for a recommendation the owner has not accepted. "
       + "It is a proposal: the owner sees exactly what will be recorded and approves it with one action; until then nothing is written. "
       + "The ruling is recorded as the owner's answer (attributed to them), closes the review, and for a business review also closes the other open wordings of the same question. "
+      + "For an organization business ruling that the owner intended to apply beyond this decision, propose makeStanding=true to publish it in the organization wiki. Omit it for one-off answers. "
       + "Use record_decision_outcome instead only to report what was done with a principle_decide recommendation. "
       + "Refusals are answers, not errors to retry: the review is unknown, was resolved by the gate, already has an answer, the option was not offered, or a build review belongs to someone else's build.",
     inputSchema: {
@@ -39,6 +40,10 @@ const definitions: RegisteredToolDefinition[] = [
         rationale: {
           type: "string",
           description: "Optional: the owner's stated reason, if they gave one.",
+        },
+        makeStanding: {
+          type: "boolean",
+          description: "For organization business rulings only. Include true in the proposal only if the owner intended a standing answer for equivalent future decisions. Approval covers publication to the organization wiki.",
         },
         chosenOptionId: {
           type: "string",
@@ -122,7 +127,7 @@ async function recordOwnerRulingHandler(
     interactionId,
     answer,
     rationale,
-    makeStanding: false,
+    makeStanding: params["makeStanding"] === true,
     chosenOptionId,
   });
   if (!result.ok) {
@@ -134,7 +139,13 @@ async function recordOwnerRulingHandler(
     message: result.status === "already-captured"
       ? `Decision ${interactionId} already has the owner's answer; nothing was changed.`
       : `Recorded the owner's ruling on ${interactionId}; ${result.resolvedCount} open review(s) closed.`,
-    data: { interactionId, status: result.status, resolvedCount: result.resolvedCount, ...(result.warning ? { warning: result.warning } : {}) },
+    data: {
+      interactionId,
+      status: result.status,
+      resolvedCount: result.resolvedCount,
+      ...(result.standingSlug ? { standingSlug: result.standingSlug, standingPromoted: result.standingPromoted } : {}),
+      ...(result.warning ? { warning: result.warning } : {}),
+    },
   };
 }
 

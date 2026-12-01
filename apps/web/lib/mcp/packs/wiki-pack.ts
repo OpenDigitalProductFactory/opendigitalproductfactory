@@ -14,6 +14,7 @@
 // used.
 
 import { getCwd } from "@/lib/shared/lazy-node";
+import { BUSINESS_STANCE_SLUG_PREFIX } from "@/lib/wiki/business-stance";
 import type { RegisteredToolDefinition, ToolExecutionContext, ToolResult } from "@/lib/mcp-tool-types";
 import type { ToolPack, ToolPackHandler } from "../tool-pack";
 
@@ -23,7 +24,7 @@ const definitions: RegisteredToolDefinition[] = [
     description:
       "Search the founder kernel + per-org overlay wiki for entity, stance, heuristic, principle, decision, summary, runbook, or index pages. " +
       "Use when the user asks about a DPF concept, what the founder's view is on something, what governance principles apply, or for grounded judgment on a question. " +
-      "Returns top-K pages with slug, kind, kernel/overlay origin, content preview, and (for principle pages) tier + applies-to + dimensions + public-classification metadata. Prefer this over web speculation. " +
+      "Returns top-K pages with slug, kind, kernel/overlay origin, content preview, the current answer for organization ruling stances, and (for principle pages) tier + applies-to + dimensions + public-classification metadata. Prefer this over web speculation. " +
       "Call with a focused query once per question; refine from the returned pages rather than re-polling the same query. " +
       "Empty or low-relevance hits are a signal to rephrase, not to thrash identical calls.",
     inputSchema: {
@@ -152,6 +153,8 @@ const definitions: RegisteredToolDefinition[] = [
 
 // ─── Handlers ───────────────────────────────────────────────────────────────
 
+const RULING_STANCE_PREFIX = `${BUSINESS_STANCE_SLUG_PREFIX}/ruling-di-`;
+
 async function wikiQueryHandler(
   params: Record<string, unknown>,
   userId: string,
@@ -176,6 +179,37 @@ async function wikiQueryHandler(
     .findFirst({ select: { id: true, wikiRetrievalMode: true } })
     .catch(() => null);
   const organizationId = org?.id ?? null;
+
+  // The capture core stores the answer in the stance abstract. Read the
+  // current published abstract for already-visible results, not an old
+  // vector payload or the first 500 characters of the original question.
+  async function withStandingAnswers<T extends {
+    pageId: string; slug: string; pageKind: string; organizationId: string | null; isKernel: boolean;
+  }>(results: T[]) {
+    if (!organizationId || corpusScope?.organization === false) return results;
+    const rulings = results.filter((row) => row.pageKind === "stance" && !row.isKernel
+      && row.organizationId === organizationId && row.slug.startsWith(RULING_STANCE_PREFIX));
+    if (!rulings.length) return results;
+
+    const current = await prisma.wikiPage.findMany({
+      where: {
+        id: { in: rulings.map((row) => row.pageId) },
+        organizationId,
+        status: "published",
+        pageKind: "stance",
+        isKernel: false,
+        slug: { startsWith: RULING_STANCE_PREFIX },
+      },
+      select: { id: true, slug: true, abstract: true },
+    });
+    const visible = new Set(rulings);
+    const byId = new Map(current.map((row) => [row.id, row]));
+    return results.map((row) => {
+      const page = visible.has(row) ? byId.get(row.pageId) : undefined;
+      return page?.slug === row.slug && page.abstract ? { ...row, standingAnswer: page.abstract } : row;
+    });
+  }
+
 
   // EP-WIKI-004 retrieval mode: the per-call override wins; otherwise
   // fall back to the org's wikiRetrievalMode setting; otherwise default
@@ -217,7 +251,7 @@ async function wikiQueryHandler(
         return `${r.slug} (${r.pageKind}, ${r.source}${tierFragment}) — ${r.title} (combined ${Math.round(r.combinedScore * 100)}%, cosine ${Math.round(r.cosineScore * 100)}%, PPR ${r.pprScore.toFixed(4)})`;
       })
       .join("\n");
-    return { success: true, message: summary, data: { results, retrievalMode: mode } };
+    return { success: true, message: summary, data: { results: await withStandingAnswers(results), retrievalMode: mode } };
   }
 
   // Translate the ergonomic public schema fields (tier, appliesTo,
@@ -265,7 +299,7 @@ async function wikiQueryHandler(
       return `${r.slug} (${r.pageKind}, ${r.source}${tierFragment}) — ${r.title} (${Math.round(r.score * 100)}% match)`;
     })
     .join("\n");
-  return { success: true, message: summary, data: { results, retrievalMode: mode } };
+  return { success: true, message: summary, data: { results: await withStandingAnswers(results), retrievalMode: mode } };
 }
 
 async function wikiLintHandler(

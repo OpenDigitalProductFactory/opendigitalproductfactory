@@ -53,6 +53,17 @@ reading the examples — each example is just this loop with different doctrine 
    confidence before/after, cited sources, rationale, the resolved profile chain, and whether an employee
    escalation or deferral follow-up was captured.
 
+### Finding the owner's answer
+
+An organization ruling marked as standing is published in the organization wiki.
+In the portal, select the standing option when answering a review. If a coworker
+proposes the ruling through `record_owner_ruling`, check that the proposal contains
+`makeStanding: true` before approving. Leave it off for a one-off answer.
+
+When `wiki_query` finds a published ruling in your organization's corpus, read
+`standingAnswer` for the answer even if the preview only shows the question.
+A wiki result gives decision context. It does not grant permission to act.
+
 ---
 
 ## Example 1 — WWMD: generalize for the hive, or keep it local?
