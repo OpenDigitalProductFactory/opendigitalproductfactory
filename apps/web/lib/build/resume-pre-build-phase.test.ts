@@ -15,6 +15,8 @@ const buildActivityFindManyMock = vi.fn();
 const backlogItemActivityFindFirstMock = vi.fn();
 const buildActivityCreateMock = vi.fn();
 const buildActivityFindFirstMock = vi.fn();
+const transactionMock = vi.fn();
+const claimFindFirstMock = vi.fn();
 const buildActivityDeleteMock = vi.fn();
 const decideRegenerationMock = vi.fn();
 vi.mock("@/lib/build/plan-traceability-regeneration", () => ({
@@ -35,13 +37,20 @@ vi.mock("@dpf/db", () => ({
     backlogItemActivity: { findFirst: (...args: unknown[]) => backlogItemActivityFindFirstMock(...args) },
     // abandonStrandedPreBuild wraps its work in a $transaction; run the callback
     // immediately with a tx exposing the row re-check + mutation methods.
+    // BI-D95E97B1: the plan-traceability claim also runs in a transaction; its
+    // create routes to buildActivityCreateMock and its lookup to claimFindFirstMock.
     $transaction: (fn: (tx: unknown) => unknown) =>
-      fn({
+      transactionMock.getMockImplementation() ? transactionMock(fn) : fn({
+        $executeRaw: async () => 1,
         featureBuild: {
           findUnique: (...args: unknown[]) => txFindUniqueMock(...args),
           update: (...args: unknown[]) => txUpdateMock(...args),
         },
-        buildActivity: { create: (...args: unknown[]) => txActivityCreateMock(...args) },
+        buildActivity: {
+          create: (args: { data?: { tool?: string } }) => args?.data?.tool === "plan-coverage:regenerated"
+            ? buildActivityCreateMock(args) : txActivityCreateMock(args),
+          findFirst: (...args: unknown[]) => claimFindFirstMock(...args),
+        },
       }),
   },
 }));
@@ -168,6 +177,8 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     buildActivityFindManyMock.mockReset().mockResolvedValue([]);
     buildActivityCreateMock.mockReset().mockResolvedValue({ id: "claim-1" });
     buildActivityFindFirstMock.mockReset().mockResolvedValue({ id: "claim-1" });
+    transactionMock.mockReset();
+    claimFindFirstMock.mockReset().mockResolvedValue(null);
     buildActivityDeleteMock.mockReset().mockResolvedValue({});
     decideRegenerationMock.mockReset().mockResolvedValue({ due: false, reason: "plan-lanes-not-owed" });
   });
@@ -183,7 +194,7 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     decideRegenerationMock.mockResolvedValue({ due: true });
     const out = await resumePreBuildPhase({ buildId: "FB-TRACE", phase: "plan", userId: "uT" });
     expect(decideRegenerationMock).toHaveBeenCalledWith({ buildId: "FB-TRACE", originatorRowId: "item-row", buildPlan: { tasks: [{ title: "t" }] } });
-    expect(buildActivityCreateMock).toHaveBeenCalledWith({ data: expect.objectContaining({ buildId: "FB-TRACE", tool: "plan-coverage:regenerated" }) });
+    expect(buildActivityCreateMock).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ buildId: "FB-TRACE", tool: "plan-coverage:regenerated" }) }));
     expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-TRACE", userId: "uT", forceRegenerate: true });
     expect(out).toMatchObject({ kind: "resumed", via: "dispatchPlanForApprovedBuild:traceability" });
   });
@@ -215,19 +226,34 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     expect(buildActivityDeleteMock).not.toHaveBeenCalled();
   });
 
-  it("lets only the earliest concurrent claim dispatch", async () => {
+  it("lets exactly one of two overlapping resumes claim and dispatch", async () => {
     findUniqueMock.mockResolvedValue({
       designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
       originatingBacklogItemId: "item-row",
     });
     performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
     decideRegenerationMock.mockResolvedValue({ due: true });
-    buildActivityCreateMock.mockResolvedValueOnce({ id: "claim-2" });
-    buildActivityFindFirstMock.mockResolvedValueOnce({ id: "claim-1" });
-    const out = await resumePreBuildPhase({ buildId: "FB-TRACE-RACE", phase: "plan", userId: "uT" });
-    expect(dispatchPlanMock).not.toHaveBeenCalled();
-    expect(buildActivityDeleteMock).toHaveBeenCalledWith({ where: { id: "claim-2" } });
-    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("another resume") });
+    // Model the per-build advisory lock: transactions on one build run one at a time.
+    const claims: string[] = [];
+    let lock = Promise.resolve();
+    transactionMock.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const run = lock.then(() => fn({
+        $executeRaw: vi.fn(async () => 1),
+        buildActivity: {
+          findFirst: vi.fn(async () => (claims.length ? { id: claims[0] } : null)),
+          create: vi.fn(async () => { await new Promise((r) => setTimeout(r, 5)); claims.push(`claim-${claims.length + 1}`); return { id: claims.at(-1) }; }),
+        },
+      }));
+      lock = run.then(() => undefined, () => undefined);
+      return run;
+    });
+    const [a, b] = await Promise.all([
+      resumePreBuildPhase({ buildId: "FB-TRACE-RACE", phase: "plan", userId: "uT" }),
+      resumePreBuildPhase({ buildId: "FB-TRACE-RACE", phase: "plan", userId: "uT" }),
+    ]);
+    expect(claims).toEqual(["claim-1"]);
+    expect(dispatchPlanMock).toHaveBeenCalledTimes(1);
+    expect([a, b]).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "skipped", reason: expect.stringContaining("another resume") })]));
   });
 
   it("surfaces a claim that could not be released instead of failing silently", async () => {

@@ -490,6 +490,15 @@ async function routeAndCallAttempt(
     // Local-only inference: fail LOUDLY and specifically rather than letting the
     // generic "no eligible endpoints" mask the real cause (cloud is disabled and
     // no local model qualified for this task's tier/capability/context).
+    if (contract.residencyPolicy === "local_only" && contract.tokenizedProjection) {
+      // BI-D95E97B1: a protected projection never runs on a local-labelled
+      // endpoint, so adding a local model cannot clear this hold.
+      throw noEligible(
+        `Task '${taskType}' carries a protected projection, which may leave only on a subscription CLI account, ` +
+        `and local-only inference is ON, so it is held before any provider call. ` +
+        `It runs once local-only inference is turned off in Admin > AI > Providers & Routing with a signed-in subscription CLI (Claude Code or Codex) connected.`,
+      );
+    }
     if (contract.residencyPolicy === "local_only") {
       const screenedBlockReason = screenedLocalOnlyBlockReason(decision, taskType);
       throw noEligible(

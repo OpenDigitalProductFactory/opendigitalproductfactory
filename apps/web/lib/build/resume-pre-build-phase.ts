@@ -931,20 +931,23 @@ export async function resumePreBuildPhase(params: {
               buildPlan: build.buildPlan,
             });
             if (regeneration.due) {
-              // BI-D95E97B1: claim the one-shot BEFORE dispatch; the earliest claim wins
-              // a concurrent resume. Release it only on a proven whole-operation
-              // non-dispatch; any other outcome, including an uncertain one, keeps it.
-              const claim = await prisma.buildActivity.create({ data: {
-                buildId,
-                tool: PLAN_TRACEABILITY_REGENERATION_TOOL,
-                summary: "Regenerating the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
-              } });
-              const winner = await prisma.buildActivity.findFirst({
-                where: { buildId, tool: PLAN_TRACEABILITY_REGENERATION_TOOL },
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true },
+              // BI-D95E97B1: claim the one-shot BEFORE dispatch, atomically: the check
+              // and insert run under a per-build advisory transaction lock, so two
+              // overlapping resumes cannot both claim. Release it only on a proven
+              // whole-operation non-dispatch; any other outcome keeps it.
+              const claim = await prisma.$transaction(async (tx) => {
+                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-traceability-regeneration:${buildId}`}, 0))`;
+                const held = await tx.buildActivity.findFirst({
+                  where: { buildId, tool: PLAN_TRACEABILITY_REGENERATION_TOOL }, select: { id: true },
+                });
+                if (held) return null;
+                return tx.buildActivity.create({ data: {
+                  buildId,
+                  tool: PLAN_TRACEABILITY_REGENERATION_TOOL,
+                  summary: "Regenerating the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
+                }, select: { id: true } });
               });
-              if (winner?.id !== claim.id) {
-                await prisma.buildActivity.delete({ where: { id: claim.id } }).catch(() => undefined);
+              if (!claim) {
                 return { kind: "skipped", phase, reason: "another resume already holds the one plan-traceability regeneration" };
               }
               const { dispatchPlanForApprovedBuild } = await import("@/lib/build/plan-on-approval");

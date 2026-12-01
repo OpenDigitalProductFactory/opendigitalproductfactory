@@ -120,9 +120,12 @@ from error text), no provider call started, and the chain raises the same
 typed `projection-route` refusal marked not dispatched. A plan operation that
 reached a provider on any earlier attempt or round is never reported as a
 whole-operation hold. The one-shot traceability regeneration is claimed
-before dispatch (the earliest claim wins a concurrent resume), released only
+before dispatch with the check and insert serialized under a per-build
+advisory transaction lock, so overlapping resumes cannot both claim it; it is released only
 on a proven whole-operation hold, kept on any other outcome, and a claim that
-cannot be released is reported rather than dropped silently. Restricted and residency floors are unchanged; with the platform local-only
+cannot be released is reported rather than dropped silently.
+
+Restricted and residency floors are unchanged; with the platform local-only
 switch on, a projected request is held (cloud is excluded by residency, local
 cannot carry a projection).
 
