@@ -206,7 +206,7 @@ describe("observeGithubPullRequest check detail (BI-88341B5D)", () => {
     const prUrl = "https://github.com/o/r/pull/42";
     const url = prUrl + "#discussion_r42";
     const pr = {
-      id: "PR_node", number: 42, url: prUrl, state: "OPEN", headRefOid: "author-head",
+      id: "PR_node", number: 42, url: prUrl, state: "OPEN", headRefOid: "author-head", baseRefName: "main", baseRefOid: "observed-base",
       mergeStateStatus: "BLOCKED", autoMergeRequest: { enabledAt: "2026-11-26T08:00:00Z" },
       reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [
         { isResolved: false, isOutdated: true, comments: { nodes: [{ url }] } },
@@ -223,6 +223,7 @@ describe("observeGithubPullRequest check detail (BI-88341B5D)", () => {
     });
     const read = () => observeGithubPullRequest({ owner: "o", repo: "r", prNumber: 42, token: "t", fetchImpl: fetchImpl as never });
     const observed = await read();
+    expect(observed).toMatchObject({ baseBranch: "main", baseSha: "observed-base" });
     expect(observed.reviewThreadsComplete).toBe(true);
     expect(projectGithubPrReadiness(observed)).toMatchObject({
       kind: "armed", conversationHold: { count: 2, urls: [url] },

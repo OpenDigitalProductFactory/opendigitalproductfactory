@@ -188,8 +188,10 @@ the authenticated caller. The work-capsules pack routes it to the repair launch'
 verification mode (`apps/web/lib/build/pr-ci-verify.ts`; see the
 [build gate runbook](build-gate-runbook.md)), so the runtime module never handles it.
 It is consequential like `start`. A successful request returns an opaque
-run identifier, not a passing verdict. If dispatch is uncertain, do not retry
-that head.
+run identifier, not a passing verdict. Only a PR targeting `main` is admitted.
+Until the operator provisions the reviewed dispatcher pin, the tool returns
+`HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED` without reserving a run. If
+dispatch is uncertain, do not retry that head.
 
 `claim_backlog_item_for_work` and `adopt_worktree` accept `baseSha`/`headSha` as a
 full SHA or a prefix of 7 or more hex characters (BI-DF34D948). The handlers expand a

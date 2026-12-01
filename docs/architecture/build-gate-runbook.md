@@ -399,23 +399,36 @@ Getting a PR merged is the Workroom's duty, not the client's: the same thing hap
 - **settles provider-confirmed PR-only custody** (BI-C3EBDCEC, `planPrTerminalCloseout`). When GitHub confirms a bound PR-only custody room merged, the reconciler archives it as `delivered`; when closed unmerged with no linked `FeatureBuild`, backlog item, task run, or local worktree, it closes the room as `abandoned` (`undelivered`) while preserving evidence and leaving rooms with outstanding owned work escalated;
 - **records each step on the room** as a `workroom-pr-follow-through` activity, and sends a hold that needs a person to the escalation inbox once per head;
 - **rechecks a missing custody repair identity** (BI-C9741512). For a cold PR-only custody repair, the dispatcher may use the room's unique active coordinator when the custody principal cannot be resolved. It records that choice and does not grant membership or merge authority. If no eligible identity exists, the coordinator gets one named hold per head and Build Studio rechecks eligibility on its next delivery pass without spending a repair attempt. An explicit authorization refusal stays held without retrying the action;
-- **offers one no-write dependency verification per head** (BI-616132D0, `apps/web/lib/build/pr-ci-verify.ts`). The PR custody owner or room's sole admitted coordinator uses `drive_workroom_runtime` action `verify-pr` with the full `headSha`. Custody alone starts nothing. The server resolves the separate Actions issuer before its room-locked reservation, then re-reads the live PR head and base, room snapshot and grant before sending within the reservation deadline. After reservation, a stale snapshot, refusal or uncertain outcome spends the attempt. Nothing retries a verification. A verify reservation does not count as intervening runtime work for a repair startup retry;
-- **runs the protected-main dependency guards** (`.github/workflows/pull-request-head-verification.yml`). The workflow admits only a first-attempt dispatch from the configured dedicated GitHub actor with a signed, unexpired exact-source admission. Protected `main` owns the SBOM drift, direct dependency/disposition and singleton code. The runner fetches both exact commits as Git objects without checking either out. Each supplies only regular dependency-data blobs to its own read-only container with no network, token or shared cache. Complete reports distinguish introduced, existing and fixed failures. Missing, malformed or incomplete reports have no verdict and fail the job. This is a narrow dependency diagnostic, not the full source policy suite or a merge gate. Find the run by its opaque request ID, not a room identifier;
+- **offers one no-write dependency verification per head** (BI-616132D0, `apps/web/lib/build/pr-ci-verify.ts`). The PR custody owner or room's sole admitted coordinator uses `drive_workroom_runtime` action `verify-pr` with the full `headSha`. Custody alone starts nothing. The server resolves the separate Actions issuer before its room-locked reservation, then re-reads the live PR head and base, room snapshot and grant before sending within the reservation deadline. Both GitHub reads must show the PR targeting `main`. After reservation, a stale snapshot, refusal or uncertain outcome spends the attempt. Nothing retries a verification. A verify reservation does not count as intervening runtime work for a repair startup retry;
+- **runs the protected-main dependency guards** (`.github/workflows/pull-request-head-verification.yml`). The workflow admits only a first-attempt dispatch from the configured dedicated GitHub actor with a signed, unexpired exact-source admission. Protected `main` owns the SBOM drift, direct dependency/disposition and singleton code. The runner proves the signed base is an ancestor of its exact protected-main commit before fetching the two commits as Git objects without checking either out. Each supplies only regular dependency-data blobs to its own read-only container with no network, token or shared cache. Complete reports distinguish introduced, existing and fixed failures. Missing, malformed or incomplete reports have no verdict and fail the job. This is a narrow dependency diagnostic, not the full source policy suite or a merge gate. Match the opaque request ID only to a first-attempt workflow dispatch of this exact workflow file on `refs/heads/main` by the pinned actor. A display name alone is not a receipt;
 - **makes liveness read CI**: a room whose PR is red and waiting on a person reads `stalled` (held, never reaped), not `live`.
 - **waits out an undecided merge state** (BI-0EDCF2EC, `apps/web/lib/build/build-pr-delivery-recheck.ts`). GitHub computes `mergeStateStatus` lazily and recomputes it whenever main moves, so a non-decisive state (`UNKNOWN`, or anything outside `CLEAN`/`HAS_HOOKS`/`UNSTABLE` once the required checks are green) is infrastructure, never a stop. `prDelivery.unknownObservations` counts undecided observations of the same head in a row and resets on any decisive one; from six it backs off through `prDelivery.nextObservationAt` (10 minutes, doubling, at most an hour) and raises one medium report per head (`build-pr-delivery:<pr>:merge-state-undecided:<sha>`). It used to compare the lifetime observation count with six and stop the room for good: PR #6983 / WC-8B8A9D6F on 2026-11-13;
 - **re-checks a stop GitHub or eligibility can clear**. The selector hands back an escalated room every 30 minutes when its stop was `true-merge-conflict`, `stale-update-budget-exhausted`, a legacy `observation-budget-exhausted:*`, or `autonomous-eligibility-withheld`. For a GitHub-clearable stop, while the condition still holds only `lastObservedAt` moves; once it clears, the room resumes as `checking`, records a `workroom-pr-delivery-resumed` activity and continues through the same Failure Readiness and queue rules. For an autonomous-eligibility withhold, the first stop routes once through `routeToHuman` (preserving `high_sensitivity_requires_human` and `regulatory_ceiling_requires_human` as human-routed), stays quiet for the 30-minute recheck interval, and re-evaluates eligibility when due; a pass clears the stop and resumes delivery (GitHub becoming green does not clear an eligibility withhold by itself). Other stops (`local-evidence-not-cleared`) and `closed`/`deployed` rooms are not re-observed.
 
-Before enabling the verifier, a repository maintainer pairs a dedicated,
-repository-scoped GitHub dispatch identity (Actions write, no contents write)
-with the protected workflow. Configure the install's
-`DPF_PR_VERIFY_REPOSITORY`, `DPF_PR_VERIFY_DISPATCH_TOKEN` and Ed25519
-`DPF_PR_VERIFY_SIGNING_KEY` through operator-owned configuration. Keep the
-private key and credential off GitHub and out of logs. On GitHub set the
-`DPF_PR_VERIFY_DISPATCH_ACTOR_ID` and the corresponding PEM
-`DPF_PR_VERIFY_PUBLIC_KEY` repository variables. The runner will not use the
-install's read credential, a PR credential, or a credential from the branch.
-The workflow must already exist on protected `main`. Source tests do not
-exercise hosted admission or prove the installation is configured.
+**Activation hold — `HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED` (operator).**
+The two public trust values are intentionally unset. Both the server and
+workflow refuse; the server does not spend a reservation. Repository variables
+cannot set or override trust. To release this hold:
+
+1. Create the dedicated GitHub dispatch identity and its repository-scoped
+   credential with Actions write and no contents write. Record the numeric
+   GitHub actor ID as a public value.
+2. Generate an Ed25519 keypair. Keep the private key with the operator and
+   export only the public key in SPKI PEM form.
+3. Set `DPF_PR_VERIFY_REPOSITORY`, `DPF_PR_VERIFY_DISPATCH_TOKEN` and
+   `DPF_PR_VERIFY_SIGNING_KEY` in the DPF server's operator-owned configuration.
+   Keep the private key and credential off GitHub and out of logs.
+4. Submit a reviewed protected-main change pinning only the numeric actor ID
+   and public PEM in the admission module (`pr-head-verification-admission.mjs`
+   in the scripts/lib directory). After
+   approved deployment of the matching server source, run the authorized
+   one-shot verification and read back its exact GitHub run.
+
+A GitHub queue longer than the signed admission's remaining lifetime fails
+closed and does not earn a retry. The workflow serializes admitted jobs by PR
+number and head, but that is not durable deduplication across rooms. The server
+still applies its one per-room reservation and separates the dispatch credential
+from the selected read credential.
 
 A quiet room, or one whose boundary is `advise`, is recorded only. The reconciler still runs in `shadow` by default (`DPF_BUILD_PR_DELIVERY_RECONCILER_MODE`), so it proposes rather than acts until the default flips (design §7 slice 6). Under enforcement, eligible Build Studio custody rooms can dispatch supervised repairs. A confirmed worker initialization failure before dispatch gets one retry on the same failing head. The Workroom row serializes reservation, runtime acceptance and delivery projection, so another sweep cannot report exhaustion while startup is in flight. The reserved command has five minutes to reach durable acceptance. If the worker disappears without a receipt or a proven startup failure, the reconciler records an interrupted dispatch for the platform operator and fences late acceptance without replaying the attempt. An accepted receipt still projects once after the deadline. An exhausted retry is also recorded for the platform operator. Neither path bypasses review or the merge queue.
 

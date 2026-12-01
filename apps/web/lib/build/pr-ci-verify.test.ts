@@ -34,7 +34,7 @@ function custodyRoom(overrides: Partial<WorkroomPrRepairRoomIdentity> = {}): Wor
   };
 }
 
-type VerifyTestDeps = PrVerificationDeps & { dispatchWorkflow: NonNullable<Awaited<ReturnType<PrVerificationDeps["prepareDispatch"]>>> };
+type VerifyTestDeps = PrVerificationDeps & { dispatchWorkflow: Extract<Awaited<ReturnType<PrVerificationDeps["prepareDispatch"]>>, (...args: never[]) => unknown> };
 const REQUEST_ID = "ab13a1da-c7e4-4ca2-9803-a20be3344368";
 function deps(overrides: Partial<VerifyTestDeps> = {}): VerifyTestDeps {
   const dispatchWorkflow = overrides.dispatchWorkflow ?? vi.fn().mockResolvedValue("accepted");
@@ -46,7 +46,7 @@ function deps(overrides: Partial<VerifyTestDeps> = {}): VerifyTestDeps {
     claimDispatch: vi.fn().mockResolvedValue(true),
     recordActivity: vi.fn().mockResolvedValue("act-1"),
     readDispatchReceipt: vi.fn().mockResolvedValue(false),
-    observePullRequest: vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE }),
+    observePullRequest: vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE, baseBranch: "main" }),
     dispatchWorkflow,
     prepareDispatch: vi.fn().mockResolvedValue(dispatchWorkflow),
     ...overrides,
@@ -97,7 +97,7 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
     await expect(dispatchWorkroomPrVerification(input({ headSha: "a".repeat(40) }), named)).resolves.toBe("verification-stale-head");
     expectNoStart(named);
 
-    const ahead = deps({ observePullRequest: vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: "b".repeat(40), baseSha: BASE }) });
+    const ahead = deps({ observePullRequest: vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: "b".repeat(40), baseSha: BASE, baseBranch: "main" }) });
     await expect(dispatchWorkroomPrVerification(input(), ahead)).resolves.toBe("verification-stale-head");
     expectNoStart(ahead);
 
@@ -191,14 +191,31 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
   });
 
   it("re-observes the head and base after reserving before any Actions start", async () => {
-    const observe = vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE });
-    observe.mockResolvedValueOnce({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE });
+    const observe = vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE, baseBranch: "main" });
+    observe.mockResolvedValueOnce({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE, baseBranch: "main" });
     const d = deps({ observePullRequest: observe, claimDispatch: vi.fn(async () => {
-      observe.mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: "d".repeat(40), baseSha: BASE });
+      observe.mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: "d".repeat(40), baseSha: BASE, baseBranch: "main" });
       return true as const;
     }) });
     await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-stale-head");
     expect(observe).toHaveBeenCalledTimes(2);
+    expect(d.dispatchWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("refuses a non-main target before reserving, even if it has the same base commit", async () => {
+    const d = deps({ observePullRequest: vi.fn().mockResolvedValue({
+      state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE, baseBranch: "release",
+    }) });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-base-not-main");
+    expectNoStart(d);
+  });
+
+  it("does not dispatch if GitHub retargets an already reserved PR to a non-main branch", async () => {
+    const observation = { state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE };
+    const d = deps({ observePullRequest: vi.fn().mockResolvedValueOnce({ ...observation, baseBranch: "main" })
+      .mockResolvedValue({ ...observation, baseBranch: "release" }) });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-base-not-main");
+    expect(d.claimDispatch).toHaveBeenCalledTimes(1);
     expect(d.dispatchWorkflow).not.toHaveBeenCalled();
   });
 
@@ -220,6 +237,13 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
     const d = Object.assign(deps(), { prepareDispatch: vi.fn().mockResolvedValue(null) });
     await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("unavailable");
     expect(d.prepareDispatch).toHaveBeenCalledTimes(1);
+    expectNoStart(d);
+  });
+
+  it("holds an unprovisioned pin without resolving GitHub or allocating a reservation", async () => {
+    const d = deps({ prepareDispatch: vi.fn().mockResolvedValue("HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED") });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED");
+    expect(d.observePullRequest).not.toHaveBeenCalled();
     expectNoStart(d);
   });
 

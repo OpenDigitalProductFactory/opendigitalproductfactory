@@ -52,6 +52,7 @@ export type GithubPrObservation = {
   merged: boolean;
   headSha: string;
   baseSha?: string;
+  baseBranch?: string;
   headParentShas?: string[];
   mergeStateStatus: string | null;
   unresolvedReviewThreads: number;
@@ -196,7 +197,7 @@ const PR_OBSERVATION_QUERY = `
 query DpfPullRequestReadiness($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      id number url state merged headRefOid baseRefOid mergeStateStatus reviewDecision
+      id number url state merged headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
       latestReviews(first:100){ nodes { state } pageInfo { hasNextPage } }
       autoMergeRequest { enabledAt }
       mergeQueueEntry { id }
@@ -285,6 +286,7 @@ type ObservationQueryData = {
       merged?: boolean;
       headRefOid?: string;
       baseRefOid?: string;
+      baseRefName?: string;
       mergeStateStatus?: string | null;
       reviewDecision?: string | null;
       latestReviews?: { nodes?: Array<{ state?: string } | null>; pageInfo?: { hasNextPage?: boolean } } | null;
@@ -377,6 +379,7 @@ export async function observeGithubPullRequest(input: {
     merged: pr.merged === true,
     headSha: pr.headRefOid,
     ...(pr.baseRefOid ? { baseSha: pr.baseRefOid } : {}),
+    ...(pr.baseRefName ? { baseBranch: pr.baseRefName } : {}),
     ...(parents?.every((parent): parent is string => typeof parent === "string") ? { headParentShas: parents } : {}),
     mergeStateStatus: pr.mergeStateStatus ?? null,
     unresolvedReviewThreads: (pr.reviewThreads?.nodes ?? []).filter((thread) => thread?.isResolved === false).length,

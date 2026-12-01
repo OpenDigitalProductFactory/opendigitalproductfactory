@@ -37,15 +37,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require the protected main branch and its configured dispatch identity
-        env:
-          EXPECTED_ACTOR: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
+      - name: Require a first-attempt dispatch on protected main
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_REF_PROTECTED" = true
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_RUN_ATTEMPT" = 1
-          test -n "$EXPECTED_ACTOR" && test "$GITHUB_ACTOR_ID" = "$EXPECTED_ACTOR"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ github.sha }}
@@ -55,14 +52,14 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - name: Verify the signed exact-source admission
-        env:
-          VERIFY_DISPATCH_ACTOR_ID: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
-          VERIFY_PUBLIC_KEY: ${{ vars.DPF_PR_VERIFY_PUBLIC_KEY }}
         run: node scripts/pr-head-verification.mjs admit
 
   verify:
     name: Verify dependency data without writes
     needs: admit
+    concurrency:
+      group: dependency-head-verification-${{ inputs.pr_number }}-${{ inputs.head_sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -75,15 +72,17 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           path: trusted
+          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: trusted/.node-version
           package-manager-cache: false
       - name: Recheck the admission before fetching any candidate source
-        env:
-          VERIFY_DISPATCH_ACTOR_ID: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
-          VERIFY_PUBLIC_KEY: ${{ vars.DPF_PR_VERIFY_PUBLIC_KEY }}
         run: node trusted/scripts/pr-head-verification.mjs admit
+      - name: Prove the signed base is in protected main history
+        env:
+          VERIFY_BASE: ${{ inputs.base_sha }}
+        run: node trusted/scripts/pr-head-verification.mjs verify-base trusted "$VERIFY_BASE" "$GITHUB_SHA"
       - name: Fetch exact PR objects without checking out either snapshot
         env:
           VERIFY_HEAD: ${{ inputs.head_sha }}

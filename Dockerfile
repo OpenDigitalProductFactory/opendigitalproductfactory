@@ -74,6 +74,7 @@ RUN pnpm install --frozen-lockfile
 
 # ─── Stage 3: build ───────────────────────────────────────────────────────────
 FROM deps AS build
+COPY scripts/lib/pr-head-verification-admission.mjs scripts/lib/pr-head-verification-admission.d.mts ./scripts/lib/
 # Copy source EXCLUDING pnpm-lock.yaml (preserve the deps stage lockfile which has no expo entries)
 COPY pnpm-workspace.yaml tsconfig.base.json .gitignore ./
 COPY scripts/set-hooks-path.mjs ./scripts/
@@ -115,6 +116,7 @@ RUN NODE_OPTIONS="--max-old-space-size=8192" NEXT_TELEMETRY_DISABLED=1 pnpm --fi
 
 # ─── Stage 4: init (build source for migrations, seed, Prisma client) ─────────
 FROM deps AS init
+COPY scripts/lib/pr-head-verification-admission.mjs scripts/lib/pr-head-verification-admission.d.mts ./scripts/lib/
 COPY pnpm-workspace.yaml tsconfig.base.json .gitignore ./
 COPY docker-compose.yml docker-compose.release.yml docker-compose.pki.yml docker-compose.organization-trust.yml docker-compose.tls.yml docker-compose.edge-actions.yml ./
 # The install docs tell operators to run these (docs/install/linux.md,

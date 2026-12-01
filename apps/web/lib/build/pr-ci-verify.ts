@@ -7,14 +7,18 @@ import type { ToolResult } from "@/lib/mcp-tool-types";
 import { isEligiblePrCustodyRoom, readPrCustodyRecord, repairDispatchDeadline } from "./pr-custody-contract";
 import { productionWorkroomRepairDeps, TERMINAL_ROOM_STATUSES, type WorkroomPrCiRepairDeps } from "./pr-custody-repair-runtime";
 
+import { verificationTrustConfigured } from "../../../../scripts/lib/pr-head-verification-admission.mjs";
 import { prepareVerificationIssuer, type VerificationIssuer } from "./pr-verification-issuer";
 
+const UNPROVISIONED = "HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED" as const;
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 export type PrVerificationDispatchResult =
   | { outcome: "dispatched"; requestId: string }
   | "verification-not-granted"
   | "verification-stale-head"
+  | "verification-base-not-main"
+  | typeof UNPROVISIONED
   | "verification-authority-changed"
   | "verification-grant-refused"
   | "verification-already-used"
@@ -46,6 +50,7 @@ export type PrVerificationObservation = {
   url: string;
   headSha: string;
   baseSha?: string | null;
+  baseBranch?: string | null;
 };
 
 export type PrVerificationDeps =
@@ -53,7 +58,7 @@ export type PrVerificationDeps =
     /** True when this room already recorded a dispatched verification of this head. */
     readDispatchReceipt(roomId: string, headSha: string): Promise<boolean>;
     observePullRequest(): Promise<PrVerificationObservation | null>;
-    prepareDispatch(repository: string): Promise<VerificationIssuer | null>;
+    prepareDispatch(repository: string): Promise<VerificationIssuer | typeof UNPROVISIONED | null>;
     now?(): Date;
   };
 
@@ -95,6 +100,12 @@ export async function dispatchWorkroomPrVerification(
 
   const headSha = room.headSha.toLowerCase();
   if (await deps.readDispatchReceipt(room.id, headSha)) return "verification-already-used";
+  // Resolve dispatch configuration before spending the one reservation. An
+  // unprovisioned protected pin never burns a reservation or requests a run.
+  const dispatch = await deps.prepareDispatch(repository).catch(() => null);
+  if (dispatch === UNPROVISIONED) return UNPROVISIONED;
+  if (!dispatch) return "unavailable";
+
   const observe = async () => {
     const observed = await deps.observePullRequest().catch(() => null);
     return observed?.state === "OPEN" && !observed.merged && observed.number === input.prNumber
@@ -102,14 +113,12 @@ export async function dispatchWorkroomPrVerification(
   };
   const before = await observe();
   if (!before) return "unavailable";
+  if (before.baseBranch !== "main") return "verification-base-not-main";
   if (before.headSha.toLowerCase() !== headSha) return "verification-stale-head";
   const baseSha = before.baseSha!.toLowerCase();
 
-  // Resolve signing and the separate Actions credential before spending the one
-  // reservation. Use a clock sample taken before the reservation write: this
-  // deadline can only be earlier than the persisted reservation's deadline.
-  const dispatch = await deps.prepareDispatch(repository).catch(() => null);
-  if (!dispatch) return "unavailable";
+  // A clock sample before the reservation write sets a deadline no later than
+  // that of the persisted reservation.
   const now = deps.now ?? (() => new Date());
   const expiresAt = +repairDispatchDeadline(now());
   const claim = await deps.claimDispatch?.(room.id, headSha, "verify", false, input.authorizedUpdatedAt);
@@ -133,6 +142,7 @@ export async function dispatchWorkroomPrVerification(
   // unknown or changed observation stops this attempt and can never reopen it.
   const after = await observe();
   if (!after) return stop("unavailable", "pull-request-unavailable");
+  if (after.baseBranch !== "main") return stop("verification-base-not-main", "base-branch-not-main");
   if (after.headSha.toLowerCase() !== headSha || after.baseSha?.toLowerCase() !== baseSha) {
     return stop("verification-stale-head", "pull-request-source-changed");
   }
@@ -190,6 +200,7 @@ export function productionVerificationDeps(target: { owner: string; repo: string
       return readToken ? observeGithubPullRequest({ owner: target.owner, repo: target.repo, prNumber: target.prNumber, token: readToken }) : null;
     },
     async prepareDispatch(repository) {
+      if (!verificationTrustConfigured()) return UNPROVISIONED;
       return prepareVerificationIssuer(repository, process.env, await token());
     },
   };

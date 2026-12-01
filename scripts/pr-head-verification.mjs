@@ -27,6 +27,14 @@ export const snapshotPaths = [
   "sbom/singleton-baseline.json",
 ];
 
+function verifyBase(trustedCheckout, base, main) {
+  const sha = /^[a-f0-9]{40}$/;
+  if (!sha.test(base) || !sha.test(main) || gitText(["rev-parse", "HEAD"], { cwd: trustedCheckout }) !== main) {
+    throw new Error("trusted checkout does not match the protected main commit");
+  }
+  gitText(["merge-base", "--is-ancestor", base, main], { cwd: trustedCheckout });
+}
+
 function snapshot(objects, sha, destination) {
   if (!/^[a-f0-9]{40}$/.test(sha ?? "") || gitText(["rev-parse", "--is-bare-repository"], { cwd: objects }) !== "true"
       || gitText(["rev-parse", "--verify", `${sha}^{commit}`], { cwd: objects }) !== sha) {
@@ -114,7 +122,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         VERIFY_ADMISSION: input.admission, VERIFY_REQUEST_ID: input.request_id,
         VERIFY_PR: input.pr_number, VERIFY_HEAD: input.head_sha, VERIFY_BASE: input.base_sha,
       })) throw new Error("DPF admission refused");
-    } else if (action === "snapshot" && args.length === 3) snapshot(...args);
+    } else if (action === "verify-base" && args.length === 3) verifyBase(...args);
+    else if (action === "snapshot" && args.length === 3) snapshot(...args);
     else if (action === "diagnose" && args.length === 2) {
       if (process.version !== `v${readFileSync(args[1], "utf8").trim()}`) throw new Error("runtime pin mismatch");
       await diagnose(args[0]);

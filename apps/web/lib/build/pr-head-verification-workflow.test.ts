@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "vitest";
+import { verifiesWorkflowAdmission } from "../../../../scripts/lib/pr-head-verification-admission.mjs";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const pin = join(root, ".node-version");
@@ -57,21 +58,28 @@ test("admits only signed exact first-attempt protected-main dispatches from the 
     const payload = Buffer.from(JSON.stringify({ v: 1, ...identity, expiresAt: now + 60_000, ...claims })).toString("base64url");
     return payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url");
   };
+  const trust = { actorId: "1234567", publicKey: publicKey.export({ type: "spki", format: "pem" }) };
   const env = {
     GITHUB_REPOSITORY: "o/r", GITHUB_REF: "refs/heads/main", GITHUB_REF_PROTECTED: "true",
     GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_RUN_ATTEMPT: "1", GITHUB_ACTOR_ID: "1234567",
-    VERIFY_DISPATCH_ACTOR_ID: "1234567", VERIFY_PUBLIC_KEY: publicKey.export({ type: "spki", format: "pem" }),
+    VERIFY_DISPATCH_ACTOR_ID: trust.actorId, VERIFY_PUBLIC_KEY: trust.publicKey,
   };
   const dir = scratch();
   const eventFile = join(dir, "event.json");
-  const admit = ({ admission = packet(), request_id = identity.requestId, pr_number = "123",
+  const admitCli = ({ admission = packet(), request_id = identity.requestId, pr_number = "123",
     head_sha = identity.headSha, base_sha = identity.baseSha, ...overrides }: Record<string, string | undefined> = {}) => {
     writeFileSync(eventFile, JSON.stringify({ inputs: { admission, request_id, pr_number, head_sha, base_sha } }));
     return spawnSync(process.execPath, [runner, "admit"], {
       env: { ...env, ...overrides, GITHUB_EVENT_PATH: eventFile, NODE_ENV: "test" }, encoding: "utf8",
     });
   };
-  assert.equal(admit().status, 0);
+  assert.equal(admitCli().status, 2, "ambient actor and public key cannot enable the unprovisioned runner");
+  const admit = ({ admission = packet(), request_id = identity.requestId, pr_number = "123",
+    head_sha = identity.headSha, base_sha = identity.baseSha, ...overrides }: Record<string, string | undefined> = {}) =>
+    verifiesWorkflowAdmission({ ...env, ...overrides, VERIFY_ADMISSION: admission, VERIFY_REQUEST_ID: request_id,
+      VERIFY_PR: pr_number, VERIFY_HEAD: head_sha, VERIFY_BASE: base_sha }, now, trust);
+  assert.equal(admit(), true);
+
   for (const values of [
     { admission: "" }, { admission: packet({ expiresAt: now - 1 }) },
     { admission: packet({ expiresAt: now + 6 * 60_000 }) },
@@ -79,7 +87,7 @@ test("admits only signed exact first-attempt protected-main dispatches from the 
     { GITHUB_ACTOR_ID: "9" }, { GITHUB_RUN_ATTEMPT: "2" }, { GITHUB_REF: "refs/heads/other" },
     { GITHUB_REF_PROTECTED: "false" }, { GITHUB_REPOSITORY: "o/other" }, { pr_number: "124" },
     { head_sha: "c".repeat(40) }, { base_sha: "d".repeat(40) }, { request_id: "" },
-  ]) assert.equal(admit(values).status, 2, JSON.stringify(Object.keys(values)));
+  ]) assert.equal(admit(values), false, JSON.stringify(Object.keys(values)));
 });
 
 test("admitted guard execution has read-only input, no network and no shared cache", () => {
@@ -131,4 +139,36 @@ test("never checks out the head or base, even during authenticated data acquisit
   assert.equal((workflow.match(/persist-credentials: false/g) ?? []).length, 2);
   assert.match(workflow, /git init --bare/);
   assert.doesNotMatch(workflow, /(?:git checkout|git switch|contents: write|actions: write)/);
+});
+
+
+test("uses no mutable repository variables for trust", () => {
+  assert.doesNotMatch(workflow, /\bvars\s*(?:\.|\[)/);
+  assert.match(workflow, /concurrency:[\s\S]*group:.*inputs\.pr_number.*inputs\.head_sha/);
+});
+
+test("proves base ancestry in the exact trusted main checkout, rejecting a retargeted sibling", () => {
+  const repo = scratch();
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-b", "main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("commit", "--allow-empty", "-m", "older main");
+  const older = git("rev-parse", "HEAD");
+  git("branch", "untrusted-base");
+  git("commit", "--allow-empty", "-m", "trusted main tip");
+  const main = git("rev-parse", "HEAD");
+  git("switch", "untrusted-base");
+  git("commit", "--allow-empty", "-m", "retargeted failing base");
+  const sibling = git("rev-parse", "HEAD");
+  git("switch", "main");
+  const confirm = (base: string, pin = main) => spawnSync(process.execPath, [runner, "verify-base", repo, base, pin], { encoding: "utf8" });
+  assert.equal(confirm(older).status, 0);
+  assert.equal(confirm(sibling).status, 2);
+  assert.equal(confirm(older, sibling).status, 2);
+  assert.match(workflow, /node trusted\/scripts\/pr-head-verification\.mjs verify-base/);
 });
