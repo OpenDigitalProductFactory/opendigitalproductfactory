@@ -124,7 +124,7 @@ const definitions: RegisteredToolDefinition[] = [{
   sideEffect: true,
   buildPhases: ["review", "ship"],
 }, {
-  name: SAVED_REVIEW_ELIGIBILITY_TOOL,
+  name: "verify_semantic_review_eligibility",
   description: "AI Ops: evaluate the current router for every required branch of an exact saved review. Returns the routing inputs and endpoint/account exclusions without starting inference or changing policy. Records scoped health evidence for eligible recovery, or a failed diagnostic. The original requester must separately use retry_semantic_review.",
   inputSchema: { type: "object", properties: {
     taskRunId: { type: "string", description: "Saved semantic review TaskRun id." },
