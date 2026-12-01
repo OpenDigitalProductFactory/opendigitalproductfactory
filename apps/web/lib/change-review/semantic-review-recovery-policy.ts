@@ -131,7 +131,7 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
       : allowanceResetAt ? `The reviewer's daily allowance for paid AI is used; no provider was asked. It resets at ${allowanceResetAt}. Submit a fresh review after the reset, or after an owner raises it in Admin > Platform Development > Paid AI allowance.`
       : executionUncertain ? "The original execution outcome is unknown. Use the owned recovery details to establish complete execution settlement before requesting any retry or successor."
       : boundaryRefusal ? WORKROOM_PAYLOAD_BOUNDARY_ACTION
-      : snapshot.eligibilityBlocked ? "Verify scoped endpoint eligibility remediation and record fresh runtime evidence before requesting recovery. An unchanged retry cannot resolve this refusal; the original budget still applies."
+      : snapshot.eligibilityBlocked ? "Ask AI Ops to run verify_semantic_review_eligibility for this task and its exact request digest. An unchanged retry cannot resolve this refusal; the original budget still applies."
       : capacityRecovery && successorOnCapacity ? `No branch reached a provider. The server rechecks capacity after ${capacityRecovery.nextCheckAt} and then starts one successor review of this change; do not submit duplicate inference.`
       : capacityRecovery ? `The server will recheck capacity after ${capacityRecovery.nextCheckAt} within the original window; do not submit duplicate inference.`
       : budget === "available" ? "Reconcile the execution, then confirm retry_semantic_review if replacement is required."

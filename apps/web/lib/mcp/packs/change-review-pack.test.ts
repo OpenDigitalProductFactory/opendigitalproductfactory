@@ -112,10 +112,11 @@ describe("change-review MCP pack", () => {
     });
   });
 
-  it("exposes native review and outcome-correlation operations", () => {
+  it("exposes native review, eligibility verification, and outcome-correlation operations", () => {
     expect(changeReviewPack.definitions.map((definition) => definition.name)).toEqual([
       "review_semantic_change",
       "record_semantic_review_outcome",
+      "verify_semantic_review_eligibility",
       "retry_semantic_review",
       "record_semantic_review_exemption",
     ]);
@@ -123,6 +124,7 @@ describe("change-review MCP pack", () => {
       "review_semantic_change",
       "record_semantic_review_outcome",
       "retry_semantic_review",
+      "verify_semantic_review_eligibility",
       "record_semantic_review_exemption",
     ]);
   });
@@ -131,6 +133,13 @@ describe("change-review MCP pack", () => {
     expect(changeReviewPack.definitions.find(d => d.name === "record_semantic_review_exemption")).toMatchObject({ consequence: "authority", requiredCapability: "manage_platform" });
     expect(changeReviewPack.definitions.find(d => d.name === "review_semantic_change")?.consequence).toBeUndefined();
     expect(isToolAllowedByGrants("record_semantic_review_exemption", ["view_platform"])).toBe(false);
+  });
+
+  it("admits the existing provider-operations grant to verify but not retry", () => {
+    expect(changeReviewPack.definitions.find(d => d.name === "verify_semantic_review_eligibility"))
+      .toMatchObject({ requiredCapability: "manage_provider_connections", consequence: "irreversible" });
+    expect(isToolAllowedByGrants("verify_semantic_review_eligibility", ["agent_control_read"])).toBe(true);
+    expect(isToolAllowedByGrants("retry_semantic_review", ["agent_control_read"])).toBe(false);
   });
 
   it("requires evidence-writing authority", () => {

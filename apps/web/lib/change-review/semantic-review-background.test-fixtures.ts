@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
     runtimeVerification: { findUnique: vi.fn() }, taskArtifact: { findUnique: vi.fn() }, taskNode: { findMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     workroom: { findUnique: vi.fn() }, $transaction: vi.fn() },
   reserve: vi.fn(), authority: vi.fn(), dispatch: vi.fn(), evidence: vi.fn(), activity: vi.fn(), publish: vi.fn(), send: vi.fn(),
-  resolveFailureEvidence: vi.fn(),
+  resolveFailureEvidence: vi.fn(), previewReview: vi.fn(),
 }));
 export { mocks };
 vi.mock("@dpf/db", () => ({ prisma: mocks.db }));
@@ -17,7 +17,7 @@ vi.mock("@/lib/work-capsules/work-capsule-store", () => ({ recordWorkCapsuleEvid
 vi.mock("@/lib/work-capsules/activity-events", () => ({ publishRecordedWorkCapsuleActivity: mocks.publish }));
 vi.mock("@/lib/portal-context/invalidation", () => ({ revalidatePortalContext: vi.fn() }));
 vi.mock("./semantic-review-authority", () => ({ verifySemanticReviewAuthority: mocks.authority }));
-vi.mock("./routed-semantic-review", () => ({ dispatchRoutedSemanticReview: mocks.dispatch }));
+vi.mock("./routed-semantic-review", () => ({ dispatchRoutedSemanticReview: mocks.dispatch, previewRoutedSemanticReview: mocks.previewReview }));
 vi.mock("@/lib/self-upgrade/quiescence", () => ({ getQuiescenceLevel: vi.fn(async () => "normal") }));
 import { getQuiescenceLevel } from "@/lib/self-upgrade/quiescence";
 vi.mock("./failure-analysis-evidence", () => ({ resolveFailureAnalysisEvidence: mocks.resolveFailureEvidence }));
@@ -76,5 +76,7 @@ beforeEach(() => {
     state.providerCalls += 1; return result;
   }));
   mocks.send.mockResolvedValue(undefined);
+  mocks.previewReview.mockImplementation(async () => ["change-reviewer", ...state.packet.input.identity.specialistIds]
+    .map(agentId => ({ agentId, selectedEndpoint: "eligible" })));
 });
 

@@ -120,12 +120,16 @@ export function expandProviderAccountCandidates(
   accounts: readonly ProviderAccountCandidateFacts[],
   defaultReady: boolean,
   _capabilityOverrides: unknown,
+  includeUnavailable = false,
 ): EndpointManifest[] {
   const owned = accounts.filter(account => account.providerId === manifest.providerId);
   const defaultId = `provider-default-${manifest.providerId}`;
   const defaultAccount = owned.find(account => account.connectionId === defaultId);
   const result: EndpointManifest[] = [];
-  if (defaultReady && (!defaultAccount || ["active", "degraded"].includes(defaultAccount.status))) {
+  const statusReason = (status: string) => `Provider account status is '${status}'`;
+  const defaultUnavailable = defaultAccount && !["active", "degraded"].includes(defaultAccount.status)
+    ? statusReason(defaultAccount.status) : !defaultReady ? "Provider account is unconfigured" : null;
+  if (!defaultUnavailable) {
     // The documented Z.ai coding alias can use the legacy shared key without
     // owning that credential. Never invent an account binding or borrow it for
     // an explicit additional account; a configured coding override is owned.
@@ -133,16 +137,21 @@ export function expandProviderAccountCandidates(
     result.push({ ...manifest, modelProfileId: manifest.id, providerConnectionId: undefined, providerConnectionVersion: undefined,
       ...(boundDefault ? { providerConnectionId: defaultId, providerConnectionVersion: accountExecutionVersion(defaultAccount!),
         accountAuthMethod: accountAuthMethod(defaultAccount!.authMethod), executionChannel: defaultAccount!.executionChannel } : {}) });
+  } else if (includeUnavailable) {
+    result.push({ ...manifest, providerConnectionId: defaultId, eligibilityExclusionReason: defaultUnavailable });
   }
   for (const account of owned) {
-    if (account.connectionId === defaultId || !["active", "degraded"].includes(account.status)) continue;
+    if (account.connectionId === defaultId) continue;
+    const unavailable = !["active", "degraded"].includes(account.status);
+    if (unavailable && !includeUnavailable) continue;
     const authMethod = accountAuthMethod(account.authMethod);
     const isolatedCli = account.executionChannel === "subscription-cli"
       && (manifest.providerId === "codex" && ["api_key", "oauth2_authorization_code"].includes(authMethod)
         || manifest.providerId === "anthropic-sub" && authMethod === "oauth2_authorization_code");
     const supportedApi = account.executionChannel === "direct-api" && manifest.providerId !== "codex"
       && !(manifest.providerId === "anthropic-sub" && authMethod === "oauth2_authorization_code");
-    const exclusion = !account.credentialEntryId || account.credentialEntry?.status !== "ok"
+    const exclusion = unavailable ? statusReason(account.status)
+      : !account.credentialEntryId || account.credentialEntry?.status !== "ok"
       ? "Provider account authentication is not verified"
       : !account.modelsVerifiedAt || !account.accessibleModelIds.includes(manifest.modelId)
         ? "Model access is not verified for this provider account"

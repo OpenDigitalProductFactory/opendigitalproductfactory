@@ -3,9 +3,9 @@
   "selectionCliff": null,
   "entries": {
     "registry.toolDefinitions": {
-      "value": 469,
-      "reason": "BI-DDA6E7A3 adds list_job_runs. Agents could not learn whether a scheduled job (build/pr-delivery-reconcile) ran or how it ended, so the stuck-PR safety net could not be verified. It is read-only, reads the existing JobRun table, uses the existing work_capsule_read grant, and adds no core-tier entry.",
-      "recordedAt": "2026-11-28"
+      "value": 470,
+      "reason": "BI-65DE89EA adds one AI Ops verifier because the existing routing preview cannot bind its read or health evidence to an immutable review request, and the existing retry tool must remain a separate execution action.",
+      "recordedAt": "2026-12-01"
     },
     "registry.packFiles": {
       "value": 113,

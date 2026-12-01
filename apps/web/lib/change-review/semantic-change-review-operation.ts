@@ -264,22 +264,8 @@ async function performReview(args: {
   risk: SemanticReviewRisk;
   deps: SemanticChangeReviewOperationDeps;
 }): Promise<SemanticReviewReceipt> {
-  const prompt = buildSemanticChangeReviewPrompt({
-    artifactType: args.identity.artifactType,
-    requireFailureAnalysis: true,
-    title: args.input.title,
-    artifact: args.input.artifact,
-    verificationEvidence: `${args.input.verificationEvidence}\n\nFAILURE ANALYSIS:\n${JSON.stringify(args.input.failureAnalysis)}\n\nRESOLVED EVIDENCE:\n${JSON.stringify(boundReviewEvidence(args.input.resolvedFailureEvidence))}\n\nChallenge omitted failure modes and real business/user effects, claimed eliminations, prevention, containment, detection, recovery, final-change evidence and accountable residual risk. Scale depth to consequences. Missing credible analysis is blocking. Do not accept empty checkboxes or exhaustive zero-risk claims. Routine technical review recovery belongs to internal engineering; do not ask the business owner to select reviewers or approve technical details.`,
-  });
-  const result = await args.deps.dispatch(prompt, {
-    strategyProfile: args.activation.strategyProfile,
-    reviewerId: "change-reviewer",
-    specialistIds: args.identity.specialistIds,
-    surface: args.input.surface,
-    capsuleId: args.identity.capsuleId,
-    ...(args.input.artifactSource ? { serverRead: { artifact: args.input.artifact, ...args.input.artifactSource,
-      baseTreeHash: args.identity.baseTreeHash, headTreeHash: args.identity.headTreeHash } } : {}),
-  });
+  const { prompt, context } = prepareSemanticReviewDispatch(args.input, args.identity, args.activation.strategyProfile);
+  const result = await args.deps.dispatch(prompt, context);
   if (result.decision === "pass" && (!result.failureAnalysisReview?.adequate || result.failureAnalysisReview.rationale.trim().length < 20)) {
     result.decision = "fail";
     result.issues = [...result.issues, { severity: "critical", description: FAILURE_ANALYSIS_CHALLENGE_ISSUE }];
@@ -291,4 +277,26 @@ async function performReview(args: {
     result,
     rationale: args.activation.reason,
   }), failureAnalysis: args.input.failureAnalysis };
+}
+
+/** Exact inputs shared by the durable worker and its routing verifier. */
+export function prepareSemanticReviewDispatch(input: SemanticChangeReviewOperationInput,
+  identity: SemanticReviewIdentity, strategyProfile: StrategyProfile) {
+  const prompt = buildSemanticChangeReviewPrompt({
+    artifactType: identity.artifactType,
+    requireFailureAnalysis: true,
+    title: input.title,
+    artifact: input.artifact,
+    verificationEvidence: `${input.verificationEvidence}\n\nFAILURE ANALYSIS:\n${JSON.stringify(input.failureAnalysis)}\n\nRESOLVED EVIDENCE:\n${JSON.stringify(boundReviewEvidence(input.resolvedFailureEvidence))}\n\nChallenge omitted failure modes and real business/user effects, claimed eliminations, prevention, containment, detection, recovery, final-change evidence and accountable residual risk. Scale depth to consequences. Missing credible analysis is blocking. Do not accept empty checkboxes or exhaustive zero-risk claims. Routine technical review recovery belongs to internal engineering; do not ask the business owner to select reviewers or approve technical details.`,
+  });
+  const context: SemanticChangeReviewDispatchContext = {
+    strategyProfile,
+    reviewerId: "change-reviewer",
+    specialistIds: identity.specialistIds,
+    surface: input.surface,
+    capsuleId: identity.capsuleId,
+    ...(input.artifactSource ? { serverRead: { artifact: input.artifact, ...input.artifactSource,
+      baseTreeHash: identity.baseTreeHash, headTreeHash: identity.headTreeHash } } : {}),
+  };
+  return { prompt, context };
 }
