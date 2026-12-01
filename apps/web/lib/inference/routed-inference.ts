@@ -191,12 +191,15 @@ async function prepareRoute(
       allowedProviders: screen.routeContext.allowedProviders,
       deniedProviders: screen.routeContext.deniedProviders,
       residencyPolicy: screen.routeContext.residencyPolicy,
-      // EP-MODEL-TIER-ROUTING: a "local"-tier call forces local_only (keep
-      // small/simple work on-box) even when the global switch is off; "robust"
-      // leaves routing free to prefer a frontier endpoint. The global local-only
-      // switch still wins for every call (the sovereign master toggle).
+      // Residency comes from the screen, the task requirement and the explicit
+      // platform local-only switch (the sovereign master toggle). `modelTier`
+      // is a cost/quality preference only and never sets local_only here; see
+      // buildInitialRouteContext (BI-8B4359DE, BI-D95E97B1).
     },
   });
+  // A tokenized projection may ride only the installation's subscription CLI
+  // or local routes, on the first attempt and on every fallback (BI-D95E97B1).
+  if (screen.receipt.transformation === "tokenized") contract.tokenizedProjection = true;
 
   const requestedBudgetClass = contract.budgetClass;
   if (prep?.nativeRuntime) contract = { ...contract, budgetClass: spendAwareBudgetClass(contract.budgetClass, prep.nativeRuntime.budgetStatus) };
@@ -412,7 +415,8 @@ async function routeAndCallAttempt(
   const persistFailedDecision = () => persistFailedRouteDecision(decision, options);
   const noEligible = (reason: string, missingCapability?: string) => new NoEligibleEndpointsError(
     taskType, reason, decision.excludedCount, missingCapability, options?.agentId,
-    routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, decision.excludedCount, decision.excludedReasons));
+    routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, decision.excludedCount, decision.excludedReasons,
+      decision.inferenceDataScreenReceipt?.maskAttemptReason));
 
   // EP-AGENT-CAP-002: Agent capability floor — hard block, no graceful degradation.
   // Only throw if the routing evidence shows the capability floor was the ACTUAL cause

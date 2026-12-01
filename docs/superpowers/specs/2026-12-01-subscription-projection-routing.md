@@ -67,8 +67,9 @@ the server read, never from request text:
   archived, confidential, restricted or ownerless room yields no binding, so
   the screen keeps its existing local-only clamp.
 - **Planning.** The routed plan-generation call is a single request message of
-  development work. It reuses the same helper with the Build's accountable
-  owner, so plan generation is screened and projected the same way.
+  development work. It reads the Build's own unarchived Workroom record and
+  reuses the same helper, so plan generation is screened and projected the
+  same way. A Build with no readable, owned room gets no binding.
 - **Coding.** The live coding path does not send its payload through
   `routeAndCall`: Build Studio selects a CLI engine with a generic preview and
   the engine runs in the sandbox. That path already treats tier as a
@@ -81,6 +82,14 @@ The binding never authorizes anything by itself. The PDP must still return
 transform, and every transformed value must be tokenized with a binding and no
 unbound occurrence (`isLosslessProjection`). Anything less is refused as
 before, with its existing `maskAttemptReason`.
+
+Text the public forge already serves for the reviewed commits (the
+`publishedText` carve-out) is probed for the record but is never data
+evidence, so it is not asked to have a mask transform. Without that, a public
+diff beside one contact address failed mask coverage and kept the whole
+review local. Unpublished source still has no covering transform and keeps its
+existing refusal; deciding what a mask means for whole-body source remains
+with BI-F9E1A9CB.
 
 Review and planning never restore tokens. Their output is recorded as the
 model wrote it, with placeholders in place. Tokens are not turned into tool
@@ -106,9 +115,10 @@ subscription route, fails before any provider call with
 eligibility summary carries the residency, the exclusion buckets and, new, the
 screen's bounded `maskAttemptReason`. The review background owner already
 records that as `review-endpoint-ineligible` with `providerOutcome:
-"not-dispatched"`; recovery classifies it as `routing-blocked`, not as a
-capacity wait, so it is never queued for the local GPU and never retried into
-a provider. Releasing it takes a changed fact: a subscription connection
+"not-dispatched"`, and the inline review dispatcher now returns the same typed
+result instead of a generic capacity-or-transport failure. Recovery classifies
+it as `routing-blocked`, not as a capacity wait, so it is never queued for the
+local GPU and never retried into a provider. Releasing it takes a changed fact: a subscription connection
 becoming eligible, the room's binding becoming valid, or a local endpoint
 becoming available.
 
@@ -128,13 +138,13 @@ it.
 
 | ID | Proof |
 | --- | --- |
-| AC-1 | `subscription-projection-review.e2e.test.ts`: the real review dispatcher, route resolver, screen, contract, V2 pipeline and fallback chain reach a captured CLI adapter; the wire holds allowed text and placeholders only. |
+| AC-1 | `apps/web/lib/change-review/subscription-projection-review.e2e.test.ts`: the real review dispatcher, route resolver, screen, contract, V2 pipeline and fallback chain reach a captured CLI adapter; the wire holds allowed text and placeholders only. |
 | AC-2 | Same file: missing room, archived room, ownerless room, unbound span outside the covered path and restricted content stay local-only and surface a typed non-dispatched refusal. |
-| AC-3 | Same file and `pipeline-v2` tests: tokenized work never selects or falls back to a direct-API or API-key account; with no subscription route it is held. |
+| AC-3 | Same file and `apps/web/lib/routing/tokenized-projection-route.test.ts`: tokenized work never selects or falls back to a direct-API or API-key account; with no subscription route it is held. |
 | AC-4 | Held work never reaches `callProvider` and is classified `routing-blocked`, not a capacity wait. |
 | AC-5 | Local-only switch, restricted denial and capability floors still exclude; tier stays a preference. |
 | AC-6 | `embedding.ts` unchanged; its tests pass unmodified. |
-| AC-7 | Plan generation passes a server-derived binding through the same helper. |
+| AC-7 | `apps/web/lib/build/plan-on-approval-projection.test.ts`: plan generation passes the Build Workroom's binding through the same helper; the coding path is shown not to use the screened route. |
 | AC-8 | After deployment, a matched-window comparison of local-only screen outcomes against the prior baseline, with no causal savings claimed from unmatched traces. |
 
 ## Proposed principle

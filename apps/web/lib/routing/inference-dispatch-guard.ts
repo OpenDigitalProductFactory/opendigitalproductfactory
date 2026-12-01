@@ -1,6 +1,7 @@
 import type { InferenceDataScreenReceipt } from "@/lib/inference/data-screening/types";
 import { isDecisionVersionSnapshotStillFresh } from "@/lib/govern/data/policy-enforcement";
 import { isLocalProviderId } from "./provider-locality";
+import { isTokenizedProjectionRouteEligible } from "./tokenized-projection-route";
 import type { SensitivityLevel } from "./types";
 
 type GuardedDecision = {
@@ -14,6 +15,8 @@ type GuardedCandidate = {
   providerId: string;
   excluded: boolean;
   excludedReason?: string;
+  executionChannel?: string;
+  accountAuthMethod?: string;
 };
 
 export class UnsafeInferenceDispatchError extends Error {
@@ -107,6 +110,9 @@ export function isEligibleForScreenedDispatch(
     return false;
   }
 
+  // A tokenized projection may not reach a metered route on any attempt,
+  // including a fallback the ranker kept (BI-D95E97B1).
+  if (receipt.transformation === "tokenized" && !isTokenizedProjectionRouteEligible(candidate)) return false;
   return receipt.routeEffect !== "local-only" || isLocalProviderId(candidate.providerId);
 }
 

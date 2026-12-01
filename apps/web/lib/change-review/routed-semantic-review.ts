@@ -3,6 +3,8 @@ import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "@/lib/ro
 import { CHANGE_REVIEWER_ROUTE_AGENT } from "@/lib/tak/change-reviewer-route";
 import { parseSemanticReviewResponse, WORKROOM_PAYLOAD_BOUNDARY_REASON, type SemanticReviewResult } from "./semantic-change-review";
 import { semanticReviewMinimumContextTokens, SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS } from "./semantic-review-context-floor";
+import { endpointIneligibleSummary } from "./semantic-review-evidence-budget";
+import { readRoutingEligibility } from "@/lib/inference/routing-exclusion-buckets";
 import type { SemanticChangeReviewDispatchContext } from "./semantic-change-review-operation";
 import { INTERNAL_SEMANTIC_REVIEW_ROUTE, resolveSemanticReviewRoute, type SemanticReviewRoute, type ServerReadReviewArtifact } from "./semantic-review-source-sensitivity";
 import {
@@ -123,6 +125,9 @@ async function prepareBranches(prompt: string, context: SemanticChangeReviewDisp
         requestContractHints: { taskType: "build-review" },
       },
       ...(route.sourceCodeProvenance ? { sourceCodeProvenance: route.sourceCodeProvenance } : {}),
+      // BI-D95E97B1: the room's server-read binding lets the screen tokenize
+      // protected brief values for a subscription route; review never restores them.
+      ...(route.projection ? { responseRehydration: route.projection } : {}),
       agentId: branch.agentId,
       agentDisplayName: branch.displayName,
       effort: context.strategyProfile === "document-authority" ? "max" : "high",
@@ -220,6 +225,15 @@ export async function dispatchRoutedSemanticReview(
     if (branch.reason instanceof WorkroomPayloadBoundaryError && branch.reason.providerDispatch === "not-started") {
       return [{ decision: "inconclusive", issues: [], summary: `${agentId}: ${branch.reason.message}`,
         inconclusiveReason: WORKROOM_PAYLOAD_BOUNDARY_REASON }];
+    }
+    // BI-D95E97B1: a typed refusal proven before dispatch is a held route, not
+    // a capacity or transport failure. Same shape the background owner records,
+    // so recovery classifies it routing-blocked and never queues it for capacity.
+    const eligibility = branch.reason instanceof NoEligibleEndpointsError && branch.reason.providerDispatch === "not-started"
+      ? readRoutingEligibility(branch.reason.eligibility) : null;
+    if (eligibility) {
+      return [{ decision: "inconclusive", issues: [], summary: `${agentId}: ${endpointIneligibleSummary([eligibility])}`,
+        inconclusiveReason: "review-endpoint-ineligible", routingEligibility: [eligibility] }];
     }
     rejected++;
     return [];

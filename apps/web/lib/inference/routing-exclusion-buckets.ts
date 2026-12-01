@@ -60,6 +60,7 @@ export function bucketExclusionReason(reason: string): RoutingExclusionBucket {
   if (text.includes("requires capability") || text.includes("missing required capability")) return "capability-floor";
   if (text.includes("context window too small")) return "context-window";
   if (text.includes("activity completion allowance")) return "output-capacity";
+  if (text.includes("tokenized projection requires a subscription cli route")) return "projection-route";
   if (text.includes("residency policy")) return "residency";
   if (text.startsWith("status is")) return "endpoint-status";
   if (text.includes("modelclass")) return "model-class";
@@ -83,6 +84,7 @@ const TIE_BREAK_ORDER: RoutingExclusionBucket[] = [
   "context-window",
   "output-capacity",
   "residency",
+  "projection-route",
   "endpoint-status",
   "model-class",
   "other",
@@ -199,6 +201,10 @@ export function explainExclusion(
     case "residency":
       return { message: `${bucketed.count} of ${bucketed.total} endpoints do not meet the residency requirement.`,
         remediation: "Verify an eligible model within the required data boundary.", href: "/platform/ai/providers" };
+    case "projection-route":
+      return { message: `${bucketed.count} of ${bucketed.total} endpoints are not subscription routes, and this work may leave the installation only as a protected projection on a subscription you already hold.`,
+        remediation: "Connect or re-authenticate a subscription CLI account, or let the work run on a local model. Paid API routes are never used for protected projections.",
+        href: "/platform/ai/providers" };
     case "model-class":
       return {
         message:
@@ -220,12 +226,16 @@ export function explainExclusion(
 
 const SENSITIVITIES = ["development", "public", "internal", "confidential", "restricted"];
 const RESIDENCIES = ["local_only", "approved_cloud", "any_enabled", "unknown"];
+/** Bounded screen outcomes a typed hold may carry; never payload content (BI-D95E97B1). */
+const SCREEN_REASONS = ["mask-no-obligation", "mask-no-transformation", "mask-materiality-unbound",
+  "mask-materiality-refused", "mask-coverage-unsupported", "mask-authorization-refused"];
 export function routingEligibilitySummary(sensitivity: string, residencyPolicy: string | undefined,
-  excludedCount: number, reasons: readonly string[]): RoutingEligibility {
+  excludedCount: number, reasons: readonly string[], screenReason?: string): RoutingEligibility {
   return { sensitivity: SENSITIVITIES.includes(sensitivity) ? sensitivity : "internal",
     residencyPolicy: RESIDENCIES.includes(residencyPolicy ?? "") ? residencyPolicy! : "unknown",
     excludedCount: Number.isSafeInteger(excludedCount) && excludedCount >= 0 ? excludedCount : 0,
-    exclusions: dominantExclusion(reasons)?.breakdown ?? [] };
+    exclusions: dominantExclusion(reasons)?.breakdown ?? [],
+    ...(screenReason && SCREEN_REASONS.includes(screenReason) ? { screenReason } : {}) };
 }
 /** Validate persisted diagnostics again at every public projection boundary. */
 export function readRoutingEligibility(value: unknown): RoutingEligibility | null {
@@ -241,6 +251,8 @@ export function readRoutingEligibility(value: unknown): RoutingEligibility | nul
       || !Number.isSafeInteger(item.count) || item.count < 1) return null;
     exclusions.push({ bucket: item.bucket, count: item.count });
   }
+  if (row.screenReason !== undefined && (typeof row.screenReason !== "string" || !SCREEN_REASONS.includes(row.screenReason))) return null;
   return { sensitivity: row.sensitivity, residencyPolicy: row.residencyPolicy,
-    excludedCount: row.excludedCount as number, exclusions };
+    excludedCount: row.excludedCount as number, exclusions,
+    ...(typeof row.screenReason === "string" ? { screenReason: row.screenReason } : {}) };
 }

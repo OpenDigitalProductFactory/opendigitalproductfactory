@@ -17,6 +17,7 @@ import {
   type ScreenInferencePayloadInput,
 } from "./screen-inference-payload";
 import type { InferenceDataScreenReceipt, MessageOrigin } from "./types";
+import { isPublishedSourceMatch } from "./source-code-provenance";
 
 type RoutedScreenInput = {
   messages: ChatMessage[];
@@ -98,7 +99,11 @@ export function createRoutedInferenceScreen(input: RoutedScreenInput) {
       },
       {
         decision: maskDecision,
-        matches: rawScreen.classification.matches,
+        // A span the public forge already serves is probed for the record but is
+        // never data evidence (BI-3D5AC133); it needs no transform, so it must
+        // not make an otherwise covered mask fail coverage (BI-D95E97B1).
+        // Unpublished source keeps its existing coverage rule (BI-F9E1A9CB).
+        matches: rawScreen.classification.matches.filter((match) => !isPublishedSourceMatch(match)),
         detailUse: sensitiveDetailUse,
         ...(routeBindings.length > 0
           ? {
