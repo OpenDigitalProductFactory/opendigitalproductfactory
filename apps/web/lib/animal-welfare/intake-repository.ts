@@ -33,6 +33,7 @@ import {
   validateAnimalEvidence,
   type AnimalIntakeRequirementKey,
 } from "./intake-policy";
+import { READINESS_DECISION_PREFIX } from "./readiness-handoff";
 import type { AnimalCustodyStage, AnimalIntakeType } from "./lifecycle";
 import { evaluatePlacementReadiness, type PlacementReadiness } from "./placement-readiness";
 
@@ -642,7 +643,7 @@ export async function markAnimalPlacementReady(input: {
         fromStage: String(episode.currentStage),
         toStage: "placement_ready",
         kind: "stage_transition",
-        reason: `Readiness verified: ${readiness.satisfied.map((s) => s.requirementKey).join(", ")}`,
+        reason: `${READINESS_DECISION_PREFIX}${readiness.satisfied.map((s) => s.requirementKey).join(", ")}`,
         actorPrincipalRef: context.actorPrincipalId,
         occurredAt: now,
       },

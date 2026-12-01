@@ -1,0 +1,25 @@
+{
+  "readiness": {
+    "heading": "Readiness decision",
+    "previousHeading": "Previous readiness decision",
+    "trigger": "Readiness decision for {$name}",
+    "previousTrigger": "Previous readiness decision for {$name}",
+    "noRecord": "No verification decision was recorded for this animal.",
+    "pastDecision": "This past decision does not reflect the animal’s current status.",
+    "verifiedOn": "Verified on",
+    "verifiedBy": "Verified by",
+    "nameUnavailable": "Name unavailable",
+    "checklist": "Checks recorded at verification",
+    "checklistUnavailable": "Checklist history is unavailable for this decision.",
+    "checks": {
+      "identity-check": "Identity and microchip check",
+      "intake-examination": "Intake examination",
+      "weight-condition": "Weight and body condition",
+      "vaccination": "Vaccination",
+      "parasite-treatment": "Parasite treatment",
+      "sterilization": "Sterilization",
+      "behaviour-assessment": "Behaviour assessment",
+      "housing": "Housing"
+    }
+  }
+}

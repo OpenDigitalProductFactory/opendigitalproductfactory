@@ -241,6 +241,35 @@ An authorized transition command may move the custody episode to
 snapshot. The transition appends an event and does not write a duplicate
 `isReady` flag.
 
+### Staff readiness handoff (BI-161C8C30)
+
+An authorized Rescue operator can expand **Readiness decision** from
+`/workspace/rescue/animals`. The existing roster keeps current status visible.
+The disclosure shows the latest saved verification time and canonically resolved
+verifier name when available, plus the display labels of the checklist keys
+recorded at the time. Label a decision on a now-in-care row as previous. A
+placement-ready row with no recorded decision says so. An unreadable checklist
+does not imply it passed or failed.
+
+Read the latest organization-scoped verification transition on the existing
+custody event stream. Resolve the verifier server-side through Principal and
+allowlist check labels through the existing intake vocabulary. Do not recompute
+history from today's checklist or project raw event reasons, contact data,
+medical notes, or identity references. No new route, migration, policy, or
+public-listing behavior.
+
+Design grounding: [Animal Shelter Manager](https://sheltermanager.com/repo/asm3_help/animals.html)
+keeps medical detail and activity history separate. The open-source
+[Animal Shelter schema](https://raw.githubusercontent.com/albdangarcia/animal-shelter/main/prisma/schema.prisma)
+likewise separates activity events from assessments and notes.
+[Adoptable](https://adoptable.io/) places status history on the animal record.
+Keep history on the roster for this single handoff. A separate detail route or
+expanded activity feed would add navigation or clutter without adding evidence.
+
+Verify the recorded, previous, unavailable and non-operator cases. Exercise the
+collapsed disclosure at desktop and phone widths with a fresh staff session
+before claiming served acceptance.
+
 ## Authorization, tenancy, and RLS
 
 - Reads and writes derive organization and operator principal on the server.

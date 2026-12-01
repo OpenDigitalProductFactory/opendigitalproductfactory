@@ -1,5 +1,6 @@
 import { loadCanonicalAnimalPopulation, type AnimalOperatingFactsClient } from "./operating-facts";
 import { prisma } from "@dpf/db";
+import { projectReadinessDecision, READINESS_DECISION_PREFIX } from "./readiness-handoff";
 
 import { loadWardBoard, type WardStoreClient } from "@/lib/ward/ward-store";
 import { summarizeKennelCapacity } from "@/lib/ward/ward-occupancy";
@@ -106,7 +107,7 @@ const ACTIVE_APPLICATION_STATUSES = [
 
 export type RescueQueueDb = Pick<
   typeof prisma,
-  "animalProfile" | "animalCustodyEpisode" | "workEngagement" | "animalAdoptionApplication" | "financialFund"
+  "animalProfile" | "animalCustodyEpisode" | "workEngagement" | "animalAdoptionApplication" | "financialFund" | "principal"
 >;
 
 function zonedParts(date: Date, timeZone: string) {
@@ -170,25 +171,58 @@ export async function loadRescueQueue(
   filter: RescueFilter,
   now: Date,
   db: RescueQueueDb = prisma,
+  options: { canViewReadiness?: boolean } = {},
 ): Promise<RescueQueueData> {
   if (area === "animals") {
     const rows = await db.animalProfile.findMany({
       where: { organizationId, lifecycleStatus: { in: ["in_care", "placement_ready"] } },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: QUEUE_LIMIT,
-      select: { id: true, animalRef: true, name: true, species: true, lifecycleStatus: true, updatedAt: true },
+      select: {
+        id: true, animalRef: true, name: true, species: true, lifecycleStatus: true, updatedAt: true,
+        ...(options.canViewReadiness ? {
+          custodyEvents: {
+            where: {
+              organizationId, kind: "stage_transition", toStage: "placement_ready",
+              reason: { startsWith: READINESS_DECISION_PREFIX },
+            },
+            orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+            take: 1,
+            select: { occurredAt: true, actorPrincipalRef: true, reason: true },
+          },
+        } : {}),
+      },
     });
+    const verifierRefs = options.canViewReadiness
+      ? [...new Set(rows.flatMap((row) => row.custodyEvents.map((event) => event.actorPrincipalRef)))]
+      : [];
+    const verifiers = verifierRefs.length > 0
+      ? await db.principal.findMany({
+          where: { id: { in: verifierRefs } },
+          select: { id: true, displayName: true },
+        }).catch(() => [])
+      : [];
+    const verifierNames = new Map(verifiers.map(({ id, displayName }) => [id, displayName]));
     return {
       title: "Animals currently in care",
       description: `Showing up to ${QUEUE_LIMIT} recently updated custody identities.`,
-      rows: rows.map((row) => ({
-        id: row.id,
-        reference: row.animalRef,
-        primary: row.name,
-        detail: row.species,
-        status: row.lifecycleStatus,
-        occurredAt: row.updatedAt.toISOString(),
-      })),
+      rows: rows.map((row) => {
+        const event = options.canViewReadiness ? row.custodyEvents[0] : undefined;
+        const readinessDecision = event
+          ? projectReadinessDecision(event, verifierNames.get(event.actorPrincipalRef) ?? null)
+          : options.canViewReadiness && row.lifecycleStatus === "placement_ready"
+            ? { state: "not-recorded" as const }
+            : undefined;
+        return {
+          id: row.id,
+          reference: row.animalRef,
+          primary: row.name,
+          detail: row.species,
+          status: row.lifecycleStatus,
+          occurredAt: row.updatedAt.toISOString(),
+          ...(readinessDecision ? { readinessDecision } : {}),
+        };
+      }),
       limit: QUEUE_LIMIT,
       action: { label: "Open housing board", href: "/workspace/ward" },
     };
@@ -347,6 +381,7 @@ export async function loadRescueCockpitData(
     filter?: RescueFilter;
     timeZone?: string;
     canViewFinance?: boolean;
+    canViewReadiness?: boolean;
     now?: Date;
   } = {},
 ) {
@@ -430,7 +465,7 @@ export async function loadRescueCockpitData(
     : area === "stewardship" && !options.canViewFinance
       ? sourceUnavailable<RescueQueueData>("Finance access is required.", asOf)
       : await observeRescueSource({
-          load: () => loadRescueQueue(organizationId, area, filter, now),
+          load: () => loadRescueQueue(organizationId, area, filter, now, prisma, { canViewReadiness: options.canViewReadiness }),
           isEmpty: (value) => value.rows.length === 0,
           unavailableReason: `${area[0]!.toUpperCase()}${area.slice(1)} records could not be read.`,
           asOf,

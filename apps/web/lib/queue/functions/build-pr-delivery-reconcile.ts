@@ -2,6 +2,7 @@ import { decideAutonomousRecovery } from "@/lib/build/autonomous-recovery-policy
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { cron } from "@/lib/jobs/triggers";
 import { jobs } from "@/lib/jobs";
+import type { PrDeliveryCaseOutcome } from "@/lib/jobs/run-history";
 import { gateAtEntry } from "../quiescence-gates";
 import { createPrDeliverySaver } from "./build-pr-delivery-save";
 import { selectPrDeliveryRooms } from "./build-pr-delivery-selection";
@@ -12,7 +13,6 @@ import { isEligiblePrCustodyRoom, readPrCustodyRecord, readRepairStartupProof, r
 import { isRecord } from "@/lib/shared/coerce";
 
 export const BUILD_PR_DELIVERY_RECONCILE_CRON = "2,7,12,17,22,27,32,37,42,47,52,57 * * * *";
-
 const PR_DELIVERY_CLOSEOUT_ACTOR = {
   userId: "system:build-pr-delivery-reconcile",
   agentId: "build-pr-delivery-reconcile",
@@ -120,6 +120,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   actuated: number;
   escalated: number;
   compareAndSwapLost: number;
+  caseOutcomes?: PrDeliveryCaseOutcome[];
 }> {
   const { prisma } = await import("@dpf/db");
   const {
@@ -136,8 +137,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     carryQueueIntentAcrossAcceptedUpdate,
     executeBuildPrDeliveryAction,
     holdsPrQueueAttempt,
-    projectBuildPrDeliveryReadiness,
-    resolveBuildPrReconcilerMode,
+    projectBuildPrDeliveryReadiness, recordPrDeliveryCaseOutcome, resolveBuildPrReconcilerMode,
   } = await import("@/lib/build/build-pr-delivery-reconciler");
   const {
     createBuildPrDeliveryState,
@@ -147,7 +147,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   } = await import("@/lib/build/build-pr-delivery-state");
   const {
     followThroughRouteDisposition,
-    planPrFollowThroughAnnouncement,
+    planPrFollowThroughHandoff,
     PR_FOLLOW_THROUGH_HANDOFF_KEY,
     readPrFollowThroughHandoff,
     resolvePrFollowThroughPosture,
@@ -173,6 +173,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
   let actuated = 0;
   let escalated = 0;
   let compareAndSwapLost = 0;
+  const caseOutcomes = new Map<string, PrDeliveryCaseOutcome>();
 
   for (const capsule of capsules) {
     const prNumber = capsule.pullRequestNumber;
@@ -373,6 +374,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       // authority unless quiet or advise-only. Other rooms keep their posture.
       const repairAuthority = (capsule.featureBuildId || prCustodyEligible) && posture.authority !== "record"
         ? "dispatch" : posture.authority;
+      const repairReceipt: { ref?: string } = {};
       // Older holds only stored the generic proposal key. Admit one retry
       // only when the latest exact-head system receipt proves startup exited
       // before a repair turn. A generic staged/withheld proposal is not proof.
@@ -524,6 +526,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
                     authorType: custody?.authorType ?? null,
                     packet,
                     github: { owner, repo, token },
+                    onAcceptedReceipt: (ref) => { repairReceipt.ref = ref; },
                   });
                 },
               }
@@ -541,11 +544,6 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       if (outcome.state.lastError === "repair-dispatch-in-flight") continue;
       if (outcome.actuated) actuated += 1;
 
-      const announcement = planPrFollowThroughAnnouncement({
-        room: { id: capsule.id, capsuleId: capsule.capsuleId, featureBuildId: capsule.featureBuildId, prNumber, prUrl },
-        priorAttentionKey: state.followThrough.attentionKey,
-        decision: outcome.followThrough,
-      });
       const priorHandoff = readPrFollowThroughHandoff(capsule.workspaceState);
       const authorityKey = JSON.stringify([
         mode, repairAuthority, posture.level, posture.boundary, accountableOwnerPrincipalId, capsule.leaseHolderPrincipalId,
@@ -556,12 +554,14 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       const mayRoute = mode === "enforce" && repairAuthority !== "record" && observation.state === "OPEN"
         && !observation.merged && observation.number === prNumber && observation.url === prUrl
         && headSha !== "" && outcome.state.followThrough.judgedHeadSha === headSha;
-      const handoff = priorHandoff?.headSha === headSha && priorHandoff.attentionKey === attentionKey
-        && priorHandoff.authorityKey === authorityKey
-        ? priorHandoff
-        : mayRoute && announcement?.issue && attentionKey
-          ? { headSha, authorityKey, attentionKey, issue: announcement.issue, disposition: { kind: "pending" as const } }
-          : null;
+      const { announcement, handoff } = planPrFollowThroughHandoff({
+        room: { id: capsule.id, capsuleId: capsule.capsuleId, featureBuildId: capsule.featureBuildId, prNumber, prUrl },
+        decision: outcome.followThrough, priorHandoff, priorAttentionKey: state.followThrough.attentionKey,
+        headSha, authorityKey, mayRoute, followThrough: outcome.state.followThrough,
+        currentRedCustody: prCustodyEligible && capsule.headSha === headSha && custody?.headSha === headSha
+          && observation.checksComplete === true && ((readiness.kind === "checking" && readiness.reason === "checks-failing")
+            || (readiness.kind === "armed" && readiness.checksFailing === true)),
+      });
       const originalWorkspace = isRecord(capsule.workspaceState) ? capsule.workspaceState : {};
       let workspaceBeforeSave = capsule.workspaceState;
       if (prCustodyEligible && outcome.actuated && outcome.followThrough.kind === "repair") {
@@ -612,6 +612,8 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
         continue;
       }
 
+      recordPrDeliveryCaseOutcome(caseOutcomes, { repository, prNumber, prUrl, headSha,
+        observation, outcome, custody, workspaceState: capsule.workspaceState, repairReceipt });
       if (closeoutPlan.kind === "close") {
         const { updateWorkCapsuleStatus } = await import("@/lib/work-capsules/work-capsule-store");
         await updateWorkCapsuleStatus({
@@ -776,7 +778,7 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
     }
   }
 
-  return { observed, actuated, escalated, compareAndSwapLost };
+  return { observed, actuated, escalated, compareAndSwapLost, ...(caseOutcomes.size ? { caseOutcomes: [...caseOutcomes.values()] } : {}) };
 }
 
 export const buildPrDeliveryReconcile = jobs.createFunction(

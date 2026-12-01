@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -163,4 +163,66 @@ describe("RescueCockpit", () => {
     expect(html).toContain('href="/workspace/rescue/care?filter=missed"');
     expect(html).not.toContain('href="/workspace/rescue/care/work-1"');
   });
+});
+
+it("keeps current status separate from the saved readiness decision", async () => {
+  const verifiedAt = "2026-09-03T19:40:00.000Z";
+  const animal = {
+    id: "animal-fern",
+    reference: "AN-FERN",
+    primary: "Fern",
+    detail: "dog",
+    status: "in_care",
+    occurredAt: "2026-09-04T12:00:00.000Z",
+    readinessDecision: {
+      state: "recorded" as const,
+      verifiedAt,
+      verifierName: "Jordan Reed",
+      checkKeys: ["identity-check", "housing"] as ("identity-check" | "housing")[],
+    },
+  };
+  const { container, getByText } = render(<RescueCockpit area="animals" data={{
+    attention: [],
+    queue: sourceAvailable({
+      title: "Animals currently in care",
+      description: "Showing recently updated animals.",
+      limit: 25,
+      action: { label: "Open housing board", href: "/workspace/ward" },
+      rows: [
+        animal,
+        {
+          ...animal, id: "animal-moss", reference: "AN-MOSS", primary: "Moss",
+          status: "placement_ready", readinessDecision: { state: "not-recorded" as const },
+        },
+      ],
+    }),
+    presentation: { asOf: animal.occurredAt, currency: "USD", locale: "en-US", timeZone: "America/Chicago" },
+    sources: {
+      animals: sourceAvailable({ inCare: 2, intakeReview: 0, legalHold: 0, placementReady: 1 }),
+      capacity: sourceEmpty({ free: 0, blocked: 0 }),
+      care: sourceEmpty({ dueToday: 0, missed: 0, exceptions: 0 }),
+      adoptions: sourceEmpty({ activeApplications: 0, readyWithoutInterest: 0 }),
+      stewardship: sourceEmpty({ restrictedFunds: 0, postedAnimalCost: 0 }),
+    },
+  }} />);
+
+  const history = getByText("Previous readiness decision").closest("details")!;
+  expect(history).not.toHaveAttribute("open");
+  expect(history.parentElement).toHaveTextContent("in care");
+  const trigger = getByText("Previous readiness decision");
+  expect(trigger).toHaveAccessibleName("Previous readiness decision for Fern");
+  fireEvent.click(trigger);
+  expect(history).toHaveAttribute("open");
+  expect(history.querySelector("time")).toHaveAttribute("datetime", verifiedAt);
+  expect(history).toHaveTextContent("Jordan Reed");
+  expect(history).toHaveTextContent("Identity and microchip check");
+  expect(history).toHaveTextContent("Housing");
+  fireEvent.click(trigger);
+  expect(history).not.toHaveAttribute("open");
+  expect(getByText("No verification decision was recorded for this animal.")).toBeInTheDocument();
+
+  const metrics = measureUxBudget(container.innerHTML);
+  const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+  expect(result.violations.map((violation) => violation.id)).toEqual([]);
+  console.log(`[ux-budget rescue-animals] ${JSON.stringify({ ...metrics, axeViolations: result.violations.length })}`);
 });

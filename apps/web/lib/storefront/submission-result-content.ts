@@ -54,10 +54,10 @@ export type SubmissionResultModel = {
   contact: { email: string | null; phone: string | null };
 };
 
-export function resultHeading(type: SubmissionType): { heading: string; icon: string } {
+type NonBookingSubmissionType = Exclude<SubmissionType, "booking">;
+
+export function resultHeading(type: NonBookingSubmissionType): { heading: string; icon: string } {
   switch (type) {
-    case "booking":
-      return { heading: "Your table is reserved", icon: "📅" };
     case "inquiry":
       return { heading: "Thanks — we've received your enquiry", icon: "✉️" };
     case "order":
@@ -67,14 +67,8 @@ export function resultHeading(type: SubmissionType): { heading: string; icon: st
   }
 }
 
-export function whatHappensNextSteps(type: SubmissionType, orgName: string): string[] {
+export function whatHappensNextSteps(type: NonBookingSubmissionType, orgName: string): string[] {
   switch (type) {
-    case "booking":
-      return [
-        `${orgName} holds your table for the date and time above.`,
-        "You'll receive an email confirming your reservation.",
-        "Just turn up — no payment is taken online.",
-      ];
     case "inquiry":
       return [
         `A member of the ${orgName} team reads your enquiry.`,
@@ -108,8 +102,68 @@ export function responseChannelCopy(email: string | null): string {
  * fabricated per-business SLA — the owner has not configured a promised
  * response time, so we state an aim, not a guarantee.
  */
-export function responseTimeCopy(type: SubmissionType): string {
-  return type === "booking"
-    ? "We aim to confirm your reservation within one business day."
-    : "We aim to respond within one business day.";
+export function responseTimeCopy(): string {
+  return "We aim to respond within one business day.";
+}
+
+type BookingResultCopy = Pick<
+  SubmissionResultModel,
+  "heading" | "icon" | "responseChannel" | "responseTime" | "nextSteps"
+>;
+
+/** Only a confirmed booking can tell a guest the slot is reserved. */
+export function bookingResultCopy(status: string | undefined): BookingResultCopy {
+  const icon = "📅";
+  const contact = "Contact the venue with your reference if you have questions.";
+
+  switch (status) {
+    case "pending":
+      return {
+        icon,
+        heading: "Booking request received",
+        responseChannel: "The venue has received your booking request.",
+        responseTime: "Wait for confirmation before visiting.",
+        nextSteps: ["Check this page again using the same reference.", contact],
+      };
+    case "confirmed":
+      return {
+        icon,
+        heading: "Your table is reserved",
+        responseChannel: "The venue has confirmed your booking.",
+        responseTime: "Your confirmed time is shown above.",
+        nextSteps: ["Arrive at the date and time shown above.", contact],
+      };
+    case "cancelled":
+      return {
+        icon,
+        heading: "Your booking was cancelled",
+        responseChannel: "The venue is no longer holding this slot for you.",
+        responseTime: "This reference is not a reservation to visit.",
+        nextSteps: ["Make a new booking request if you would still like to visit.", contact],
+      };
+    case "needs-reschedule":
+      return {
+        icon,
+        heading: "Your booking needs a new time",
+        responseChannel: "Contact the venue with your reference to arrange another time.",
+        responseTime: "Do not rely on the original time shown above.",
+        nextSteps: ["Wait for the venue to confirm a new time before visiting."],
+      };
+    case "completed":
+      return {
+        icon,
+        heading: "Your booking was completed",
+        responseChannel: "Keep this reference for your records.",
+        responseTime: "No further action is needed.",
+        nextSteps: [contact],
+      };
+    default:
+      return {
+        icon,
+        heading: "Booking status could not be verified",
+        responseChannel: "Contact the venue with your reference to check your booking.",
+        responseTime: "Do not treat this receipt as confirmation.",
+        nextSteps: ["Verify the status with the venue before submitting another request or visiting."],
+      };
+  }
 }

@@ -137,3 +137,61 @@ describe("Pet Rescue organization scope", () => {
     }));
   });
 });
+
+describe("staff readiness handoff", () => {
+  const now = new Date("2026-09-04T12:00:00.000Z");
+  const event = {
+    occurredAt: new Date("2026-09-03T19:40:00.000Z"),
+    actorPrincipalRef: "actor-1",
+    reason: "Readiness verified: vaccination, housing",
+  };
+
+  function fixture() {
+    const findMany = vi.fn(async () => [
+      { id: "animal-1", animalRef: "AN-1", name: "Fern", species: "dog", lifecycleStatus: "in_care", updatedAt: now, custodyEvents: [event] },
+      { id: "animal-2", animalRef: "AN-2", name: "Moss", species: "cat", lifecycleStatus: "placement_ready", updatedAt: now, custodyEvents: [] },
+      { id: "animal-3", animalRef: "AN-3", name: "Clover", species: "cat", lifecycleStatus: "in_care", updatedAt: now, custodyEvents: [] },
+      { id: "animal-4", animalRef: "AN-4", name: "Ivy", species: "dog", lifecycleStatus: "placement_ready", updatedAt: now, custodyEvents: [
+        { ...event, actorPrincipalRef: "missing-actor", reason: "Readiness verified: housing, private medical note" },
+      ] },
+    ]);
+    const principals = vi.fn(async () => [{ id: "actor-1", displayName: "Jordan Reed" }]);
+    return { db: { animalProfile: { findMany }, principal: { findMany: principals } } as unknown as RescueQueueDb, findMany, principals };
+  }
+
+  it("projects only the latest organization-scoped decision and safe display values", async () => {
+    const { db, findMany, principals } = fixture();
+    const queue = await loadRescueQueue("org-active", "animals", "all", now, db, { canViewReadiness: true });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ organizationId: "org-active" }),
+      select: expect.objectContaining({
+        custodyEvents: expect.objectContaining({
+          where: expect.objectContaining({ organizationId: "org-active", kind: "stage_transition", toStage: "placement_ready" }),
+          orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+          take: 1,
+          select: { occurredAt: true, actorPrincipalRef: true, reason: true },
+        }),
+      }),
+    }));
+    expect(principals).toHaveBeenCalledWith({
+      where: { id: { in: ["actor-1", "missing-actor"] } },
+      select: { id: true, displayName: true },
+    });
+    expect(queue.rows.map((row) => row.readinessDecision)).toEqual([
+      { state: "recorded", verifiedAt: event.occurredAt.toISOString(), verifierName: "Jordan Reed", checkKeys: ["vaccination", "housing"] },
+      { state: "not-recorded" },
+      undefined,
+      { state: "recorded", verifiedAt: event.occurredAt.toISOString(), verifierName: null, checkKeys: null },
+    ]);
+    expect(queue.rows[0]?.status).toBe("in_care");
+    expect(JSON.stringify(queue)).not.toMatch(/actor-1|missing-actor|private medical note|Readiness verified:/);
+  });
+
+  it("neither reads nor exposes readiness history without authorization", async () => {
+    const { db, findMany, principals } = fixture();
+    const queue = await loadRescueQueue("org-active", "animals", "all", now, db);
+    expect(findMany).not.toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ custodyEvents: expect.anything() }) }));
+    expect(principals).not.toHaveBeenCalled();
+    expect(queue.rows.every((row) => !("readinessDecision" in row))).toBe(true);
+  });
+});

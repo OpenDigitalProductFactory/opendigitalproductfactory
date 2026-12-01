@@ -105,7 +105,7 @@ describe("operator work groups", () => {
 describe("operator groups derive from the shared atlas health", () => {
   const cases: Array<[string, Parameters<typeof projectWorkroomOperatorSummary>[0], string, string]> = [
     ["closeout waits on a person", { ...base, status: "ready-for-promotion" }, "needs-person", "attention"],
-    ["a recorded decision waits on a person", { ...base, drive: { action: "attention", reason: "x", attentionRecorded: true } }, "needs-person", "attention"],
+    ["a recorded decision waits on a person", { ...base, decisions: [{ title: "Choose date", condition: "Select date" }], drive: { action: "attention", reason: "x", attentionRecorded: true } }, "needs-person", "attention"],
     ["a missing owner waits on a person", { ...base, accountability: { state: "setup-required", reason: "no-organization-owner-recorded", message: "No owner", atWorkroomId: null } }, "needs-person", "attention"],
     ["a drive pause is a hold", { ...base, drive: { action: "pause", reason: "executor_writeback_unavailable" } }, "stuck", "attention"],
     ["a stalled pull request is a hold", { ...base, liveness: "stalled" }, "stuck", "attention"],
@@ -122,3 +122,12 @@ describe("operator groups derive from the shared atlas health", () => {
   }
 });
 
+
+describe("joined decision guidance", () => {
+  it("keeps generic recorded attention visible without advertising a human decision", () => {
+    const view = projectWorkroomOperatorSummary({ ...base,
+      drive: { action: "attention", reason: "role_stage", attentionRecorded: true }, decisions: [] });
+    expect(view).toMatchObject({ health: "stuck", group: "attention", nextAction: "inventory.nextAction.hold",
+      action: { actor: "inventory.actor.unknown", decisionRecorded: false } });
+  });
+});

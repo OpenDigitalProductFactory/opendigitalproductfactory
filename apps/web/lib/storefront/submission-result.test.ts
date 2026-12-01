@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  bookingResultCopy,
   isSubmissionType,
   resultRouteFor,
   resultHeading,
@@ -7,7 +8,6 @@ import {
   responseChannelCopy,
   responseTimeCopy,
   SUBMISSION_TYPES,
-  type SubmissionType,
 } from "./submission-result-content";
 
 describe("isSubmissionType", () => {
@@ -38,7 +38,6 @@ describe("resultRouteFor — named result routes, never /checkout", () => {
 
 describe("resultHeading", () => {
   it("gives a customer-facing heading per type", () => {
-    expect(resultHeading("booking").heading).toMatch(/reserved/i);
     expect(resultHeading("inquiry").heading).toMatch(/enquiry/i);
     expect(resultHeading("order").heading.length).toBeGreaterThan(0);
     expect(resultHeading("donation").heading).toMatch(/thank/i);
@@ -51,9 +50,13 @@ describe("whatHappensNextSteps", () => {
     expect(steps.length).toBeGreaterThanOrEqual(3);
     expect(steps[0]).toContain("Bella Trattoria");
   });
-  it("booking steps reassure that no online payment is taken", () => {
-    const steps = whatHappensNextSteps("booking", "Bella Trattoria");
-    expect(steps.join(" ")).toMatch(/no payment/i);
+});
+
+describe("bookingResultCopy", () => {
+  it("gives arrival instructions only for a confirmed booking", () => {
+    expect(bookingResultCopy("confirmed").nextSteps).toContain("Arrive at the date and time shown above.");
+    expect(bookingResultCopy("pending").responseTime).toMatch(/wait for confirmation/i);
+    expect(bookingResultCopy(undefined).responseTime).toMatch(/do not treat this receipt as confirmation/i);
   });
 });
 
@@ -68,23 +71,24 @@ describe("responseChannelCopy", () => {
 
 describe("responseTimeCopy", () => {
   it("states an aim, not a fabricated guarantee", () => {
-    const copy = responseTimeCopy("inquiry");
+    const copy = responseTimeCopy();
     expect(copy).toMatch(/aim/i);
     expect(copy).toMatch(/business day/i);
-  });
-  it("uses reservation wording for bookings", () => {
-    expect(responseTimeCopy("booking")).toMatch(/reservation/i);
   });
 });
 
 describe("SUBMISSION_TYPES coverage", () => {
   it("every type resolves through the full copy contract without throwing", () => {
-    for (const t of SUBMISSION_TYPES as readonly SubmissionType[]) {
+    for (const t of SUBMISSION_TYPES) {
       expect(() => {
-        resultHeading(t);
-        whatHappensNextSteps(t, "Org");
-        responseTimeCopy(t);
         resultRouteFor(t);
+        if (t === "booking") {
+          bookingResultCopy("pending");
+        } else {
+          resultHeading(t);
+          whatHappensNextSteps(t, "Org");
+          responseTimeCopy();
+        }
       }).not.toThrow();
     }
   });

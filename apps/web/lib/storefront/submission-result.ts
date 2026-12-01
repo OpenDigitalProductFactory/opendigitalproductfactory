@@ -15,6 +15,7 @@
 
 import { prisma } from "@dpf/db";
 import {
+  bookingResultCopy,
   isSubmissionType,
   resultHeading,
   responseChannelCopy,
@@ -82,10 +83,10 @@ export async function loadSubmissionResult(
   const operatingTimezone = await loadStorefrontOperatingTimezone(prisma);
   const orgName = config.organization.name;
   const orgSlug = config.organization.slug;
-  const { heading, icon } = resultHeading(type);
 
   const context: ContextLine[] = [];
   let customerEmail: string | null = null;
+  let bookingStatus: string | undefined;
 
   async function itemName(itemId: string | null | undefined): Promise<string | null> {
     if (!itemId) return null;
@@ -119,6 +120,7 @@ export async function loadSubmissionResult(
     const row = await prisma.storefrontBooking.findFirst({
       where: { bookingRef: ref, storefrontId },
       select: {
+        status: true,
         customerName: true,
         customerEmail: true,
         customerPhone: true,
@@ -129,7 +131,7 @@ export async function loadSubmissionResult(
       },
     });
     if (!row) return null;
-    customerEmail = row.customerEmail;
+    bookingStatus = row.status;
     const name = await itemName(row.itemId);
     if (name) context.push({ label: "Reservation", value: name });
     context.push({ label: "When", value: formatWhen(row.scheduledAt, operatingTimezone) });
@@ -158,17 +160,22 @@ export async function loadSubmissionResult(
     context.push({ label: "Email", value: row.donorEmail });
   }
 
+  const copy = type === "booking"
+    ? bookingResultCopy(bookingStatus)
+    : {
+        ...resultHeading(type),
+        responseChannel: responseChannelCopy(customerEmail),
+        responseTime: responseTimeCopy(),
+        nextSteps: whatHappensNextSteps(type, orgName),
+      };
+
   return {
     type,
     ref,
     orgName,
     orgSlug,
-    heading,
-    icon,
+    ...copy,
     context,
-    responseChannel: responseChannelCopy(customerEmail),
-    responseTime: responseTimeCopy(type),
-    nextSteps: whatHappensNextSteps(type, orgName),
     contact: { email: config.contactEmail, phone: config.contactPhone },
   };
 }

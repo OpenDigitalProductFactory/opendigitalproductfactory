@@ -32,8 +32,15 @@ function run(args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, {
       cwd: process.cwd(),
-      env: { ...process.env, ...env, DPF2_CI_SLOT_LOCK: join(dpf2FixtureDir, "fixture-dpf2-ci.lock"),
-        NODE_ENV: "test", DPF_LOCAL_CI_HOST_PRESSURE_JSON: JSON.stringify(HOST_PRESSURE) },
+      env: {
+        ...process.env, ...env,
+        DPF2_CI_SLOT_LOCK: process.platform === "win32" ? "" : join(dpf2FixtureDir, "fixture-dpf2-ci.lock"),
+        DPF_MCP_CLIENT_ID: "",
+        DPF_MCP_CLIENT_SECRET: "",
+        DPF_MCP_CLIENT_CREDENTIALS_FILE: join(dpf2FixtureDir, "absent-credentials.json"),
+        NODE_ENV: "test",
+        DPF_LOCAL_CI_HOST_PRESSURE_JSON: JSON.stringify(HOST_PRESSURE),
+      },
     });
     let output = "";
     const timeout = setTimeout(() => { child.kill(); resolve({ code: -1, output: `${output}\n[harness] timed out` }); }, 20_000);
