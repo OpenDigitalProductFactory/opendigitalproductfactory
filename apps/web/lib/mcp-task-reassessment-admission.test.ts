@@ -5,6 +5,7 @@ import type { Prisma } from "@dpf/db";
 import { reassessmentBudgetFixture } from "../test-support/reassessment-budget-fixture";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
+import { E2_REASSESSMENT } from "./mcp-task-reassessment-policy";
 import { parseInitiativeReviewBinding } from "./mcp-task-review-contract";
 import { createPresentReassessmentAdmission, sealPresentReassessmentExecution, type PresentReassessmentAdmissionInput } from "./mcp-task-reassessment-admission";
 import { reassessmentNativeCatalogDigest, REASSESSMENT_NATIVE_COMPOSITION } from "./shared/reassessment-native-composition";
@@ -131,6 +132,71 @@ describe("closed S5 transaction allocation", () => {
     const f = singleFixture(); lineage.rows.push({ id: "winner", taskRunId: "TR-winner", requestDigest: "f".repeat(64), binding: f.input.parsed.initiativeReviewBinding });
     await expect(createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority }).admissionGuard(f.tx))
       .rejects.toMatchObject({ code: "reassessment-allocation-limit-exhausted" });
+  });
+});
+
+function rekeyExactFixture(input: PresentReassessmentAdmissionInput) {
+  const { itemId, gate, artifactRef, presentReassessment } = input.parsed.initiativeReviewBinding!;
+  const key = createHash("sha256").update(canonicalJson({ itemId, gate, artifactRef, present: presentReassessment })).digest("hex");
+  input.parsed.idempotencyKey = `review-reassessment-v1-${key}`;
+}
+
+function e2Fixture() {
+  const f = singleFixture(), e2 = E2_REASSESSMENT, binding = f.input.parsed.initiativeReviewBinding!;
+  const source = { kind: "repo-blob-at-commit" as const, repositoryFullName: e2.repositoryFullName, path: e2.sourcePath,
+    commitSha: e2.sourceCommitSha, providerBlobId: e2.sourceBlobId };
+  const policyRef = { ...source, commitSha: "a".repeat(40), path: e2.policyPath, providerBlobId: e2.policyBlobId };
+  const original = f.input.originals[0]!;
+  Object.assign(binding, { itemId: e2.subjectItemId, artifactRef: source });
+  Object.assign(binding.workroomRef!, { workroomId: e2.workroomId, repositoryFullName: e2.repositoryFullName, headSha: e2.sourceCommitSha });
+  Object.assign(binding.presentReassessment!, { authorizationItemId: e2.authorizationItemId, authorityArtifact: policyRef,
+    originalTaskRunId: e2.originalTaskRunId, originalRequestDigest: e2.originalRequestDigest, predecessorTaskRunIds: [e2.originalTaskRunId] });
+  Object.assign(original, { taskRunId: e2.originalTaskRunId, requestDigest: e2.originalRequestDigest });
+  Object.assign(original.readback, { taskRunId: e2.originalTaskRunId });
+  Object.assign(original.readback.binding!, { itemId: e2.subjectItemId, requestDigest: e2.originalRequestDigest, artifactRef: source, workroomId: e2.workroomId });
+  f.input.proof.authorizationItemId = e2.authorizationItemId;
+  f.input.proof.authorityArtifact = policyRef;
+  f.input.proof.policy = { ...f.input.proof.policy, schemaVersion: 3, subjectItemId: e2.subjectItemId, maxAssessments: 1,
+    requirements: [{ gate: "spec-approval", originalRequestDigest: e2.originalRequestDigest, maxAssessments: 1 }] };
+  f.input.parsed.authorityScope = [`backlog-item:${binding.itemId}`, "tool:read_source_at_version", "tool:record_initiative_design_review"];
+  rekeyExactFixture(f.input);
+  return f;
+}
+
+describe("closed E2 transaction admission", () => {
+  it("accepts the exact retained E2 authority and original tuple for one allocation", async () => {
+    const f = e2Fixture();
+    await expect(createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority })
+      .admissionGuard(f.tx)).resolves.toBeUndefined();
+    expect(lineage.collect).toHaveBeenCalledWith(f.tx, expect.objectContaining({ policy: f.input.proof.policy }));
+  });
+  it.each(["room", "head", "original-room", "policy", "authorization", "artifact"])("refuses a coherent but substituted %s", field => {
+    const f = e2Fixture(), binding = f.input.parsed.initiativeReviewBinding!;
+    if (field === "room") binding.workroomRef!.workroomId = "WC-OTHER";
+    if (field === "head") binding.workroomRef!.headSha = "f".repeat(40);
+    if (field === "original-room") f.input.originals[0]!.readback.binding!.workroomId = "WC-OTHER";
+    if (field === "policy") {
+      const replacement = { ...f.input.proof.authorityArtifact, providerBlobId: "c".repeat(40) };
+      f.input.proof.authorityArtifact = binding.presentReassessment!.authorityArtifact = replacement;
+    }
+    if (field === "authorization") f.input.proof.authorizationItemId = binding.presentReassessment!.authorizationItemId = "BI-42345678";
+    if (field === "artifact") {
+      const replacement = { ...f.input.originals[0]!.readback.binding!.artifactRef, commitSha: E2_REASSESSMENT.sourceCommitSha, path: "other.md" };
+      binding.artifactRef = f.input.originals[0]!.readback.binding!.artifactRef = replacement;
+    }
+    rekeyExactFixture(f.input);
+    expect(() => createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority }))
+      .toThrow("reassessment-policy-unproven");
+    expect(f.artifacts).toHaveLength(0);
+  });
+  it("counts a spent allocation under another exact request identity without touching the original", async () => {
+    const f = e2Fixture(), original = structuredClone(f.input.originals);
+    lineage.rows.push({ id: "spent", taskRunId: "TR-spent", requestDigest: "f".repeat(64), status: "canceled",
+      binding: f.input.parsed.initiativeReviewBinding });
+    await expect(createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority }).admissionGuard(f.tx))
+      .rejects.toMatchObject({ code: "reassessment-allocation-limit-exhausted" });
+    expect(f.input.originals).toEqual(original);
+    expect(f.artifacts).toHaveLength(0);
   });
 });
 

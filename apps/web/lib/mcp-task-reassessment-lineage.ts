@@ -1,4 +1,4 @@
-import { validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { isSingleReassessmentPolicy, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import type { Prisma } from "@dpf/db";
@@ -125,7 +125,7 @@ export async function collectReassessmentLineage(tx: Prisma.TransactionClient, i
   if (!keys.has(key(input.binding))) return fail();
   for (const row of await subjectCandidates(tx, subject)) {
     const checked = accepted(row, false);
-    if (checked && aliases.includes(checked.binding.itemId) && (keys.has(key(checked.binding)) || input.policy?.schemaVersion === 2 && !!checked.binding.presentReassessment)) members.set(checked.id, checked);
+    if (checked && aliases.includes(checked.binding.itemId) && (keys.has(key(checked.binding)) || isSingleReassessmentPolicy(input.policy) && !!checked.binding.presentReassessment)) members.set(checked.id, checked);
   }
   for (let depth = 0; depth <= MAX_TASKS; depth++) {
     const before = members.size, current = [...members.values()], ids = current.flatMap(row => [row.id, row.taskRunId]);
