@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   organization: { findFirst: vi.fn() },
+  wikiPage: { findMany: vi.fn() },
 }));
 vi.mock("@dpf/db", () => ({ prisma: db }));
 
-const embeddings = vi.hoisted(() => ({ searchWikiPages: vi.fn() }));
+const embeddings = vi.hoisted(() => ({ searchWikiPages: vi.fn(), searchWikiPagesLexically: vi.fn(), searchByPPR: vi.fn() }));
 vi.mock("@/lib/wiki/embeddings", () => ({
   searchWikiPages: (...a: unknown[]) => embeddings.searchWikiPages(...a),
+  searchWikiPagesLexically: (...a: unknown[]) => embeddings.searchWikiPagesLexically(...a),
 }));
+
+vi.mock("@/lib/wiki/ppr", () => ({ searchByPPR: (...a: unknown[]) => embeddings.searchByPPR(...a) }));
 
 const lint = vi.hoisted(() => ({ runWikiLint: vi.fn() }));
 vi.mock("@/lib/wiki/lint", () => ({
@@ -107,6 +111,44 @@ describe("wiki pack — handler behavior (delegation preserved)", () => {
       expect.objectContaining({ includeProfessionCorpus: false }),
     );
   });
+
+  it.each(["vector", "lexical", "ppr"] as const)(
+    "wiki_query returns the current ruling answer separately from the truncated %s preview",
+    async (retrievalMode) => {
+      const ruling = {
+        pageId: "own-page", pageKind: "stance", organizationId: "org-1", isKernel: false,
+        slug: "stances/ruling-di-test", contentPreview: "A ".repeat(250), title: "Fixture policy",
+        source: "org", score: 0.8, combinedScore: 0.8, cosineScore: 0.8, pprScore: 0,
+      };
+      const unlisted = { ...ruling, pageId: "not-current", slug: "stances/ruling-di-draft" };
+      const foreign = { ...ruling, pageId: "foreign-page", organizationId: "org-2" };
+      const guide = { ...ruling, pageId: "guide", slug: "stances/operator-guide" };
+      db.organization.findFirst.mockResolvedValue({ id: "org-1" });
+      db.wikiPage.findMany.mockResolvedValue([
+        { id: "own-page", slug: ruling.slug, abstract: "Appoint a coordinator only in the fixture." },
+      ]);
+      const search = retrievalMode === "ppr" ? embeddings.searchByPPR
+        : retrievalMode === "lexical" ? embeddings.searchWikiPagesLexically : embeddings.searchWikiPages;
+      search.mockResolvedValue([ruling, unlisted, foreign, guide]);
+
+      const result = await wikiPack.handlers.wiki_query({
+        query: "Who may assign the fixture coordinator?", retrievalMode,
+      }, "u1", {});
+
+      expect(db.wikiPage.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: { in: ["own-page", "not-current"] },
+          organizationId: "org-1", status: "published", pageKind: "stance", isKernel: false,
+        }),
+      }));
+      expect(result.data).toMatchObject({ results: [
+        { ...ruling, standingAnswer: "Appoint a coordinator only in the fixture." },
+        unlisted, foreign, guide,
+      ] });
+      const data = result.data as { results: Record<string, unknown>[] };
+      for (const resultRow of data.results.slice(1)) expect(resultRow).not.toHaveProperty("standingAnswer");
+    },
+  );
 
   it("wiki_lint reports no scope linted when scope=org and no org exists", async () => {
     db.organization.findFirst.mockResolvedValue(null);
