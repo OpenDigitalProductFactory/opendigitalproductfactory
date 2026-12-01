@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { isRecordableKind, recordLifecycleTransition } from "./lifecycle-transition";
+import { describe, expect, it, vi } from "vitest";
+import { prisma } from "@dpf/db";
+import { getLifecycleSummary, isRecordableKind, recordLifecycleTransition } from "./lifecycle-transition";
 
 // These exercise the pure guard paths of the writer — both return before any prisma query, so
 // no test DB is needed. The DB round-trip is covered by the integration suite / live verification.
@@ -48,5 +49,20 @@ describe("recordLifecycleTransition guard paths (no DB hit)", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toMatch(/not a valid state in grammar/);
+  });
+});
+
+describe("customer account reporting", () => {
+  it("includes native and imported accounts and excludes the private-case fixture", async () => {
+    const read = vi.spyOn(prisma.customerAccount, "findMany").mockResolvedValue([]);
+    try {
+      await getLifecycleSummary("customer-account");
+      expect(read).toHaveBeenCalledWith({
+        where: { OR: [{ sourceSystem: null }, { sourceSystem: { not: "dpf-private-case-fixture" } }] },
+        select: { status: true },
+      });
+    } finally {
+      read.mockRestore();
+    }
   });
 });

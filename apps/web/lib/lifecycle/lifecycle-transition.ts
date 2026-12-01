@@ -127,7 +127,11 @@ export async function getLifecycleSummary(grammarKey: string): Promise<Lifecycle
 
   let points: LifecyclePoint[] = [];
   if (grammarKey === "customer-account") {
-    const rows = await prisma.customerAccount.findMany({ select: { status: true } });
+    const rows = await prisma.customerAccount.findMany({
+      // Native accounts can have NULL provenance, which SQL inequality excludes.
+      where: { OR: [{ sourceSystem: null }, { sourceSystem: { not: "dpf-private-case-fixture" } }] },
+      select: { status: true },
+    });
     points = rows.map((r) => resolveCustomerAccountPoint(r.status));
   } else if (grammarKey === "opportunity") {
     const rows = await prisma.opportunity.findMany({ select: { stage: true } });
