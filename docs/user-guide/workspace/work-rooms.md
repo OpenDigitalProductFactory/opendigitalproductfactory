@@ -48,6 +48,14 @@ A human decision shows its recorded question and condition from the room's decla
 
 Held rooms appear under **Stuck or held** on **Operations > Work in progress** (the Work Atlas), and each one's row gives the drive's recorded cause. Open the room for its evidence, cycle and supervision details. The Atlas does not preload branch, session and lease diagnostics for every room.
 
+The `list_workrooms` Atlas view can also show which rooms are waiting on a
+recorded prerequisite. Each waiting row can include `blockedBy`, the furthest
+unsettled prerequisites in `activeRoots`, and `dependencyCycle` if following
+its links returns to a room already in the chain. The summary counts a shared
+root once across all rooms read before pagination. A partial read does not
+establish that there are no blockers. A waiting room stays visible without
+reopening its evidence on every read. Open the room to inspect it directly.
+
 ### Delivery outcomes
 
 On **Development Workrooms**, choose **Delivery outcomes** to inspect a fixed

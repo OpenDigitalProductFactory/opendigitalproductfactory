@@ -65,12 +65,8 @@ export interface WorkCaseActorRef {
   displayName?: string;
 }
 
-export type WorkCaseBlockingActorKind =
-  | "person"
-  | "system"
-  | "decision"
-  | "runtime"
-  | "source";
+export const WORK_CASE_BLOCKING_ACTOR_KINDS = ["person", "system", "decision", "runtime", "source"] as const;
+export type WorkCaseBlockingActorKind = (typeof WORK_CASE_BLOCKING_ACTOR_KINDS)[number];
 
 export type WorkCaseProjectionConfidence = "high" | "medium" | "low";
 

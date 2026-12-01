@@ -623,6 +623,16 @@ enum WorkroomRelationKind {
   contributes_to @map("contributes-to")
 }
 
+// Mirrors the WorkCase blocking actor kinds. Missing metadata on legacy
+// edges never constitutes an active hold.
+enum WorkroomHoldKind {
+  person
+  system
+  decision
+  runtime
+  source
+}
+
 /// @dpf lifecycle=operational retention=domain sensitivity=internal categories=operational owner=platform-operator steward=data-steward
 model WorkroomRelation {
   id             String               @id @default(cuid())
@@ -630,6 +640,9 @@ model WorkroomRelation {
   toWorkroomId   String
   relation       WorkroomRelationKind
   createdAt      DateTime             @default(now())
+  holdKind       WorkroomHoldKind?
+  resolverRef    String?
+  wakeCondition  String?
   fromWorkroom   Workroom             @relation("WorkroomRelationFrom", fields: [fromWorkroomId], references: [id], onDelete: Cascade)
   toWorkroom     Workroom             @relation("WorkroomRelationTo", fields: [toWorkroomId], references: [id], onDelete: Cascade)
 

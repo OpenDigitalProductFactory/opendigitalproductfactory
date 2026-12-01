@@ -132,37 +132,8 @@ export async function listWorkCapsulesTool(params: Record<string, unknown>, user
     return { success: false, error: "invalid_view", message: "view must be instances, definitions or atlas." };
   }
   if (params.view === "atlas") {
-    if (params.decisionScope !== undefined || params.status !== undefined) {
-      return { success: false, error: "invalid_atlas_filters",
-        message: "Atlas pages do not accept decisionScope or status filters. Use view instances for these filters." };
-    }
-    // The Work Atlas picture: the same projection the portal reads (BI-7ACC31F9).
-    const atlasPortfolio = stringParam(params, "portfolioRole");
-    if (atlasPortfolio && !isWorkCapsulePortfolioRole(atlasPortfolio)) {
-      return {
-        success: false,
-        error: "invalid_portfolioRole",
-        message: `portfolioRole must be one of: ${WORK_CAPSULE_PORTFOLIO_ROLES.join(", ")}.`,
-      };
-    }
-    const { ATLAS_HEALTH_STATES } = await import("@/lib/work-management/atlas-health");
-    const health = stringParam(params, "health");
-    if (health && !(ATLAS_HEALTH_STATES as readonly string[]).includes(health)) {
-      return { success: false, error: "invalid_health", message: `health must be one of: ${ATLAS_HEALTH_STATES.join(", ")}.` };
-    }
-    const limit = params.limit ?? 10;
-    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 400) {
-      return { success: false, error: "invalid_page_input", message: "For view atlas, use an integer limit from 1 to 400." };
-    }
-    const { loadAtlasPicture } = await import("@/lib/work-management/atlas-projection.server");
-    const picture = await loadAtlasPicture(prisma as never, atlasPortfolio ? { portfolioRole: atlasPortfolio as never } : {});
-    const matching = health ? picture.rooms.filter((room) => room.health === health) : picture.rooms;
-    return {
-      success: true,
-      data: { observedAt: picture.observedAt, total: picture.total, truncated: picture.truncated, counts: picture.counts,
-        roomsMatching: matching.length, rooms: matching.slice(0, limit) },
-      message: `${picture.total} workrooms${picture.truncated ? " (truncated)" : ""}; ${matching.length} match.`,
-    };
+    const { listWorkroomAtlas } = await import("./atlas-mcp.server");
+    return listWorkroomAtlas(params, userId, context);
   }
   if (params.view === "definitions") {
     const { listReviewDefinitions } = await import("./list-review-definitions");

@@ -102,3 +102,15 @@ describe("work-coordination relations (BI-662254C6)", () => {
     }
   });
 });
+
+it("requires an attributed hold and wake for either writing direction, not a contribution", async () => {
+  const { toWorkroomRelationRow } = await import("./room-relations");
+  const hold = { holdKind: "source", resolverRef: "WC-B", wakeCondition: "child-completion" } as const;
+  for (const [relation, persisted] of [["depends-on", "depends_on"], ["blocks", "blocks"]] as const) {
+    const edge = { fromWorkroomId: "a", toWorkroomId: "b", relation };
+    expect(() => toWorkroomRelationRow(edge)).toThrow();
+    expect(toWorkroomRelationRow({ ...edge, ...hold })).toEqual({ ...edge, ...hold, relation: persisted });
+  }
+  const contribution = { fromWorkroomId: "b", toWorkroomId: "a", relation: "contributes-to" } as const;
+  expect(toWorkroomRelationRow(contribution)).toEqual({ ...contribution, relation: "contributes_to" });
+});

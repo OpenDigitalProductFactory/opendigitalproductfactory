@@ -91,6 +91,23 @@ export type CapsuleLivenessSummary = {
   progressSlo: { oldestWaitMs: number | null; maxNoTransitionMs: number | null };
 };
 
+type InventoryInput = { where: Record<string, unknown>; take: number; compact?: boolean; portalSummary?: boolean;
+  /** Atlas only: admitted holds need a list row, not another evidence read. */
+  parkedCapsuleIds?: readonly string[];
+};
+
+async function readParkedInventoryPage(db: InventoryDb, args: InventoryInput) {
+  const page = await db.workroom.findMany({
+    where: args.where, orderBy: [{ updatedAt: "desc" }, { capsuleId: "asc" }], take: args.take,
+    select: { id: true, capsuleId: true, title: true, status: true, portfolioRole: true },
+  });
+  const parkedIds = new Set(args.parkedCapsuleIds);
+  return {
+    page,
+    parked: new Map(page.filter(row => parkedIds.has(row.capsuleId)).map(row => [row.id, row])),
+  };
+}
+
 /**
  * Load and liveness-annotate a page of capsules. Orders by updatedAt for a
  * stable page (updatedAt is a sort key only — liveness is derived, never read
@@ -98,11 +115,13 @@ export type CapsuleLivenessSummary = {
  */
 export async function loadCapsuleLivenessInventory(
   db: InventoryDb,
-  args: { where: Record<string, unknown>; take: number; compact?: boolean; portalSummary?: boolean },
+  args: InventoryInput,
   now: Date = new Date(),
 ): Promise<{ capsulesAll: Array<Record<string, unknown>>; livenessSummary: CapsuleLivenessSummary }> {
-  const rows = await db.workroom.findMany({
-    where: args.where,
+  const shallow = args.parkedCapsuleIds?.length ? await readParkedInventoryPage(db, args) : null;
+  const activeIds = shallow?.page.filter(row => !shallow.parked.has(row.id)).map(row => row.id);
+  const rows = activeIds?.length === 0 ? [] : await db.workroom.findMany({
+    where: activeIds ? { AND: [args.where, { id: { in: activeIds } }] } : args.where,
     orderBy: [{ updatedAt: "desc" }, { capsuleId: "asc" }],
     take: args.take,
     select: args.portalSummary
@@ -170,7 +189,7 @@ export async function loadCapsuleLivenessInventory(
   // BI-53BED66C: one read for the page; a plan-limited executor's room waits visibly.
   const { capacityWaitFor, checkpointOf, latestExecutorActivity, loadProviderCapacityRows } = await import("./executor-capacity");
   const providerRows = await loadProviderCapacityRows(db);
-  const capsulesAll = rows.map((row) => {
+  const expanded: Array<Record<string, unknown>> = rows.map((row) => {
     const capacityWait = capacityWaitFor({ executorKind: row.executorKind ?? null, leaseExpiresAt: row.leaseExpiresAt ?? null,
       lastActivityAt: latestExecutorActivity(row.workspaceState, row.lastSyncedAt),
       now, providerRows, checkpoint: checkpointOf(row.workspaceState) });
@@ -208,6 +227,12 @@ export async function loadCapsuleLivenessInventory(
     };
   });
 
+  const expandedById = shallow ? new Map(expanded.map(row => [row.id, row])) : null;
+  const capsulesAll = shallow ? shallow.page.flatMap(row => {
+    if (shallow.parked.has(row.id)) return [{ ...row, parkedByDependency: true, liveness: "no-signal", isLive: false, isReapable: false }];
+    const detail = expandedById!.get(row.id);
+    return detail ? [detail] : [];
+  }) : expanded;
   return { capsulesAll, livenessSummary: summarizeCapsuleLiveness(capsulesAll, leases, now) };
 }
 

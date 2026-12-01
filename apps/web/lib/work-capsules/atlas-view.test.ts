@@ -5,6 +5,7 @@ const picture: AtlasPicture = {
   observedAt: "2026-11-03T17:30:00.000Z",
   total: 2,
   truncated: false,
+  dependencySummary: { activeRootCount: 1, cycle: false, complete: true, scope: "installation" },
   counts: { "needs-person": 1, stuck: 0, working: 1, waiting: 0, "no-signal": 0, finished: 0 },
   rooms: [
     { capsuleId: "WC-A", title: "Room A", portfolio: "foundational", health: "working", label: "inventory.status.working" },
@@ -15,6 +16,9 @@ const picture: AtlasPicture = {
 const loadAtlasPicture = vi.fn(async (_db: unknown, _options?: unknown) => picture);
 vi.mock("@/lib/work-management/atlas-projection.server", () => ({ loadAtlasPicture }));
 vi.mock("@dpf/db", () => ({ prisma: {} }));
+vi.mock("./handler-actor", () => ({
+  workCapsuleActor: vi.fn(async () => ({ principalId: "human-principal", agentPrincipalId: "assistant-principal" })),
+}));
 
 const { listWorkCapsulesTool } = await import("./mcp-handlers");
 
@@ -32,7 +36,7 @@ describe("list_workrooms view atlas", () => {
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({
       observedAt: picture.observedAt, total: picture.total, truncated: false, counts: picture.counts,
-      roomsMatching: 2, rooms: picture.rooms,
+      roomsMatching: 2, rooms: picture.rooms, dependencySummary: picture.dependencySummary,
     });
     expect(loadAtlasPicture).toHaveBeenCalledTimes(1);
   });
@@ -56,6 +60,14 @@ describe("list_workrooms view atlas", () => {
   it("passes a portfolio filter through to the same loader", async () => {
     await listWorkCapsulesTool({ view: "atlas", portfolioRole: "foundational" }, "user-1");
     expect(loadAtlasPicture.mock.calls[0]?.[1]).toMatchObject({ portfolioRole: "foundational" });
+  });
+
+  it("uses the same caller ownership constraints as the instance list for OAuth", async () => {
+    await listWorkCapsulesTool({ view: "atlas" }, "user-1", { authSource: "oauth" } as never);
+    expect(loadAtlasPicture.mock.calls[0]?.[1]).toMatchObject({ ownerScope: { AND: [
+      { OR: expect.arrayContaining([{ createdByPrincipalId: "human-principal" }]) },
+      { OR: expect.arrayContaining([{ createdByPrincipalId: "assistant-principal" }]) },
+    ] } });
   });
 
   it("refuses an unknown portfolio rather than returning an empty picture", async () => {

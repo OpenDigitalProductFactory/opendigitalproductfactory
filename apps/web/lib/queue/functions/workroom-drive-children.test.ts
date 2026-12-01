@@ -56,7 +56,8 @@ function memoryDb() {
   const state = { workrooms: [] as Row[], activities: [] as Row[], participants: [] as Row[], relations: [] as Row[] };
   const failNext = { relationDelete: false };
   let seq = 0;
-  const match = (row: Row, where: Row) => Object.entries(where).every(([key, value]) =>
+  const match = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) =>
+    key === "OR" && Array.isArray(value) ? value.some((clause: Row) => match(row, clause)) :
     value && typeof value === "object" && !Array.isArray(value) && "equals" in value ? JSON.stringify(row[key]) === JSON.stringify(value.equals) :
     value && typeof value === "object" && !Array.isArray(value) && "in" in value ? (value.in as unknown[]).includes(row[key]) : row[key] === value);
   const db: any = {
@@ -223,14 +224,24 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
     expect(h.db.state.participants.filter((row: Row) => row.workroomId === child!.id)).toEqual([
       expect.objectContaining({ principalId: "pr-overseer", roles: ["coordinator"], assignmentSource: "explicit" }),
     ]);
-    expect(h.db.state.relations).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: child!.id, relation: "contains" }]);
+    expect(h.db.state.relations.filter((row: Row) => row.relation === "contains")).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: child!.id, relation: "contains" }]);
     expect(h.db.state.activities.find((row: Row) => row.workCapsuleId === child!.id && row.kind === "created")?.recordedById).toBe(SUB_SHAPE_DRIVE_ACTOR.userId);
     expect(marking(h).children).toEqual({ [`${cycleOf(SUB_SEQ)}#b#0`]: { capsuleId: child!.capsuleId, ref: "graph-fixture@1.0.0" } });
+
+    expect(h.db.state.relations).toContainEqual({
+      fromWorkroomId: "row-parent", toWorkroomId: child!.id, relation: "depends_on",
+      holdKind: "source", resolverRef: child!.capsuleId, wakeCondition: "child-completion",
+    });
+    expect(h.db.state.relations).toContainEqual({
+      fromWorkroomId: child!.id, toWorkroomId: "row-parent", relation: "blocks",
+      holdKind: "source", resolverRef: child!.capsuleId, wakeCondition: "child-completion",
+    });
+    expect(h.db.state.relations).toContainEqual({ fromWorkroomId: child!.id, toWorkroomId: "row-parent", relation: "contributes_to" });
 
     // Repeated ticks are idempotent: the same child, no second row, no second relation.
     for (const minutes of [15, 30]) expect(await tick(h, at(minutes))).toMatchObject({ reason: "awaiting_sub_shape" });
     expect(children(h)).toHaveLength(1);
-    expect(h.db.state.relations).toHaveLength(1);
+    expect(h.db.state.relations).toHaveLength(4);
   });
 
   it("the child's success records child-completion on the parent, completes the child and removes the contains row in one transaction; the parent then advances", async () => {
@@ -246,7 +257,8 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
       result: { childCapsuleId: child!.capsuleId, childShapeRef: "graph-fixture@1.0.0", disposition: "success", iteration: 0 },
     });
     expect(child!.status).toBe("complete");
-    expect(h.db.state.relations).toEqual([]);
+    expect(h.db.state.relations).toEqual([{ fromWorkroomId: child!.id, toWorkroomId: "row-parent", relation: "contributes_to" }]);
+    expect(h.db.state.relations.filter((row: Row) => row.relation === "contains")).toEqual([]);
     expect(marking(h).children[`${cycleOf(SUB_SEQ)}#b#0`]?.state).toBe("completed");
 
     // The evidence earns b's receipt (after its token entered), and the step moves the token to c.
@@ -266,11 +278,11 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
     await tick(h, at(15));
     expect(h.db.state.activities.filter((row: Row) => row.workCapsuleId === "row-parent" && row.kind === "evidence-recorded")).toEqual([]);
     expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status).toBe("working");
-    expect(h.db.state.relations).toHaveLength(1);
+    expect(h.db.state.relations).toHaveLength(4);
     expect(marking(h).children[`${cycleOf(SUB_SEQ)}#b#0`]?.state).toBeUndefined();
     await tick(h, at(30));
     expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status).toBe("complete");
-    expect(h.db.state.relations).toEqual([]);
+    expect(h.db.state.relations.filter((row: Row) => row.relation === "contains")).toEqual([]);
   });
 
   it("a child's failure or budget stop HOLDS the parent with sub_shape_stopped for its owner; the child is not completed and nothing is propagated", async () => {
@@ -283,7 +295,7 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
       expect(plan, reason).toMatchObject({ action: "attention", reason: "sub_shape_stopped", stageKey: "b", attentionPrincipalRef: "agent:graph-worker" });
       expect(plan.ledger.join("\n")).toContain(`(${reason})`);
       expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status).toBe("working");
-      expect(h.db.state.relations).toHaveLength(1);
+      expect(h.db.state.relations).toHaveLength(4);
       expect(marking(h).tokens.map((token) => token.node)).toEqual(["stage:b"]);
       expect(h.db.state.activities.filter((row: Row) => row.workCapsuleId === "row-parent" && row.kind === "evidence-recorded")).toEqual([]);
     }
@@ -296,7 +308,7 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
     // The next UTC day, the same run: the same child, still working and still contained, and no second child.
     expect(await tick(h, new Date(T0.getTime() + 86_400_000))).toMatchObject({ action: "attention", reason: "awaiting_sub_shape" });
     expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status).toBe("working");
-    expect(h.db.state.relations).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: child!.id, relation: "contains" }]);
+    expect(h.db.state.relations.filter((row: Row) => row.relation === "contains")).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: child!.id, relation: "contains" }]);
     expect(children(h)).toHaveLength(1);
     expect(marking(h).cycleKey).toBe(cycleOf(SUB_SEQ));
     expect(marking(h).children).toEqual({ [`${cycleOf(SUB_SEQ)}#b#0`]: { capsuleId: child!.capsuleId, ref: "graph-fixture@1.0.0" } });
@@ -315,7 +327,7 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
     await tick(h, new Date("2026-03-04T09:15:00.000Z"));
     const fresh = children(h).filter((row: Row) => row.id !== child!.id);
     expect(fresh.map((row: Row) => row.idempotencyKey)).toEqual([`sub-shape:WC-PARENT:${cycleOf(SUB_SEQ, "2026-03-04")}:b:0`]);
-    expect(h.db.state.relations).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: fresh[0]!.id, relation: "contains" }]);
+    expect(h.db.state.relations.filter((row: Row) => row.relation === "contains")).toEqual([{ fromWorkroomId: "row-parent", toWorkroomId: fresh[0]!.id, relation: "contains" }]);
   });
 
   it("a rework across the stage abandons the stale child and creates the new pass's (planner)", () => {
