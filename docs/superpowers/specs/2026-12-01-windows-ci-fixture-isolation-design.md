@@ -34,6 +34,13 @@ reading another runtime's reservation or credentials.
 3. Run both Windows test files, then the normal committed preflight and
    publication checks. Verify the original release candidate separately.
 
+## Backlog coverage
+
+Receipt `cmx458le30msx0eltphfcp2b9` binds the ordered fix at
+`579c479123f410de1ec03bda65c7e06d26d42cc6` to BI-4625E6A5. The
+`windows-fixture-isolation` deliverable is atomic with no separate backlog
+dependencies. Both test entry paths must preserve the same reservation policy.
+
 ## Boundaries and rollback
 
 Only test harnesses change. There is no new lock, permission, scheduler, or
