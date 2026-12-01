@@ -1,0 +1,215 @@
+{
+  "fixture": "synthetic-ws3-v2",
+  "coordinator": {
+    "schemaVersion": "s5-launch.v2",
+    "kind": "launch",
+    "issuer": "t2-fixture-dpf-install",
+    "audience": "t2-fixture-dpf2-control",
+    "hostRef": "host:t2-fixture-host",
+    "workroomId": "WC-000000A1",
+    "sessionRef": "t2-fixture-session-1",
+    "stageKey": "coordinate",
+    "stageAttemptRef": "t2-fixture-attempt-2",
+    "caseKey": "backlog-item:BI-000000A1",
+    "subject": {
+      "principalId": "PRN-00000000-0000-4000-8000-000000000001",
+      "gaid": "gaid:priv:dpf.internal:t2-fixture-coordinator"
+    },
+    "issuedAt": 1795600770000,
+    "expiresAt": 1795600860000,
+    "authority": {
+      "bindingRef": "authority:t2-fixture-coordinator",
+      "permitRef": "permit:t2-fixture-attempt-2",
+      "grantKeys": [
+        "work_room_read",
+        "work_room_write"
+      ]
+    },
+    "mode": "governed-coordination",
+    "permittedOperations": [
+      "get_workroom",
+      "delegate_task"
+    ],
+    "jsi": {
+      "kind": "eligible",
+      "qualification": {
+        "id": "t2-fixture-qualification",
+        "version": 2,
+        "statusRevision": 4
+      },
+      "validUntil": 1795600860000,
+      "selector": {
+        "organizationId": "t2-fixture-org",
+        "installationId": "t2-fixture-dpf-install",
+        "job": {
+          "id": "coordinator",
+          "version": "1"
+        },
+        "activityKey": "coordinate",
+        "scope": {
+          "workflow": "workroom-coordination",
+          "archetype": "software-platform",
+          "jurisdiction": "US",
+          "dataClass": "synthetic",
+          "riskClass": "low"
+        },
+        "profileFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "scheme": {
+          "id": "t2-fixture-scheme",
+          "version": "1"
+        }
+      }
+    },
+    "budget": {
+      "maxInputBytes": 65536,
+      "maxInputTokens": 10000,
+      "maxOutputTokens": 1200,
+      "maxReasoningTokens": 256
+    },
+    "epoch": 7
+  },
+  "writer": {
+    "schemaVersion": "s5-launch.v2",
+    "kind": "launch",
+    "issuer": "t2-fixture-dpf-install",
+    "audience": "t2-fixture-dpf2-control",
+    "hostRef": "host:t2-fixture-host",
+    "workroomId": "WC-000000A1",
+    "sessionRef": "session:writer",
+    "stageKey": "implement",
+    "stageAttemptRef": "attempt:writer",
+    "caseKey": "backlog-item:BI-000000A1",
+    "subject": {
+      "principalId": "principal:writer",
+      "gaid": "gaid:priv:fixture:writer"
+    },
+    "issuedAt": 1795600770000,
+    "expiresAt": 1795600860000,
+    "authority": {
+      "bindingRef": "binding:writer",
+      "permitRef": "permit:writer",
+      "grantKeys": [
+        "source-edit"
+      ]
+    },
+    "mode": "bounded-coding",
+    "permittedOperations": [
+      "get_workroom",
+      "edit_source"
+    ],
+    "jsi": {
+      "kind": "eligible",
+      "qualification": {
+        "id": "t2-fixture-qualification",
+        "version": 2,
+        "statusRevision": 4
+      },
+      "validUntil": 1795600860000,
+      "selector": {
+        "organizationId": "t2-fixture-org",
+        "installationId": "t2-fixture-dpf-install",
+        "job": {
+          "id": "fixture-write-job",
+          "version": "1"
+        },
+        "activityKey": "implement",
+        "scope": {
+          "workflow": "workroom-coordination",
+          "archetype": "software-platform",
+          "jurisdiction": "US",
+          "dataClass": "synthetic",
+          "riskClass": "low"
+        },
+        "profileFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "scheme": {
+          "id": "t2-fixture-scheme",
+          "version": "1"
+        }
+      }
+    },
+    "budget": {
+      "maxInputBytes": 65536,
+      "maxInputTokens": 10000,
+      "maxOutputTokens": 1200,
+      "maxReasoningTokens": 256
+    },
+    "epoch": 7,
+    "worktreeRef": "worktree:fixture"
+  },
+  "delegate": {
+    "schemaVersion": "s5-launch.v2",
+    "issuer": "t2-fixture-dpf-install",
+    "audience": "t2-fixture-dpf2-control",
+    "hostRef": "host:t2-fixture-host",
+    "workroomId": "WC-000000A1",
+    "sessionRef": "t2-fixture-session-1",
+    "stageKey": "coordinate",
+    "stageAttemptRef": "t2-fixture-attempt-2",
+    "epoch": 7,
+    "kind": "governed-operation",
+    "operation": "delegate_task",
+    "operationId": "room-operation:00000000-0000-4000-8000-000000000011",
+    "commandRef": "command:delegate-fixture",
+    "target": {
+      "kind": "delegation",
+      "workroomId": "WC-000000A1",
+      "assignmentRef": "assignment:fixture"
+    },
+    "authority": {
+      "bindingRef": "authority:t2-fixture-coordinator",
+      "permitRef": "permit:t2-fixture-attempt-2",
+      "grantKey": "work_room_write"
+    }
+  },
+  "edit": {
+    "schemaVersion": "s5-launch.v2",
+    "issuer": "t2-fixture-dpf-install",
+    "audience": "t2-fixture-dpf2-control",
+    "hostRef": "host:t2-fixture-host",
+    "workroomId": "WC-000000A1",
+    "sessionRef": "session:writer",
+    "stageKey": "implement",
+    "stageAttemptRef": "attempt:writer",
+    "epoch": 7,
+    "kind": "governed-operation",
+    "operation": "edit_source",
+    "operationId": "room-operation:00000000-0000-4000-8000-000000000012",
+    "commandRef": "command:write-fixture",
+    "target": {
+      "kind": "source",
+      "worktreeRef": "worktree:fixture",
+      "scopeRef": "scope:fixture"
+    },
+    "authority": {
+      "bindingRef": "binding:writer",
+      "permitRef": "permit:writer",
+      "grantKey": "source-edit"
+    }
+  },
+  "approval": {
+    "schemaVersion": "s5-launch.v2",
+    "issuer": "t2-fixture-dpf-install",
+    "audience": "t2-fixture-dpf2-control",
+    "hostRef": "host:t2-fixture-host",
+    "workroomId": "WC-000000A1",
+    "sessionRef": "session:writer",
+    "stageKey": "implement",
+    "stageAttemptRef": "attempt:writer",
+    "epoch": 7,
+    "kind": "writer-session-approval",
+    "subject": {
+      "principalId": "principal:writer",
+      "gaid": "gaid:priv:fixture:writer"
+    },
+    "authority": {
+      "bindingRef": "binding:writer",
+      "permitRef": "permit:writer",
+      "grantKey": "source-edit"
+    },
+    "scopeRef": "scope:fixture",
+    "worktreeRef": "worktree:fixture",
+    "approvalRef": "approval:fixture",
+    "issuedAt": 1795600770000,
+    "expiresAt": 1795600860000
+  }
+}
