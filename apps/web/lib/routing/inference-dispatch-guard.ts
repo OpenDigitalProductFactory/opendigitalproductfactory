@@ -1,7 +1,7 @@
 import type { InferenceDataScreenReceipt } from "@/lib/inference/data-screening/types";
 import { isDecisionVersionSnapshotStillFresh } from "@/lib/govern/data/policy-enforcement";
 import { isLocalProviderId } from "./provider-locality";
-import { isTokenizedProjectionRouteEligible } from "./tokenized-projection-route";
+import { isTokenizedProjectionAdapterAllowed, isTokenizedProjectionRouteEligible, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
 import type { SensitivityLevel } from "./types";
 
 type GuardedDecision = {
@@ -160,4 +160,19 @@ function sameDecisionVersions(
       isDecisionVersionSnapshotStillFresh(version, current)
     );
   });
+}
+
+/**
+ * BI-D95E97B1: the execution plan an attempt will actually use decides the
+ * transport. A tokenized projection never rides an HTTP adapter, even when a
+ * recipe or fallback plan would choose one for a subscription account.
+ */
+export function tokenizedAttemptRefusal(
+  decision: GuardedDecision,
+  providerId: string,
+  executionAdapter: string | { kind: string; authMode: string } | undefined,
+): string | null {
+  return decision.inferenceDataScreenReceipt?.transformation === "tokenized"
+    && !isTokenizedProjectionAdapterAllowed(providerId, executionAdapter)
+    ? TOKENIZED_PROJECTION_ROUTE_EXCLUSION : null;
 }
