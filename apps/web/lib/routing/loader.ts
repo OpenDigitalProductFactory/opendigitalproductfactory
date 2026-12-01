@@ -177,8 +177,10 @@ function resolveStreaming(profile: ProfileWithProvider): boolean | null {
 export async function loadEndpointManifests(
   now: number = Date.now(),
   readLocalContext: LocalContextReader = unknownLocalContext,
+  fresh = false,
 ): Promise<EndpointManifest[]> {
   // Captured observations are request-bound facts, never a process cache entry.
+  if (fresh) return queryEndpointManifests(readLocalContext, true);
   if (inCapturedProviderTransportScope()) return queryEndpointManifests(readLocalContext);
   const cached = manifestsCache.get(readLocalContext);
   if (cached && now - cached.at < ROUTING_LOADER_TTL_MS) {
@@ -189,7 +191,7 @@ export async function loadEndpointManifests(
   return value;
 }
 
-async function queryEndpointManifests(readLocalContext: LocalContextReader): Promise<EndpointManifest[]> {
+async function queryEndpointManifests(readLocalContext: LocalContextReader, includeUnavailableAccounts = false): Promise<EndpointManifest[]> {
   const profiles = await prisma.modelProfile.findMany({
     where: {
       modelStatus: { in: ["active", "degraded"] },
@@ -227,7 +229,7 @@ async function queryEndpointManifests(readLocalContext: LocalContextReader): Pro
   });
   const candidates = await Promise.all(profiles.map(async profile => expandProviderAccountCandidates(
     await profileToManifest(profile, readLocalContext, undefined, riskAcceptedByProvider),
-    accounts, readiness.get(profile.providerId) === true, profile.capabilityOverrides,
+    accounts, readiness.get(profile.providerId) === true, profile.capabilityOverrides, includeUnavailableAccounts,
   )));
   return candidates.flat();
 }
@@ -412,7 +414,9 @@ export async function loadTaskRequirement(
  */
 export async function loadPolicyRules(
   nowMs: number = Date.now(),
+  fresh = false,
 ): Promise<PolicyRuleEval[]> {
+  if (fresh) return queryPolicyRules();
   if (policyRulesCache && nowMs - policyRulesCache.at < ROUTING_LOADER_TTL_MS) {
     return policyRulesCache.value;
   }
@@ -452,7 +456,9 @@ async function queryPolicyRules(): Promise<PolicyRuleEval[]> {
 export async function loadOverrides(
   taskType: string,
   now: number = Date.now(),
+  fresh = false,
 ): Promise<EndpointOverride[]> {
+  if (fresh) return queryOverrides(taskType);
   const cached = overridesCache.get(taskType);
   if (cached && now - cached.at < ROUTING_LOADER_TTL_MS) {
     return cached.value;

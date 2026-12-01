@@ -92,9 +92,13 @@ export async function resolveSemanticReviewRoute(
     // A room that names no repository has no visibility to prove.
     const repository = room.repositoryFullName?.trim();
     if (!repository) return INTERNAL_SEMANTIC_REVIEW_ROUTE;
-    const visibility = await (deps.visibility ?? repositoryVisibility)(repository);
-    const published = visibility === "public" && serverRead
+    const metadataVisibility = await (deps.visibility ?? repositoryVisibility)(repository).catch(() => "unknown" as const);
+    const published = metadataVisibility !== "private" && serverRead
       && await forgeServesReviewedTrees(repository, serverRead, deps.servedTree ?? publicCommitTree);
+    // Anonymous exact-tree proof establishes public content even when the
+    // credentialed visibility lookup is unavailable. A private room or a
+    // repository explicitly reported private never takes this branch.
+    const visibility = published ? "public" : metadataVisibility;
     return {
       sensitivity: semanticReviewRouteSensitivity(ceiling, visibility),
       workroomPayloadCeiling: "internal",

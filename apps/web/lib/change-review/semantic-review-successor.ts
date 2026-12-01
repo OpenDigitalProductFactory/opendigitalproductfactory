@@ -9,6 +9,7 @@ import { restoreSemanticReviewCheckpoint } from "./semantic-change-review";
 import { resolveFailureAnalysisEvidence } from "./failure-analysis-evidence";
 import { validateFailureAnalysis } from "./failure-analysis";
 import { SEMANTIC_REVIEW_MAX_ATTEMPTS as MAX_DISPATCH_ATTEMPTS } from "./semantic-review-recovery-policy";
+import { allRequiredReviewRoutesEligible, previewSavedReviewRoutes } from "./saved-semantic-review-eligibility";
 import { readSemanticReviewRemediation } from "./semantic-review-remediation";
 import { hasProvenNoDispatchLineage } from "./semantic-review-capacity-recovery";
 import { json, object, progress, state, type Run } from "./semantic-review-run";
@@ -57,7 +58,7 @@ export async function admitReviewSuccessor(row: Run, packet: SemanticReviewReque
   const evidence = await resolveFailureAnalysisEvidence(packet.input.failureAnalysis, capsule.id);
   const analysis = validateFailureAnalysis(packet.input.failureAnalysis, packet.input.identity, evidence);
   if (!analysis.valid || analysis.digest !== packet.input.identity.failureAnalysisDigest) throw new Error("semantic-review-failure-evidence-changed");
-  const replacement = createSemanticReviewRequest(packet.input, packet.actor);
+  const replacement = createSemanticReviewRequest(packet.input, packet.actor, new Date(), packet.schemaVersion);
   if (replacement.gateKey !== packet.gateKey || replacement.repository !== packet.repository
     || JSON.stringify(replacement.input) !== JSON.stringify(packet.input)) throw new Error("semantic-review-successor-identity-changed");
   const priorRecovery = state(row).recoveryAttempt ?? 0;
@@ -70,6 +71,10 @@ export async function admitReviewSuccessor(row: Run, packet: SemanticReviewReque
   const actorUserId = remediation ? remediation.operatorUserId : row.userId;
   const successorAttempt = remediation ? 1
     : (state(row).predecessorTaskRunId === undefined ? 0 : state(row).successorAttempt as number) + 1;
+  // Preview outside the transaction: it may read model metadata. The
+  // transaction still checks proof freshness and fences predecessor state.
+  const currentEligibilityVerified = remediation?.eligibilityBlocked === true
+    && allRequiredReviewRoutesEligible(packet, await previewSavedReviewRoutes(packet));
   const publication = await prisma.$transaction(async tx => {
     let proof: ReturnType<typeof readSemanticReviewRemediation> = null;
     if (remediation) {
@@ -80,6 +85,7 @@ export async function admitReviewSuccessor(row: Run, packet: SemanticReviewReque
         throw new Error("semantic-review-remediation-evidence-required");
       }
     }
+    if (remediation?.eligibilityBlocked && !currentEligibilityVerified) throw new Error("semantic-review-eligibility-changed");
     // CAS fences every old writer before inspecting checkpoints in this transaction.
     const changed = await tx.taskRun.updateMany({ where: { taskRunId: row.taskRunId, status: row.status, updatedAt: row.updatedAt },
       data: { status: "canceled", completedAt: new Date(), progressPayload: progress(row, remediation ? {

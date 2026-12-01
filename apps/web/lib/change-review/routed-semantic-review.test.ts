@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/inference/routed-inference", () => ({
   routeAndCall: vi.fn(),
+  previewRoute: vi.fn(),
 }));
 vi.mock("@/lib/routing/local-provider-capacity", () => ({
   inspectLocalProviderCapacity: vi.fn(),
@@ -11,13 +12,13 @@ vi.mock("./semantic-review-source-sensitivity", () => ({
   resolveSemanticReviewRoute: vi.fn(async () => ({ sensitivity: "internal", workroomPayloadCeiling: "internal" })),
 }));
 
-import { makeEndpoint } from "@/lib/routing/__fixtures__/pipeline-v2-fixtures";
-import { getExclusionReasonV2 } from "@/lib/routing/pipeline-v2";
+import { makeContract, makeEndpoint } from "@/lib/routing/__fixtures__/pipeline-v2-fixtures";
+import { getExclusionReasonV2, routeEndpointV2 } from "@/lib/routing/pipeline-v2";
 import { WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
-import { routeAndCall } from "@/lib/inference/routed-inference";
+import { previewRoute, routeAndCall } from "@/lib/inference/routed-inference";
 import { buildEffectiveRequestContract, buildInitialRouteContext } from "@/lib/inference/route-contract-builder";
 import { inspectLocalProviderCapacity } from "@/lib/routing/local-provider-capacity";
-import { dispatchRoutedSemanticReview } from "./routed-semantic-review";
+import { dispatchRoutedSemanticReview, previewRoutedSemanticReview } from "./routed-semantic-review";
 import { resolveSemanticReviewRoute } from "./semantic-review-source-sensitivity";
 import { screenInferencePayload } from "@/lib/inference/data-screening/screen-inference-payload";
 
@@ -27,6 +28,38 @@ beforeEach(() => {
 });
 
 describe("routed semantic review", () => {
+  it("previews both required reviewer branches using the exact dispatch inputs and identifies excluded endpoints", async () => {
+    const prompt = "Synthetic saved review artifact";
+    const context = { strategyProfile: "high-assurance", reviewerId: "change-reviewer",
+      specialistIds: ["AGT-181"], surface: "external" } as const;
+    const dispatchContext = { ...context, specialistIds: [...context.specialistIds] };
+    const manifests = [
+      makeEndpoint({ id: "clearance", sensitivityClearance: ["public"] }),
+      makeEndpoint({ id: "short-context", maxContextTokens: 2048 }),
+    ];
+    vi.mocked(previewRoute).mockImplementation(async (_messages, sensitivity, options) => {
+      const contract = makeContract({ sensitivity: sensitivity === "internal" ? sensitivity : "internal",
+        residencyPolicy: "any_enabled", minContextTokens: options?.agentMinimumContextTokens });
+      const decision = await routeEndpointV2(manifests, contract, [], [], { skipRecipe: true, capacityByProvider: new Map() });
+      return { contract, decision, selectedManifest: null };
+    });
+    const branches = await previewRoutedSemanticReview(prompt, dispatchContext);
+    expect(routeAndCall).not.toHaveBeenCalled();
+    expect(branches.map(branch => branch.agentId)).toEqual(["change-reviewer", "AGT-181"]);
+    for (const branch of branches) expect(branch).toMatchObject({ selectedEndpoint: null,
+      sensitivity: "internal", residencyPolicy: "any_enabled",
+      endpoints: expect.arrayContaining([
+        expect.objectContaining({ endpointId: "clearance", reason: expect.stringMatching(/clearance/i) }),
+        expect.objectContaining({ endpointId: "short-context", reason: expect.stringMatching(/context/i) }),
+      ]),
+    });
+    vi.mocked(routeAndCall).mockResolvedValue({ content: "{}" } as never);
+    await dispatchRoutedSemanticReview(prompt, dispatchContext);
+    expect(vi.mocked(previewRoute).mock.calls).toEqual(vi.mocked(routeAndCall).mock.calls.map(
+      ([messages, screeningSystemPrompt, sensitivity, options]) => [messages, sensitivity, { ...options, screeningSystemPrompt }, "fresh"],
+    ));
+    expect(JSON.stringify(branches)).not.toContain(prompt);
+  });
   it("returns a boundary refusal instead of a provider or capacity failure", async () => {
     const refusal = new WorkroomPayloadBoundaryError("internal", "confidential");
     refusal.providerDispatch = "not-started";

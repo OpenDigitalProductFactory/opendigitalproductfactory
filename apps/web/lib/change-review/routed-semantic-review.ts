@@ -1,5 +1,5 @@
-import { routeAndCall } from "@/lib/inference/routed-inference";
-import { WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
+import { previewRoute, routeAndCall, type RouteAndCallOptions } from "@/lib/inference/routed-inference";
+import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
 import { CHANGE_REVIEWER_ROUTE_AGENT } from "@/lib/tak/change-reviewer-route";
 import { parseSemanticReviewResponse, WORKROOM_PAYLOAD_BOUNDARY_REASON, type SemanticReviewResult } from "./semantic-change-review";
 import { semanticReviewMinimumContextTokens, SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS } from "./semantic-review-context-floor";
@@ -43,23 +43,10 @@ function mergeReviewResults(results: SemanticReviewResult[]): SemanticReviewResu
   };
 }
 
-/** Execute the governed Change Reviewer plus content-scoped specialist branches. */
-export async function dispatchRoutedSemanticReview(
-  prompt: string,
-  context: SemanticChangeReviewDispatchContext,
-  runBranch: (agentId: string, execute: () => Promise<SemanticReviewResult>) => Promise<SemanticReviewResult>
-    = (_agentId, execute) => execute(),
-  // BI-39C7D449: injectable so tests need no Prisma. Defaults to the live
-  // client inside the function, not here, so importing this module does not
-  // pull in the database client.
-  craftDb?: SpecialistCraftClient,
-  resolveRoute: (capsuleId: string | undefined, serverRead?: ServerReadReviewArtifact) => Promise<SemanticReviewRoute>
-    = (capsuleId, serverRead) => resolveSemanticReviewRoute(capsuleId, {}, serverRead),
-): Promise<SemanticReviewResult> {
-  if (context.specialistIds.some((id) => !Object.hasOwn(SPECIALIST_SYSTEM_PROMPTS, id))) {
-    return { decision: "inconclusive", issues: [],
-      summary: "A required specialist has no supported dispatch definition.",
-      inconclusiveReason: "unsupported-required-specialist" };
+async function prepareBranches(prompt: string, context: SemanticChangeReviewDispatchContext,
+  craftDb: SpecialistCraftClient | undefined, resolveRoute: typeof defaultResolveRoute) {
+  if (context.specialistIds.some(id => !Object.hasOwn(SPECIALIST_SYSTEM_PROMPTS, id))) {
+    throw new Error("unsupported-required-specialist");
   }
   // Capacity belongs to the actual provider dispatch, including every fallback
   // through callProvider. A local reservation must not veto an eligible remote
@@ -84,9 +71,8 @@ export async function dispatchRoutedSemanticReview(
   // BI-3D5AC133: a diff the server read is published text when the public forge serves it.
   const route = await resolveRoute(context.capsuleId, context.serverRead)
     .catch(() => INTERNAL_SEMANTIC_REVIEW_ROUTE);
-  const roomSensitivity = route.sensitivity;
 
-  const branches = [
+  return [
     {
       agentId: "change-reviewer",
       displayName: "Change Reviewer",
@@ -102,57 +88,116 @@ export async function dispatchRoutedSemanticReview(
           }]
         : [];
     }),
-  ];
-
-  const settled = await Promise.allSettled(branches.map((branch) => runBranch(branch.agentId, async () => {
-    const minimumContext = semanticReviewMinimumContextTokens({
-      systemPrompt: branch.systemPrompt, userPrompt: prompt,
-    });
-    const response = await routeAndCall(
-      [{ role: "user", content: prompt }],
-      branch.systemPrompt,
-      roomSensitivity,
-      {
-        taskType: "build-review",
-        workroomPayloadCeiling: route.workroomPayloadCeiling,
-        budgetClass: context.strategyProfile === "economy" ? "balanced" : "quality_first",
-        modelTier: "robust",
-        // BI-47ACE2C7: this call attaches no tools, so it must not assert a
-        // caller-level tool-use requirement — that excluded the long-context
-        // route purely on its `supportsToolUse=false` profile. `routeAndCall`
-        // still infers the requirement from `options.tools`, so a future
-        // tool-bearing review is unaffected. The context floor is likewise
-        // derived from the request actually sent rather than an unrelated flat
-        // 32,000, which excluded the local 24,576-token reviewer.
-        agentMinimumContextTokens: minimumContext,
-        activityContract: {
-          activityId: `semantic-review:${branch.agentId}`,
-          parentRef: {},
-          activityClass: "critique",
-          title: "Review committed change",
-          distributionShape: "edge",
-          riskClass: "high",
-          // The transport returns completion text. The caller validates its JSON
-          // below; requiring a provider-enforced schema would filter real routes.
-          successShape: "text",
-          contextPolicy: "work-case-packet",
-          tokenEnvelope: {
-            maxInputTokens: minimumContext - SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS,
-            maxOutputTokens: SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS,
-            compression: "none",
-          },
-          evaluationPolicy: { evaluator: "review", minimumSignal: "review-passed" },
-          requestContractHints: { taskType: "build-review" },
+  ].map(branch => {
+    const minimumContext = semanticReviewMinimumContextTokens({ systemPrompt: branch.systemPrompt, userPrompt: prompt });
+    const options: RouteAndCallOptions = {
+      taskType: "build-review",
+      workroomPayloadCeiling: route.workroomPayloadCeiling,
+      budgetClass: context.strategyProfile === "economy" ? "balanced" : "quality_first",
+      modelTier: "robust",
+      // BI-47ACE2C7: this call attaches no tools, so it must not assert a
+      // caller-level tool-use requirement — that excluded the long-context
+      // route purely on its `supportsToolUse=false` profile. `routeAndCall`
+      // still infers the requirement from `options.tools`, so a future
+      // tool-bearing review is unaffected. The context floor is likewise
+      // derived from the request actually sent rather than an unrelated flat
+      // 32,000, which excluded the local 24,576-token reviewer.
+      agentMinimumContextTokens: minimumContext,
+      activityContract: {
+        activityId: `semantic-review:${branch.agentId}`,
+        parentRef: {},
+        activityClass: "critique",
+        title: "Review committed change",
+        distributionShape: "edge",
+        riskClass: "high",
+        // The transport returns completion text. The caller validates its JSON
+        // below; requiring a provider-enforced schema would filter real routes.
+        successShape: "text",
+        contextPolicy: "work-case-packet",
+        tokenEnvelope: {
+          maxInputTokens: minimumContext - SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS,
+          maxOutputTokens: SEMANTIC_REVIEW_RESPONSE_RESERVE_TOKENS,
+          compression: "none",
         },
-        ...(route.sourceCodeProvenance ? { sourceCodeProvenance: route.sourceCodeProvenance } : {}),
-        agentId: branch.agentId,
-        agentDisplayName: branch.displayName,
-        effort: context.strategyProfile === "document-authority" ? "max" : "high",
-        interactionMode: "sync",
-        // Review parses a completed response; token streaming is not required.
-        requiresStreaming: false,
+        evaluationPolicy: { evaluator: "review", minimumSignal: "review-passed" },
+        requestContractHints: { taskType: "build-review" },
       },
-    );
+      ...(route.sourceCodeProvenance ? { sourceCodeProvenance: route.sourceCodeProvenance } : {}),
+      agentId: branch.agentId,
+      agentDisplayName: branch.displayName,
+      effort: context.strategyProfile === "document-authority" ? "max" : "high",
+      interactionMode: "sync",
+      // Review parses a completed response; token streaming is not required.
+      requiresStreaming: false,
+    };
+    return { ...branch, sensitivity: route.sensitivity, options };
+  });
+}
+
+const defaultResolveRoute = (capsuleId: string | undefined, serverRead?: ServerReadReviewArtifact) =>
+  resolveSemanticReviewRoute(capsuleId, {}, serverRead);
+
+/** Router-only check: no provider completion, branch checkpoint, or review verdict. */
+export async function previewRoutedSemanticReview(prompt: string, context: SemanticChangeReviewDispatchContext) {
+  const branches = await prepareBranches(prompt, context, undefined, defaultResolveRoute);
+  return Promise.all(branches.map(async ({ agentId, sensitivity, systemPrompt, options }) => {
+    const request = { agentId, sensitivity, minContextTokens: options.agentMinimumContextTokens,
+      maxOutputTokens: options.activityContract?.tokenEnvelope.maxOutputTokens };
+    try {
+      const { decision, contract } = await previewRoute([{ role: "user", content: prompt }], sensitivity,
+        { ...options, screeningSystemPrompt: systemPrompt }, "fresh");
+      const screen = decision.inferenceDataScreenReceipt;
+      return { ...request, sensitivity: contract.sensitivity, residencyPolicy: contract.residencyPolicy ?? "any_enabled",
+        minContextTokens: contract.minContextTokens, minimumCapabilities: contract.minimumCapabilities ?? {},
+        ...(screen ? { screening: { declaredSensitivity: sensitivity,
+          sourceVisibility: options.sourceCodeProvenance?.visibility ?? null,
+          measuredSensitivity: screen.measuredSensitivity, routeEffect: screen.routeEffect,
+          transformation: screen.transformation, maskAttemptReason: screen.maskAttemptReason ?? null } } : {}),
+        selectedEndpoint: decision.selectedEndpoint, excludedCount: decision.excludedCount,
+        endpoints: decision.candidates.map(candidate => ({
+          endpointId: candidate.endpointId, providerId: candidate.providerId, modelId: candidate.modelId,
+          accountId: candidate.providerConnectionId ?? null, excluded: candidate.excluded,
+          reason: candidate.excludedReason ?? null,
+        })),
+        reason: decision.selectedEndpoint ? null : "no-eligible-endpoint",
+      };
+    } catch (error) {
+      if (error instanceof WorkroomPayloadBoundaryError) {
+        return { ...request, sensitivity: error.sensitivity, selectedEndpoint: null,
+          excludedCount: 0, endpoints: [], reason: WORKROOM_PAYLOAD_BOUNDARY_REASON };
+      }
+      if (error instanceof NoEligibleEndpointsError && error.excludedCount === 0) {
+        return { ...request, sensitivity: error.eligibility?.sensitivity ?? sensitivity,
+          residencyPolicy: error.eligibility?.residencyPolicy, selectedEndpoint: null,
+          excludedCount: 0, endpoints: [], reason: "no-active-endpoint-manifests" };
+      }
+      throw error;
+    }
+  }));
+}
+
+/** Execute the governed Change Reviewer plus content-scoped specialist branches. */
+export async function dispatchRoutedSemanticReview(
+  prompt: string,
+  context: SemanticChangeReviewDispatchContext,
+  runBranch: (agentId: string, execute: () => Promise<SemanticReviewResult>) => Promise<SemanticReviewResult>
+    = (_agentId, execute) => execute(),
+  // BI-39C7D449: injectable so tests need no Prisma. Defaults to the live
+  // client inside the function, not here, so importing this module does not
+  // pull in the database client.
+  craftDb?: SpecialistCraftClient,
+  resolveRoute: (capsuleId: string | undefined, serverRead?: ServerReadReviewArtifact) => Promise<SemanticReviewRoute>
+    = defaultResolveRoute,
+): Promise<SemanticReviewResult> {
+  if (context.specialistIds.some((id) => !Object.hasOwn(SPECIALIST_SYSTEM_PROMPTS, id))) {
+    return { decision: "inconclusive", issues: [],
+      summary: "A required specialist has no supported dispatch definition.",
+      inconclusiveReason: "unsupported-required-specialist" };
+  }
+  const branches = await prepareBranches(prompt, context, craftDb, resolveRoute);
+  const settled = await Promise.allSettled(branches.map((branch) => runBranch(branch.agentId, async () => {
+    const response = await routeAndCall([{ role: "user", content: prompt }], branch.systemPrompt,
+      branch.sensitivity, branch.options);
     if (response.truncated) return {
       decision: "inconclusive" as const, issues: [],
       summary: "The provider stopped before the review response was complete.",
