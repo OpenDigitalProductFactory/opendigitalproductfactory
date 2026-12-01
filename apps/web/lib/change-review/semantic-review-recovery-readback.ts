@@ -116,7 +116,7 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
       eligibilityVerified: proof?.eligibilityVerified === true,
       nextAction: remediationReady ? "Submit the recorded verification and exact request digest to retry_semantic_review; admission rechecks authority, checkpoints and lineage."
         : observation.classification === "routing-blocked"
-          ? "Verify endpoint eligibility for this immutable review and record fresh scoped remediation evidence before recovery. No unchanged inference retry is authorized."
+          ? "Ask AI Ops to run verify_semantic_review_eligibility for this exact saved review. No unchanged inference retry is authorized."
           : "Reconcile the listed provider executions and record a fresh scoped health verification. Failed or inactive task status does not prove settlement." },
   } };
 }

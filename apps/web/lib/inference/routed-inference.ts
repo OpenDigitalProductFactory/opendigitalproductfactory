@@ -131,7 +131,7 @@ async function prepareRoute(
   systemPrompt: string,
   sensitivity: RouteSensitivity,
   options: RouteAndCallOptions | undefined,
-  prep?: { skipRecipe?: boolean; reassessment?: boolean; nativeRuntime?: ReassessmentNativeRoutingFacts },
+  prep?: { skipRecipe?: boolean; fresh?: boolean; reassessment?: boolean; nativeRuntime?: ReassessmentNativeRoutingFacts },
 ): Promise<PreparedRoute> {
   const taskType = options?.taskType ?? "conversation";
 
@@ -141,7 +141,7 @@ async function prepareRoute(
   // authoritative over a task requirement's residency, and the guarantee the
   // "disable cloud" admin toggle promises (no silent per-phase cloud fallback).
   // Computed in prepareRoute so the per-phase preview (previewRoute) reflects it too.
-  const localOnlyInference = await (prep?.reassessment ? getLocalOnlyInferenceFresh() : getLocalOnlyInference());
+  const localOnlyInference = await (prep?.reassessment || prep?.fresh ? getLocalOnlyInferenceFresh() : getLocalOnlyInference());
 
   // Durable exact plans outrank ambient saved posture.
   const posture = options?.durableAsyncOperation?.expectedExecution
@@ -200,10 +200,13 @@ async function prepareRoute(
 
   const requestedBudgetClass = contract.budgetClass;
   if (prep?.nativeRuntime) contract = { ...contract, budgetClass: spendAwareBudgetClass(contract.budgetClass, prep.nativeRuntime.budgetStatus) };
+  const now = Date.now();
   const [loadedManifests, policies, overrides] = await Promise.all([
-    prep?.nativeRuntime ? loadEndpointManifests(Date.now(), prep.nativeRuntime.reader) : prep?.reassessment ? loadEndpointManifests(Date.now()) : loadEndpointManifests(Date.now(), resolveLocalRoutingRuntime),
-    loadPolicyRules(),
-    loadOverrides(taskType),
+    prep?.nativeRuntime ? loadEndpointManifests(now, prep.nativeRuntime.reader)
+      : prep?.reassessment ? loadEndpointManifests(now)
+      : prep?.fresh ? loadEndpointManifests(now, resolveLocalRoutingRuntime, true) : loadEndpointManifests(now, resolveLocalRoutingRuntime),
+    prep?.fresh ? loadPolicyRules(now, true) : loadPolicyRules(),
+    prep?.fresh ? loadOverrides(taskType, now, true) : loadOverrides(taskType),
   ]);
 
   if (loadedManifests.length === 0) {
@@ -310,13 +313,14 @@ export async function previewRoute(
   messages: ChatMessage[],
   sensitivity: RouteSensitivity = "internal",
   options?: RouteAndCallOptions,
+  freshness?: "fresh",
 ): Promise<RoutePreview> {
   const { contract, decision, manifests } = await prepareRoute(
     messages,
     options?.screeningSystemPrompt ?? "",
     sensitivity,
     options,
-    { skipRecipe: true },
+    { skipRecipe: true, fresh: freshness === "fresh" },
   );
   const selectedManifest = decision.selectedEndpoint
     ? manifests.find((m) => m.id === decision.selectedEndpoint) ?? null

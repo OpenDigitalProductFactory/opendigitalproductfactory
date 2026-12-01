@@ -35,6 +35,7 @@ import { isRecord } from "@/lib/shared/coerce";
 import { recordWorkCapsuleEvidence } from "@/lib/work-capsules/work-capsule-store";
 import type { ToolPack, ToolPackHandler } from "../tool-pack";
 import { gateRunDispositionsTotal } from "@/lib/operate/metrics";
+import { SAVED_REVIEW_ELIGIBILITY_TOOL, verifySavedSemanticReviewEligibility } from "@/lib/change-review/saved-semantic-review-eligibility";
 import { CHANGE_REVIEW_TOOL_GRANTS } from "@/lib/tak/change-review-tool-grants";
 import { recordSemanticReviewExemption, semanticReviewExemptionDefinition } from "@/lib/change-review/semantic-review-policy-exemption";
 
@@ -123,8 +124,18 @@ const definitions: RegisteredToolDefinition[] = [{
   sideEffect: true,
   buildPhases: ["review", "ship"],
 }, {
+  name: SAVED_REVIEW_ELIGIBILITY_TOOL,
+  description: "AI Ops: evaluate the current router for every required branch of an exact saved review. Returns the routing inputs and endpoint/account exclusions without starting inference or changing policy. Records scoped health evidence for eligible recovery, or a failed diagnostic. The original requester must separately use retry_semantic_review.",
+  inputSchema: { type: "object", properties: {
+    taskRunId: { type: "string", description: "Saved semantic review TaskRun id." },
+    expectedRequestDigest: { type: "string", description: "Exact immutable request digest from task readback." },
+  }, required: ["taskRunId", "expectedRequestDigest"], additionalProperties: false },
+  workroomAccess: "outside-workroom",
+  requiredCapability: "manage_provider_connections", executionMode: "immediate", sideEffect: true,
+  consequence: "irreversible", // The health observation is an append-only internal receipt.
+}, {
   name: "retry_semantic_review",
-  description: "Confirm one bounded replacement inference for your own waiting native semantic review. Replacement can incur another provider charge. Within the window, reuses the original immutable request, deadline and attempt budget. An eligibility refusal requires remediationVerificationId plus expectedRequestDigest and fresh scoped health evidence with semanticReviewRecovery.eligibilityVerified=true. For expiry, that evidence requests one bounded successor. Current requester and saved authority are rechecked. Does not override an authorization refusal or restart unrelated tasks.",
+  description: "Confirm one bounded replacement inference for your own waiting native semantic review. Replacement can incur another provider charge. Within the window, reuses the original immutable request, deadline and attempt budget. An eligibility refusal requires remediationVerificationId plus expectedRequestDigest and fresh scoped health evidence from verify_semantic_review_eligibility. For expiry, that evidence requests one bounded successor. Current requester and saved authority are rechecked. Does not override an authorization refusal or restart unrelated tasks.",
   inputSchema: { type: "object", properties: {
     taskRunId: { type: "string", description: "Existing TR-* identity returned by review_semantic_change." },
     confirmed: { type: "boolean", description: "Explicit confirmation that replacement inference may incur another provider charge." },
@@ -420,6 +431,24 @@ const recordSemanticReviewOutcome: ToolPackHandler = async (params, userId, cont
   return { success: true, entityId: evidence.id, message: projection.activity.summary, data: { outcome } };
 };
 
+const verifySemanticReviewEligibility: ToolPackHandler = async (params, userId, context) => {
+  const taskRunId = stringParam(params, "taskRunId");
+  const expectedRequestDigest = stringParam(params, "expectedRequestDigest");
+  if (!taskRunId || !/^[a-f0-9]{64}$/.test(expectedRequestDigest)) return { success: false,
+    error: "invalid_input", message: "An exact saved task and a 64-character request digest are required." };
+  try {
+    const report = await verifySavedSemanticReviewEligibility({ taskRunId, expectedRequestDigest,
+      caller: { userId, agentId: context?.agentId ?? null, principalId: null } });
+    return { success: true, entityId: report.verificationId ?? undefined, data: report,
+      message: !report.evidenceBlocker ? "Routing and execution settlement verified. No review was started."
+        : `Routing check complete. Recovery evidence is not ready (${report.evidenceBlocker}).` };
+  } catch (error) {
+    const message = getErrorMessage(error);
+    return { success: false, error: "semantic_review_eligibility_unavailable",
+      message: /^semantic-review-[a-z-]+$/.test(message) ? message : "The saved review routes could not be verified." };
+  }
+};
+
 const retrySemanticReview: ToolPackHandler = async (params, userId) => {
   const taskRunId = stringParam(params, "taskRunId");
   if (!taskRunId || params.confirmed !== true) return { success: false,
@@ -448,6 +477,7 @@ export const changeReviewPack: ToolPack = {
     review_semantic_change: reviewSemanticChange,
     record_semantic_review_outcome: recordSemanticReviewOutcome,
     retry_semantic_review: retrySemanticReview,
+    [SAVED_REVIEW_ELIGIBILITY_TOOL]: verifySemanticReviewEligibility,
     record_semantic_review_exemption: recordSemanticReviewExemption,
   },
   grants: CHANGE_REVIEW_TOOL_GRANTS,

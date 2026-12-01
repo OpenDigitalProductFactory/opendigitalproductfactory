@@ -6636,7 +6636,7 @@
           "level": 3,
           "directSkills": 6,
           "wildcardSkills": 10,
-          "reachableTools": 149,
+          "reachableTools": 150,
           "heldGrants": [
             "portfolio_read",
             "registry_read",
@@ -6648,7 +6648,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "6 skill(s), 149 tool(s), all service backings resolve",
+          "detail": "6 skill(s), 150 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7779,7 +7779,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 93,
+          "reachableTools": 94,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -7790,7 +7790,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 93 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 94 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7885,7 +7885,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 180,
+          "reachableTools": 181,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -7901,7 +7901,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 180 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 181 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -7996,7 +7996,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 183,
+          "reachableTools": 184,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8013,7 +8013,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 183 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 184 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -8108,7 +8108,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 97,
+          "reachableTools": 98,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8121,7 +8121,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 97 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 98 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -8216,7 +8216,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 93,
+          "reachableTools": 94,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8227,7 +8227,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 93 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 94 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -8322,7 +8322,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 93,
+          "reachableTools": 94,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8333,7 +8333,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 93 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 94 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -8428,7 +8428,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 94,
+          "reachableTools": 95,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8440,7 +8440,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 94 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 95 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -8535,7 +8535,7 @@
           "level": 3,
           "directSkills": 1,
           "wildcardSkills": 10,
-          "reachableTools": 93,
+          "reachableTools": 94,
           "heldGrants": [
             "registry_read",
             "backlog_read",
@@ -8546,7 +8546,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "1 skill(s), 93 tool(s), all service backings resolve",
+          "detail": "1 skill(s), 94 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -9055,7 +9055,7 @@
           "level": 3,
           "directSkills": 6,
           "wildcardSkills": 10,
-          "reachableTools": 116,
+          "reachableTools": 117,
           "heldGrants": [
             "admin_read",
             "admin_write",
@@ -9068,7 +9068,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "6 skill(s), 116 tool(s), all service backings resolve",
+          "detail": "6 skill(s), 117 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true
@@ -10663,7 +10663,7 @@
           "level": 3,
           "directSkills": 36,
           "wildcardSkills": 10,
-          "reachableTools": 167,
+          "reachableTools": 168,
           "heldGrants": [
             "agent_control_read",
             "admin_read",
@@ -10678,7 +10678,7 @@
           ],
           "services": 0,
           "unbackedSkillIds": [],
-          "detail": "36 skill(s), 167 tool(s), all service backings resolve",
+          "detail": "36 skill(s), 168 tool(s), all service backings resolve",
           "levelKey": "proven",
           "ceiling": 3,
           "atCeiling": true

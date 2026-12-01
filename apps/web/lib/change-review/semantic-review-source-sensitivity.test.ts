@@ -131,6 +131,15 @@ describe("a server-read diff of commits the public forge serves is published tex
   const deps = (servedTree: SemanticReviewRoomDeps["servedTree"]): SemanticReviewRoomDeps =>
     ({ readRoom: room, ceiling: async () => "public", visibility: async () => "public", servedTree });
 
+  it("uses exact anonymous forge proof for a public Workroom when repository metadata is unavailable", async () => {
+    const servedTree = forge({ [BASE]: BASE_TREE, [HEAD]: HEAD_TREE });
+    const deps = { readRoom: room, ceiling: async () => "public", visibility: async () => "unknown" as const, servedTree };
+    await expect(resolveSemanticReviewRoute("WC-1", deps, published)).resolves.toMatchObject({
+      sensitivity: "development", sourceCodeProvenance: { visibility: "public", publishedText: [published.artifact] },
+    });
+    expect(servedTree).toHaveBeenCalledTimes(2);
+  });
+
   it("names the diff as published when the forge serves base and head with the reviewed trees", async () => {
     const servedTree = forge({ [BASE]: BASE_TREE, [HEAD]: HEAD_TREE });
     await expect(resolveSemanticReviewRoute("WC-1", deps(servedTree), published)).resolves.toEqual({
