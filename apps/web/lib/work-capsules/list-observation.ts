@@ -10,6 +10,12 @@ const observations = new WorkroomObservations();
 let captures = 0;
 const OWNER_KEYS = ["leaseHolderPrincipalId", "createdByPrincipalId", "requestedByPrincipalId"] as const;
 
+export function workroomOwnerScope(principalIds: readonly (string | null | undefined)[]) {
+  return { AND: principalIds.map(principalId => ({
+    OR: OWNER_KEYS.map(key => ({ [key]: principalId })),
+  })) };
+}
+
 async function markHandoverRows<T extends Record<string, unknown>>(rows: T[], assistantPrincipalId: string, agentId: string | undefined) {
   const { workroomHandoverCall } = await import("./oauth-workroom-ownership");
   const { providerToExecutorKind } = await import("./external-session-capture");
@@ -47,9 +53,7 @@ export async function listWorkroomObservation(db: Db, params: Record<string, unk
       assistantPrincipalId = actor.agentPrincipalId ?? null;
       // A lookup also matches the person's rooms another assistant created; those
       // rows are reduced to the handover below.
-      where.AND = (isLookup ? [actor.principalId] : [actor.principalId, actor.agentPrincipalId]).map(principalId => ({
-        OR: OWNER_KEYS.map(key => ({ [key]: principalId })),
-      }));
+      Object.assign(where, workroomOwnerScope(isLookup ? [actor.principalId] : [actor.principalId, actor.agentPrincipalId]));
     }
     if (typeof params.cursor === "string") return store.resume(params.cursor, identity);
     if (captures >= 2) throw new Error("snapshot_capacity_exceeded");

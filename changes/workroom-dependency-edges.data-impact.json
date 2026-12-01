@@ -1,0 +1,17 @@
+{
+  "version": "1",
+  "accountableOwner": "Platform Operator (WorkroomRelation owner)",
+  "summary": "BI-18C06255 adds nullable hold metadata to the existing WorkroomRelation and mirrors three relation kinds into the existing graph tables. Legacy rows keep null metadata and are not treated as active holds. Existing edges of these kinds, if present, are mirrored without adding hold metadata. No canonical records are removed. Roll back the application by leaving the additive columns in place. The derived projector can be disabled and its Workroom edges rebuilt from the canonical relations without data loss.",
+  "changes": [
+    {
+      "kind": "model",
+      "assetId": "WorkroomRelation",
+      "lifecycleDisposition": "retain-with-related-workrooms",
+      "fields": [
+        { "name": "holdKind", "resolution": "inherited", "reason": "The WorkCase blocking actor kind for a recorded Workroom hold.", "provenance": "Written by the transactional Workroom relation writer. Null for legacy or non-blocking links.", "flags": [] },
+        { "name": "resolverRef", "resolution": "inherited", "reason": "Opaque reference to the accountable resolver. No identity attributes or private evidence.", "provenance": "Written by the owning Workroom path with the hold. Not an authority grant.", "flags": [] },
+        { "name": "wakeCondition", "resolution": "inherited", "reason": "Names the recorded evidence the Workroom is waiting for. Not a command.", "provenance": "Written by the owning Workroom path with the hold.", "flags": [] }
+      ]
+    }
+  ]
+}

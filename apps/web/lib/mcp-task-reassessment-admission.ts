@@ -1,4 +1,4 @@
-import { validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { isSingleReassessmentPolicy, matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { prisma, type Prisma } from "@dpf/db";
@@ -54,7 +54,11 @@ function validatePacket(input: Pick<PresentReassessmentAdmissionInput, "parsed" 
       || row.readback.binding?.requestDigest !== row.requestDigest || row.readback.binding.itemId !== binding.itemId || row.readback.binding.gate !== row.gate)
     || !equal(binding.artifactRef, original.readback.binding?.artifactRef) || relation.originalTaskRunId !== original.taskRunId || relation.originalRequestDigest !== original.requestDigest
     || relation.authorizationItemId !== proof.authorizationItemId || relation.baselineId !== proof.baselineId || relation.policyDigest !== proof.policyDigest
-    || !equal(relation.authorityArtifact, proof.authorityArtifact)) return refuse("reassessment-policy-unproven");
+    || !equal(relation.authorityArtifact, proof.authorityArtifact)
+    || (proof.policy.schemaVersion === 3 && (!matchesE2RetainedPolicy(proof.authorizationItemId, proof.authorityArtifact)
+      || !matchesE2CurrentWorkroom(binding.workroomRef)
+      || !matchesE2OriginalSource(binding.artifactRef, binding.workroomRef.workroomId, original.taskRunId)
+      || !matchesE2OriginalSource(original.readback.binding?.artifactRef, original.readback.binding?.workroomId, original.taskRunId)))) return refuse("reassessment-policy-unproven");
   const key = hash({ itemId: binding.itemId, gate: binding.gate, artifactRef: binding.artifactRef, present: relation });
   if (parsed.idempotencyKey !== `review-reassessment-v1-${key}`) refuse("reassessment-packet-changed");
 }
@@ -76,7 +80,7 @@ async function lockedLineage(tx: Prisma.TransactionClient, parsed: RemoteTaskSub
   const subject = await tx.backlogItem.findUnique({ where: { itemId: proof.policy.subjectItemId }, select: { id: true, organizationId: true } });
   if (!subject || subject.id !== proof.subjectRowId) return refuse("reassessment-policy-unproven");
   const snapshot = await collectReassessmentLineage(tx, { binding: parsed.initiativeReviewBinding!, organizationId: subject.organizationId,
-    ...(proof.policy.schemaVersion === 2 ? { policy: proof.policy } : {}), originals: originals.map(row => ({ taskRunId: row.taskRunId, requestDigest: row.requestDigest })) });
+    ...(isSingleReassessmentPolicy(proof.policy) ? { policy: proof.policy } : {}), originals: originals.map(row => ({ taskRunId: row.taskRunId, requestDigest: row.requestDigest })) });
   const token = await lockReassessmentLineage(tx, snapshot, [proof.policy.subjectItemId, proof.authorizationItemId]);
   return revalidateReassessmentLineage(tx, token);
 }
@@ -84,7 +88,7 @@ async function lockedLineage(tx: Prisma.TransactionClient, parsed: RemoteTaskSub
 function existingAssessments(snapshot: ReassessmentLineageSnapshot, parsed: RemoteTaskSubmitParams, policy: ReassessmentPolicy, ownTaskRunId?: string): void {
   const binding = parsed.initiativeReviewBinding!;
   const present = snapshot.rows.filter(row => row.binding.presentReassessment && row.taskRunId !== ownTaskRunId);
-  const matching = present.filter(row => policy.schemaVersion === 2
+  const matching = present.filter(row => isSingleReassessmentPolicy(policy)
     ? row.requestDigest === remoteTaskRequestDigest(parsed) && equal(row.binding, binding)
     : row.binding.gate === binding.gate && equal(row.binding.artifactRef, binding.artifactRef));
   if (matching.length > 1) refuse("reassessment-allocation-limit-exhausted");

@@ -605,4 +605,31 @@ describe("routeAgedItems verifier writer check (BI-1D5FCEBE)", () => {
     })]);
     expect(raw.workroom.upsert).not.toHaveBeenCalled();
   });
+
+  it("rebinds the existing stale room to the eligible projected verifier", async () => {
+    const { db, raw } = fakeDb({
+      rooms: [{
+        id: "room-x", idempotencyKey: "acceptance:BI-683619D9", backlogItemId: null, capsuleId: "WC-ACC-683619D9", archivedAt: null,
+        workspaceState: {},
+        scopeClaims: [
+          { workShape: "acceptance-verification@1.1.0", recordedAt: NOW.toISOString() },
+          { workShapeRoleBindings: { "acceptance-verifier": "agent:AGT-102" }, recordedAt: NOW.toISOString() },
+        ],
+      }],
+    });
+    const rebindVerifier = vi.fn(async () => "rebound" as const);
+    const issuePacket = vi.fn(async () => null);
+    const routing = {
+      db, now: NOW, limit: 10, verifierWriterGap, rebindVerifier, issuePacket,
+      resolveOwnerUserId: async () => "user-operator",
+      candidates: [candidate("BI-683619D9", 29)],
+    };
+    const outcomes = await routeWith(routing);
+    expect(outcomes).toEqual([expect.objectContaining({
+      outcome: "rebound", capsuleId: "WC-ACC-683619D9", ownerAgentId: "AGT-WS-BUILD", reason: null,
+    })]);
+    expect(rebindVerifier).toHaveBeenCalledWith(expect.objectContaining({ fromAgentId: "AGT-102", toAgentId: "AGT-WS-BUILD" }));
+    expect(issuePacket).toHaveBeenCalledWith(expect.objectContaining({ ownerAgentId: "AGT-WS-BUILD" }));
+    expect(raw.workroom.upsert).not.toHaveBeenCalled();
+  });
 });

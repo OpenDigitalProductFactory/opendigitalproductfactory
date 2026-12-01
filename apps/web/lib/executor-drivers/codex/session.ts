@@ -26,7 +26,7 @@ import type {
 
 /** Runs inside the sandbox. Credentials stay in memory (ephemeral store); threads persist in CODEX_HOME. */
 export const CODEX_SESSION_SCRIPT = [
-  'mkdir -p "$CODEX_HOME"',
+  'mkdir -p "$CODEX_HOME" &&',
   'exec codex -c cli_auth_credentials_store="ephemeral"',
   '-c "mcp_servers.dpf.url=\\"$DPF_MCP_URL\\""',
   '-c "mcp_servers.dpf.bearer_token_env_var=\\"DPF_MCP_TOKEN\\""',

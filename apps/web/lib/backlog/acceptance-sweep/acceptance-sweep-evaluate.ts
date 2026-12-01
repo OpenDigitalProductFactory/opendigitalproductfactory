@@ -3,6 +3,7 @@ import {
   resolveTerminalInitiativeRecovery,
   type TerminalRecoveryPorts,
 } from "@/lib/backlog/initiative-readiness/terminal-recovery";
+import { loadEligibleGrantHolders } from "@/lib/tak/initiative-readiness-tool-grants";
 import type { InitiativeReadinessDecision } from "@/lib/backlog/initiative-readiness/types";
 import type { ActionResult } from "@/lib/shared/action-result";
 
@@ -59,6 +60,24 @@ export function createSweepOwnerResolver(context: {
 }): OwedAcceptanceOwnerResolver {
   const grants = inPlatformGrants(context.db);
   const loadLaneGrants = context.executionEvidenceGrants ?? executionEvidenceGrants;
+  const loadStageGrants = context.stageEvidenceWriterGrants ?? stageEvidenceWriterGrants;
+  // Qualify before terminal recovery picks an owner and signs any packet.
+  // The chain must see only coworkers able to finish the steward stage.
+  const chainGrantRoster = () => {
+    let eligible: Promise<Set<string>> | undefined;
+    return {
+      agentToolGrant: {
+        findMany: async (args: unknown) => {
+          eligible ??= loadStageGrants().then(async (keys) => new Set(
+            (await loadEligibleGrantHolders(grants.db, keys)).filter(row => keys.includes(row.grantKey)).map(row => row.agent.agentId),
+          ));
+          const laneHolders = await grants.db.agentToolGrant.findMany(args);
+          const qualified = await eligible;
+          return laneHolders.filter(row => qualified.has(row.agent.agentId));
+        },
+      },
+    };
+  };
   const chain: OwedAcceptanceOwnerResolver = async ({ decision, authorAgentId, excludedAgentIds }) => withNoInPlatformCoworker(await resolveTerminalInitiativeRecovery({
     decision,
     currentAgentId: authorAgentId,
@@ -67,7 +86,7 @@ export function createSweepOwnerResolver(context: {
       ...DEFAULT_TERMINAL_RECOVERY_PORTS,
       ...context.ports,
       resolveRecovery: (args) => createOwedAcceptanceOwnerResolver({
-        db: grants.db,
+        db: chainGrantRoster(),
         dispatchContext: args.dispatchContext,
         canonicalArtifact: args.canonicalArtifact ?? null,
         ...(args.planArtifact !== undefined ? { planArtifact: args.planArtifact } : {}),
@@ -96,7 +115,7 @@ export function createSweepOwnerResolver(context: {
       excludedAgentIds: excludedAgentSet(authorAgentId, excludedAgentIds),
       grants,
       satisfyingGrants: await loadLaneGrants(),
-      stageWriterGrants: await (context.stageEvidenceWriterGrants ?? stageEvidenceWriterGrants)(),
+      stageWriterGrants: await loadStageGrants(),
     });
     return {
       reviewerRoutes: [...chained.reviewerRoutes, ...owned.reviewerRoutes],

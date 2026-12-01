@@ -86,7 +86,7 @@ const NO_FACTS: AtlasHealthFacts = { needsPerson: false, held: false, finished: 
 
 /** Presentation only: safety-held liveness and the recorded drive remain authoritative. */
 export function projectWorkroomOperatorSummary(room: {
-  capsuleId: string; status: string; liveness: string; isLive: boolean;
+  capsuleId: string; status: string; liveness: string; isLive: boolean; parkedByDependency?: boolean;
   accountability?: EffectiveHumanAccountability;
   executorKind?: string | null;
   drive?: { action: string | null; reason: string | null; attentionRecorded?: boolean } | null;
@@ -104,6 +104,7 @@ export function projectWorkroomOperatorSummary(room: {
   };
   const state = projectWorkCaseState({ capsule: { capsuleId: room.capsuleId, status: room.status } });
   if (room.status === "ready-for-promotion") return result("needsPerson", "inventory.status.closeout", "inventory.nextAction.closeout");
+  if (!state.terminal && room.parkedByDependency) return result("waiting", "inventory.status.paused", "inventory.nextAction.paused");
   if (state.terminal || (!room.isLive && room.liveness !== "no-signal" && room.liveness !== "recovery-required")) {
     const delivered = room.liveness === "delivered";
     const closed = room.status === "complete" || state.state === "closed";

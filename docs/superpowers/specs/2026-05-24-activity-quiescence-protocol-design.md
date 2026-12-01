@@ -371,6 +371,8 @@ Note `triggerRefId` is included on every `platform.quiescence-cleared` payload (
 
 **Recovery-aware deadline (BI-3C3CCC59, DI-F59EB9FDF9A8).** The upgrade request records the server-computed maximum that the operator saw before confirming. Readiness commits the absolute timestamp on the owned `QuiescenceRun` and does not renew it on replay. The paired capture bound uses the actual Postgres and upload runner caps, then adds the configured promoter budget and the existing handoff margin. The pre-ready wait and its operator controls are separate. A request without the new confirmation receives no extended allowance. The volume-deletion mode adds its paired trial bound, but its exact-scope authorization and host handoff are owned by BI-56077D27. Other triggers keep the prior coordinator window.
 
+**Corrected deadline retry (BI-336DFF90).** Backoff still protects the portal from repetitive drains. Only the final time-budget refusal before signaling swap start can record a retryable predecessor. Consume that exception once, bound to the exact new manual run, after proving the failed coordinator is terminal and un-aborted, no swap was signaled, normal admission is open, and a later request for the same immutable release has a valid confirmation longer than the actual previous budget. The worker still runs all target, drain, capture and swap checks. Legacy cooldowns, scheduled and agent requests, changed targets, uncertain or dispatched effects, and other failures retain their normal backoff.
+
 **Standing authorization for scheduled upgrades (follow-up).** BI-EAFE9732 and
 DI-2015BBE2E873 cover a separately revocable operator confirmation in the existing
 self-upgrade settings. Scheduling still governs when upgrades may start, not how

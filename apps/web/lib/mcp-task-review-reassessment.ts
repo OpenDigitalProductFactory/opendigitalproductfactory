@@ -5,7 +5,7 @@ import { readDocumentBlob } from "./documents/blob-storage";
 import { validateInitiativeBaselineChainHead } from "./backlog/initiative-readiness/baseline-repository";
 import { validInitiativeGateReceipt } from "./backlog/initiative-readiness/receipt-validation";
 import { parseInitiativeReviewArtifactRef, parseInitiativeReviewBinding } from "./mcp-task-review-contract";
-import { parseReassessmentPolicy, reassessmentPolicyDigest, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, parseReassessmentPolicy, reassessmentPolicyDigest, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import type { InitiativeReviewBinding } from "./mcp-task-review-contract";
 import { readOriginalReviewResult, type OriginalReviewResult } from "./mcp-task-original-result";
 import { currentUserContext } from "./govern/current-user-context";
@@ -112,7 +112,8 @@ export async function readApprovedReassessmentPolicy(input: {
   let source: string;
   try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return refuse(); }
   const policy = parseReassessmentPolicy(source);
-  if (!policy || policy.subjectItemId !== subject.itemId) refuse();
+  if (!policy || policy.subjectItemId !== subject.itemId
+    || (policy.schemaVersion === 3 && !matchesE2RetainedPolicy(authorization.itemId, ref))) refuse();
   const evidence = await db.backlogItemActivity.findMany({ where: { id: { in: policy.operatorEvidenceActivityIds } },
     select: { id: true, kind: true, backlogItemId: true, recordedById: true } });
   if (evidence.length !== policy.operatorEvidenceActivityIds.length || evidence.some(row => row.kind !== "evidence"
@@ -157,7 +158,8 @@ export async function readAuthorizedReassessmentOriginals(input: {
     if (!readback || !binding || binding.requestDigest !== requirement.originalRequestDigest
       || binding.gate !== requirement.gate || binding.itemId !== input.proof.policy.subjectItemId
       || binding.artifactRef.kind !== "repo-blob-at-commit" || readback.replayAllowed !== false
-      || readback.classification === "receipt-complete") refuse("reassessment-original-readback-required");
+      || readback.classification === "receipt-complete"
+      || (input.proof.policy.schemaVersion === 3 && !matchesE2OriginalSource(binding.artifactRef, binding.workroomId, taskRunId))) refuse("reassessment-original-readback-required");
     originals.push({ gate: requirement.gate, taskRunId, requestDigest: requirement.originalRequestDigest, readback });
   }
   return originals;
@@ -172,7 +174,9 @@ export function presentReassessmentPacket(input: {
   const original = input.originals.find(row => row.gate === binding?.gate);
   if (!binding || binding.presentReassessment || binding.writerToolName !== "record_initiative_design_review"
     || binding.itemId !== input.proof.policy.subjectItemId || !binding.workroomRef || !original
-    || !equal(binding.artifactRef, original.readback.binding?.artifactRef)) refuse("reassessment-source-changed");
+    || !equal(binding.artifactRef, original.readback.binding?.artifactRef)
+    || (input.proof.policy.schemaVersion === 3 && (!matchesE2CurrentWorkroom(binding.workroomRef)
+      || !matchesE2OriginalSource(binding.artifactRef, binding.workroomRef.workroomId, original.taskRunId)))) refuse("reassessment-source-changed");
   const present = { schemaVersion: 1 as const, authorizationItemId: input.proof.authorizationItemId,
     baselineId: input.proof.baselineId, policyDigest: input.proof.policyDigest,
     originalTaskRunId: original.taskRunId, originalRequestDigest: original.requestDigest,

@@ -13,6 +13,7 @@
 import type { MessageKey } from "@dpf/i18n";
 import { projectWorkroomOperatorSummary, type WorkroomNextAction } from "@/lib/work-capsules/workroom-operator-summary";
 import { ATLAS_HEALTH_STATES, type AtlasHealth } from "@/lib/work-management/atlas-health";
+import type { AtlasRoomDependencies } from "./atlas-dependencies.server";
 import type { AtlasPlacement } from "@/lib/work-management/atlas-layout";
 import type { RoomWorkforce } from "@/lib/work-management/room-workforce.server";
 
@@ -29,6 +30,7 @@ export type AtlasInventoryRoom = {
   status: string;
   liveness: string;
   isLive: boolean;
+  parkedByDependency?: boolean;
   portfolioRole: string | null;
   trueLivenessAt: string | null;
   drive: { action: string | null; reason: string | null; attentionRecorded?: boolean } | null;
@@ -44,7 +46,7 @@ export type AtlasInventoryRoom = {
 
 export type AtlasOwner = Pick<RoomWorkforce, "accountability" | "accountableDisplayName">;
 
-export type AtlasRoom = {
+export type AtlasRoom = Partial<AtlasRoomDependencies> & {
   capsuleId: string;
   title: string;
   /** Portfolio role, or "unplaced" when none is recorded. */
@@ -70,6 +72,8 @@ export type AtlasPicture = {
   truncated: boolean;
   counts: Record<AtlasHealth, number>;
   rooms: AtlasRoom[];
+  /** Counts canonical roots once for the rooms read, before any MCP health or page filter. */
+  dependencySummary?: { activeRootCount: number | null; cycle: boolean | null; complete: boolean; scope: "caller-visible" | "installation" };
 };
 
 function capTitle(title: string): string {
@@ -82,6 +86,7 @@ export function projectAtlasRoom(room: AtlasInventoryRoom, owner: AtlasOwner | u
     status: room.status,
     liveness: room.liveness,
     isLive: room.isLive,
+    parkedByDependency: room.parkedByDependency,
     accountability: owner?.accountability,
     drive: room.drive ?? undefined,
     executorKind: room.executorKind,

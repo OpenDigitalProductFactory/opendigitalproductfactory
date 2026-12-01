@@ -1,0 +1,1365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/__schema0"
+        },
+        {
+          "$ref": "#/$defs/__schema15"
+        }
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "get_workroom"
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "workroom"
+                },
+                "workroomId": {
+                  "$ref": "#/$defs/__schema4"
+                }
+              },
+              "required": [
+                "kind",
+                "workroomId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "delegate_task"
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "delegation"
+                },
+                "workroomId": {
+                  "$ref": "#/$defs/__schema4"
+                },
+                "assignmentRef": {
+                  "$ref": "#/$defs/__schema18"
+                }
+              },
+              "required": [
+                "kind",
+                "workroomId",
+                "assignmentRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "t3_thread_send"
+            },
+            "target": {
+              "$ref": "#/$defs/__schema20"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "t3_thread_read"
+            },
+            "target": {
+              "$ref": "#/$defs/__schema20"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "t3_thread_steer"
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "thread-run"
+                },
+                "environmentRef": {
+                  "$ref": "#/$defs/__schema18"
+                },
+                "projectRef": {
+                  "$ref": "#/$defs/__schema18"
+                },
+                "threadRef": {
+                  "$ref": "#/$defs/__schema18"
+                },
+                "runRef": {
+                  "$ref": "#/$defs/__schema18"
+                }
+              },
+              "required": [
+                "kind",
+                "environmentRef",
+                "projectRef",
+                "threadRef",
+                "runRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "pull_request_create"
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "pull-request-branch"
+                },
+                "repositoryRef": {
+                  "$ref": "#/$defs/__schema18"
+                },
+                "baseRef": {
+                  "$ref": "#/$defs/__schema21"
+                },
+                "headRef": {
+                  "$ref": "#/$defs/__schema21"
+                },
+                "expectedHeadSha": {
+                  "$ref": "#/$defs/__schema22"
+                }
+              },
+              "required": [
+                "kind",
+                "repositoryRef",
+                "baseRef",
+                "headRef",
+                "expectedHeadSha"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "pull_request_review"
+            },
+            "target": {
+              "$ref": "#/$defs/__schema23"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "pull_request_merge"
+            },
+            "target": {
+              "$ref": "#/$defs/__schema23"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "kind": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "issuer": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "audience": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "hostRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "workroomId": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "sessionRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "stageKey": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stageAttemptRef": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "epoch": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "operationId": {
+              "$ref": "#/$defs/__schema17"
+            },
+            "commandRef": {
+              "$ref": "#/$defs/__schema18"
+            },
+            "authority": {
+              "$ref": "#/$defs/__schema19"
+            },
+            "operation": {
+              "type": "string",
+              "const": "edit_source"
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "source"
+                },
+                "worktreeRef": {
+                  "$ref": "#/$defs/__schema18"
+                },
+                "scopeRef": {
+                  "$ref": "#/$defs/__schema18"
+                }
+              },
+              "required": [
+                "kind",
+                "worktreeRef",
+                "scopeRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "kind",
+            "issuer",
+            "audience",
+            "hostRef",
+            "workroomId",
+            "sessionRef",
+            "stageKey",
+            "stageAttemptRef",
+            "epoch",
+            "operationId",
+            "commandRef",
+            "authority",
+            "operation",
+            "target"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "kind": {
+          "$ref": "#/$defs/__schema24"
+        },
+        "issuer": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "audience": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "hostRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "workroomId": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "sessionRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "stageKey": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "stageAttemptRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "epoch": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "authority": {
+          "$ref": "#/$defs/__schema19"
+        },
+        "subject": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "worktreeRef": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "scopeRef": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "approvalRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/__schema7"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "kind",
+        "issuer",
+        "audience",
+        "hostRef",
+        "workroomId",
+        "sessionRef",
+        "stageKey",
+        "stageAttemptRef",
+        "epoch",
+        "authority",
+        "subject",
+        "worktreeRef",
+        "scopeRef",
+        "approvalRef",
+        "issuedAt",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "kind": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "issuer": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "audience": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "hostRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "workroomId": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "sessionRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "stageKey": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "stageAttemptRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "epoch": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "caseKey": {
+          "$ref": "#/$defs/__schema6"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "subject": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "authority": {
+          "$ref": "#/$defs/__schema9"
+        },
+        "budget": {
+          "$ref": "#/$defs/__schema10"
+        },
+        "permittedOperations": {
+          "$ref": "#/$defs/__schema11"
+        },
+        "jsi": {
+          "$ref": "#/$defs/__schema13"
+        },
+        "mode": {
+          "type": "string",
+          "const": "governed-coordination"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "kind",
+        "issuer",
+        "audience",
+        "hostRef",
+        "workroomId",
+        "sessionRef",
+        "stageKey",
+        "stageAttemptRef",
+        "epoch",
+        "caseKey",
+        "issuedAt",
+        "expiresAt",
+        "subject",
+        "authority",
+        "budget",
+        "permittedOperations",
+        "jsi",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "type": "string",
+      "const": "s5-launch.v2"
+    },
+    "__schema2": {
+      "type": "string",
+      "const": "launch"
+    },
+    "__schema3": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^\\S+$"
+    },
+    "__schema4": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9:._/-]*$"
+    },
+    "__schema5": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema6": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[a-z][a-z0-9-]*:[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "__schema7": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema8": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "gaid": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^gaid:[^\\s]+$"
+        }
+      },
+      "required": [
+        "principalId",
+        "gaid"
+      ],
+      "additionalProperties": false
+    },
+    "__schema9": {
+      "type": "object",
+      "properties": {
+        "bindingRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "permitRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "grantKeys": {
+          "maxItems": 128,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema3"
+          }
+        }
+      },
+      "required": [
+        "bindingRef",
+        "permitRef",
+        "grantKeys"
+      ],
+      "additionalProperties": false
+    },
+    "__schema10": {
+      "type": "object",
+      "properties": {
+        "maxInputBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxInputTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxReasoningTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "maxInputBytes",
+        "maxInputTokens",
+        "maxOutputTokens",
+        "maxReasoningTokens"
+      ],
+      "additionalProperties": false
+    },
+    "__schema11": {
+      "minItems": 1,
+      "maxItems": 9,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema12"
+      }
+    },
+    "__schema12": {
+      "type": "string",
+      "enum": [
+        "get_workroom",
+        "delegate_task",
+        "t3_thread_send",
+        "t3_thread_read",
+        "t3_thread_steer",
+        "pull_request_create",
+        "pull_request_review",
+        "pull_request_merge",
+        "edit_source"
+      ]
+    },
+    "__schema13": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "eligible"
+            },
+            "qualification": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema3"
+                },
+                "version": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "statusRevision": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "statusRevision"
+              ],
+              "additionalProperties": false
+            },
+            "validUntil": {
+              "$ref": "#/$defs/__schema7"
+            },
+            "selector": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "$ref": "#/$defs/__schema3"
+                },
+                "installationId": {
+                  "$ref": "#/$defs/__schema3"
+                },
+                "job": {
+                  "$ref": "#/$defs/__schema14"
+                },
+                "activityKey": {
+                  "$ref": "#/$defs/__schema3"
+                },
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "workflow": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "archetype": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "jurisdiction": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "dataClass": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "riskClass": {
+                      "$ref": "#/$defs/__schema3"
+                    }
+                  },
+                  "required": [
+                    "workflow",
+                    "archetype",
+                    "jurisdiction",
+                    "dataClass",
+                    "riskClass"
+                  ],
+                  "additionalProperties": false
+                },
+                "profileFingerprint": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                },
+                "scheme": {
+                  "$ref": "#/$defs/__schema14"
+                }
+              },
+              "required": [
+                "organizationId",
+                "installationId",
+                "job",
+                "activityKey",
+                "scope",
+                "profileFingerprint",
+                "scheme"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "qualification",
+            "validUntil",
+            "selector"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "not-applicable"
+            },
+            "activityKey": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind",
+            "activityKey"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema14": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "version": {
+          "$ref": "#/$defs/__schema3"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "__schema15": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "kind": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "issuer": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "audience": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "hostRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "workroomId": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "sessionRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "stageKey": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "stageAttemptRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "epoch": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "caseKey": {
+          "$ref": "#/$defs/__schema6"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "subject": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "authority": {
+          "$ref": "#/$defs/__schema9"
+        },
+        "budget": {
+          "$ref": "#/$defs/__schema10"
+        },
+        "permittedOperations": {
+          "$ref": "#/$defs/__schema11"
+        },
+        "jsi": {
+          "$ref": "#/$defs/__schema13"
+        },
+        "mode": {
+          "type": "string",
+          "const": "bounded-coding"
+        },
+        "worktreeRef": {
+          "$ref": "#/$defs/__schema4"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "kind",
+        "issuer",
+        "audience",
+        "hostRef",
+        "workroomId",
+        "sessionRef",
+        "stageKey",
+        "stageAttemptRef",
+        "epoch",
+        "caseKey",
+        "issuedAt",
+        "expiresAt",
+        "subject",
+        "authority",
+        "budget",
+        "permittedOperations",
+        "jsi",
+        "mode",
+        "worktreeRef"
+      ],
+      "additionalProperties": false
+    },
+    "__schema16": {
+      "type": "string",
+      "const": "governed-operation"
+    },
+    "__schema17": {
+      "type": "string",
+      "pattern": "^room-operation:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "__schema18": {
+      "$ref": "#/$defs/__schema4"
+    },
+    "__schema19": {
+      "type": "object",
+      "properties": {
+        "bindingRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "permitRef": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "grantKey": {
+          "$ref": "#/$defs/__schema3"
+        }
+      },
+      "required": [
+        "bindingRef",
+        "permitRef",
+        "grantKey"
+      ],
+      "additionalProperties": false
+    },
+    "__schema20": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "thread"
+        },
+        "environmentRef": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "projectRef": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "threadRef": {
+          "$ref": "#/$defs/__schema18"
+        }
+      },
+      "required": [
+        "kind",
+        "environmentRef",
+        "projectRef",
+        "threadRef"
+      ],
+      "additionalProperties": false
+    },
+    "__schema21": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 256,
+      "pattern": "^refs\\/heads\\/[A-Za-z0-9._/-]+$"
+    },
+    "__schema22": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "__schema23": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "pull-request"
+        },
+        "repositoryRef": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "number": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedHeadSha": {
+          "$ref": "#/$defs/__schema22"
+        }
+      },
+      "required": [
+        "kind",
+        "repositoryRef",
+        "number",
+        "expectedHeadSha"
+      ],
+      "additionalProperties": false
+    },
+    "__schema24": {
+      "type": "string",
+      "const": "writer-session-approval"
+    }
+  },
+  "$id": "urn:dpf:workroom:s5-launch:v2"
+}

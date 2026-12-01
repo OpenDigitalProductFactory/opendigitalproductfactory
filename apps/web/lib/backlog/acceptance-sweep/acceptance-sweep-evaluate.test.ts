@@ -57,9 +57,10 @@ const baselinePayload = {
   },
 };
 
-function grantRows(agentId: string) {
+function grantRows(agentId: string, hasStageWriter = true) {
   const agent = { agentId, displayName: `${agentId} name`, status: "active", archived: false, lifecycleStage: "production" };
-  return [{ grantKey: "initiative_evidence_write", agent }, { grantKey: "file_read", agent }];
+  return [{ grantKey: "initiative_evidence_write", agent }, { grantKey: "file_read", agent },
+    ...(hasStageWriter ? [{ grantKey: "workroom_evidence_write", agent }] : [])];
 }
 
 /** A grant read over `rows`; every agent runs in-platform unless listed in `externalCli`. */
@@ -100,6 +101,19 @@ describe("createSweepOwnerResolver", () => {
     expect(ports.loadLiveRooms).toHaveBeenCalledWith({ itemId: "BI-AA000003", refusedWorkroomId: null });
     expect(result.owner).toEqual({ agentId: "AGT-WS-ACCEPT", displayName: "AGT-WS-ACCEPT name", codes: ["ACCEPTANCE_EVIDENCE_REQUIRED"] });
     expect(result.unroutable).toEqual([]);
+  });
+
+  it("skips a lane holder without the stage writer and mints the packet for the eligible verifier", async () => {
+    const resolveOwner = createSweepOwnerResolver({
+      db: grantDb([
+        ...grantRows("AGT-102", false),
+        ...grantRows("AGT-WS-ACCEPT"),
+      ]),
+      ports: terminalPorts(),
+    });
+    const result = await projectOwedAcceptance({ decision, authorAgentId: null, resolveOwner });
+    expect(result.owner?.agentId).toBe("AGT-WS-ACCEPT");
+    expect(result.objectiveMappingPacket).toMatchObject({ targetAgent: "AGT-WS-ACCEPT" });
   });
 
   it("reports the author as excluded rather than routing acceptance back to them", async () => {

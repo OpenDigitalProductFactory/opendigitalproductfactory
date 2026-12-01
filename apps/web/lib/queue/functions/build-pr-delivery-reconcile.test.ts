@@ -73,8 +73,8 @@ import { observesRoomHead, planPrTerminalCloseout, runBuildPrDeliveryReconcile }
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import { registerQueueTransitionTests } from "./build-pr-delivery-reconcile-queue.test-support";
 import { registerRepairHandoffTests } from "./build-pr-delivery-reconcile-handoff.test-support";
+import { registerCaseOutcomeTests } from "./build-pr-delivery-reconcile-case-outcomes.test-support";
 import { registerLegacyStartupRetryTests } from "./build-pr-delivery-reconcile-startup.test-support";
-
 function room(overrides: Record<string, unknown>) {
   return {
     id: "row",
@@ -743,6 +743,8 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
+  registerCaseOutcomeTests({ mocks, custodyRoom, prCustody, redPolicyGuards, runBuildPrDeliveryReconcile,
+    openNoRed: () => ({ ...observation([]), number: 7184, url: PR_URL, headSha: "sha1" }) });
   it("follows a newly pushed repair head without transferring old enqueue authority", async () => {
     mocks.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: { enablePullRequestAutoMerge: { pullRequest: { number: 7184 } } } }) });
     const repairing = createBuildPrDeliveryState({ repository: "o/r", prNumber: 7184, prUrl: PR_URL });
@@ -787,7 +789,6 @@ describe("BI-C3EBDCEC VERIFY-PR-2 & VERIFY-PR-3: PR-only custody repair and term
     expect(mocks.updateWorkCapsuleStatus).not.toHaveBeenCalled();
     expect(mocks.createIssue).toHaveBeenCalledTimes(1);
   });
-
   it("never closes custody on mismatched or non-terminal provider observations", () => {
     const c = custodyRoom();
     expect(planPrTerminalCloseout({ capsule: c, observation: { number: 7199, url: "https://github.com/o/r/pull/7199", state: "MERGED", merged: true, headSha: "sha2" } }))

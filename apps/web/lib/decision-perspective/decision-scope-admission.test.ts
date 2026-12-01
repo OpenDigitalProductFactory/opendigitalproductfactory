@@ -84,6 +84,13 @@ describe("admitting a question to the org business gate", () => {
 });
 
 describe("the pick list a refusal hands back", () => {
+  it("distinguishes the organization's operating choices from platform mechanisms", () => {
+    expect(DECISION_SCOPE_PICK_LIST.find((pick) => pick.ref === "wwwd")?.definition)
+      .toMatch(/its own installations and approvals/i);
+    expect(DECISION_SCOPE_PICK_LIST.find((pick) => pick.ref === "wwmd")?.definition)
+      .toMatch(/platform defaults and mechanisms/i);
+  });
+
   it("gives each scope an authority and a route, so a refusal is actionable", () => {
     for (const pick of DECISION_SCOPE_PICK_LIST) {
       expect(pick.definition.length).toBeGreaterThan(40);

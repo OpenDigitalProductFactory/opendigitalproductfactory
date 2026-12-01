@@ -14,6 +14,7 @@ import { expandGrants, getAgentToolGrantsAsync } from "./tak/agent-grants";
 import { readinessLaneForGate } from "./tak/initiative-readiness-tool-grants";
 import { readBoundReviewAuthorityTask } from "./backlog/initiative-readiness/bound-review-effect";
 import { validInitiativeGateReceipt } from "./backlog/initiative-readiness/receipt-validation";
+import { isFullSourceCommitSha } from "./work-capsules/work-capsule-branch-identity";
 import { resolveAgentWorkroomAccess } from "./work-management/workroom-agent-access.server";
 import { collectOriginalProofInventory, reconcileOriginalProofInventory, ORIGINAL_PROOF_INVENTORY_LIMIT,
   type OriginalProofInventory } from "./mcp-task-original-proof-inventory";
@@ -27,6 +28,7 @@ export type OriginalReviewResult = {
   taskRunId: string;
   classification: "receipt-complete" | "proven-not-dispatched" | "proven-settled-without-receipt" | "unknown";
   readOnly: true;
+  sourceState?: "historical";
   replayAllowed: false;
   bounded: true;
   reason: string;
@@ -41,7 +43,9 @@ export type OriginalReviewResult = {
   proofInventoryUnavailable?: "budget";
 };
 type ReadInput = { taskRunId: string; userId: string; actingAgentId: string | null; tokenGrantScopes?: readonly string[];
-  expected?: { requestDigest: string; updatedAt?: string } };
+  expected?: { requestDigest: string; updatedAt?: string };
+  // Only the public, read-only result operation may opt into historical evidence.
+  allowHistoricalRead?: true };
 type Task = PersistedRemoteTask & { createdAt: Date };
 type Writer = { id: string; taskRunId: string | null; userId: string; agentId: string; threadId: string; toolName: string;
   success: boolean; executionMode: string; createdAt: Date; result: unknown };
@@ -108,26 +112,32 @@ function loadProofInventory(task: Task) {
 
 /** Read authority is current owner + original acting coworker + exact-room content;
  * the expired origin token is used only to identify the original coworker. */
-async function mayRead(input: ReadInput, task: Task, binding: InitiativeReviewBinding): Promise<boolean> {
-  if (task.userId !== input.userId || input.actingAgentId === null || !binding.workroomRef) return false;
+async function authorizeRead(input: ReadInput, task: Task, binding: InitiativeReviewBinding): Promise<"current" | "historical" | null> {
+  if (task.userId !== input.userId || input.actingAgentId === null || !binding.workroomRef) return null;
   const metadata = isRecord(task.a2aMetadata) ? task.a2aMetadata : {};
-  if (typeof metadata.apiTokenId !== "string") return false;
+  if (typeof metadata.apiTokenId !== "string") return null;
   const origin = await prisma.mcpApiToken.findUnique({ where: { id: metadata.apiTokenId }, select: { userId: true, agentId: true } });
   if (!origin || origin.userId !== input.userId || !origin.agentId
-    || resolveCanonicalAgentId(origin.agentId) !== resolveCanonicalAgentId(input.actingAgentId)) return false;
-  if (!expandGrants(await getAgentToolGrantsAsync(input.actingAgentId)).includes("backlog_read")) return false;
+    || resolveCanonicalAgentId(origin.agentId) !== resolveCanonicalAgentId(input.actingAgentId)) return null;
+  if (!expandGrants(await getAgentToolGrantsAsync(input.actingAgentId)).includes("backlog_read")) return null;
   const room = await prisma.workroom.findUnique({ where: { capsuleId: binding.workroomRef.workroomId }, select: {
     id: true, backlogItemId: true, repositoryFullName: true, headBranch: true, headSha: true,
   } });
   if (!room || room.repositoryFullName !== binding.workroomRef.repositoryFullName
-    || room.headBranch !== binding.workroomRef.branchName || room.headSha !== binding.workroomRef.headSha) return false;
+    || room.headBranch !== binding.workroomRef.branchName) return null;
+  const sourceState = room.headSha === binding.workroomRef.headSha ? "current" : "historical";
+  if (sourceState === "historical" && (!input.allowHistoricalRead || !input.expected
+    || !/^[a-f0-9]{64}$/.test(input.expected.requestDigest)
+    || !isFullSourceCommitSha(room.headSha) || !isFullSourceCommitSha(binding.workroomRef.headSha)
+    || binding.artifactRef.kind !== "repo-blob-at-commit"
+    || binding.artifactRef.repositoryFullName !== room.repositoryFullName)) return null;
   if (room.backlogItemId !== binding.itemId) {
     const item = await prisma.backlogItem.findUnique({ where: { itemId: binding.itemId }, select: { id: true } });
-    if (!item || room.backlogItemId !== item.id) return false;
+    if (!item || room.backlogItemId !== item.id) return null;
   }
   const requested = { userId: input.userId, workroomId: room.id, requested: "content" as const };
   const access = await resolveAgentWorkroomAccess({ ...requested, agentId: input.actingAgentId });
-  return access.decision.level === "content";
+  return access.decision.level === "content" ? sourceState : null;
 }
 
 /** Original observations only. There are no calls to settlement, replay or dispatch. */
@@ -147,7 +157,8 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
     if (!grants.includes("backlog_read") || (itemScopes.length && !itemScopes.includes(`backlog-item:${binding.itemId}`))) {
       return unknown(input.taskRunId, "current-read-scope-required");
     }
-    if (!await mayRead(input, task, binding)) return unknown(input.taskRunId, "current-original-owner-content-access-required");
+    const sourceAtEntry = await authorizeRead(input, task, binding);
+    if (!sourceAtEntry) return unknown(input.taskRunId, "current-original-owner-content-access-required");
     const reconstructed = reconstructPersistedRemoteTask(task);
     const requestDigest = text(metadata.requestDigest);
     if (!reconstructed.ok || !requestDigest || !/^[a-f0-9]{64}$/.test(requestDigest)
@@ -270,7 +281,9 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
     if (!latest || fingerprint(latest) !== fingerprint(task) || writersFingerprint(latestWriters) !== writersFingerprint(writers)) {
       return unknown(input.taskRunId, "original-snapshot-changed");
     }
-    if (!await mayRead(input, latest, binding)) return unknown(input.taskRunId, "current-original-owner-content-access-required");
+    const sourceAtExit = await authorizeRead(input, latest, binding);
+    if (!sourceAtExit) return unknown(input.taskRunId, "current-original-owner-content-access-required");
+    if (sourceAtEntry === "historical" || sourceAtExit === "historical") result.sourceState = "historical";
     const uniqueReceipts = new Map(receipts.map(value => [value.receiptId, value]));
     if (resolution && (uniqueReceipts.size !== 1 || !uniqueReceipts.has(String(resolution.reviewReceiptId)))) {
       result.missingProof.push("historical-receipt-binding-mismatch");

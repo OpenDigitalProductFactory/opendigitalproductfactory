@@ -70,7 +70,8 @@ type Row = Record<string, any>;
 function memoryDb() {
   const state = { workrooms: [] as Row[], activities: [] as Row[], participants: [] as Row[], relations: [] as Row[] };
   let seq = 0;
-  const match = (row: Row, where: Row) => Object.entries(where).every(([key, value]) =>
+  const match = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) =>
+    key === "OR" && Array.isArray(value) ? value.some((clause: Row) => match(row, clause)) :
     value && typeof value === "object" && !Array.isArray(value) && "equals" in value ? JSON.stringify(row[key]) === JSON.stringify(value.equals) :
     value && typeof value === "object" && !Array.isArray(value) && "in" in value ? (value.in as unknown[]).includes(row[key]) : row[key] === value);
   const db: any = {
@@ -356,11 +357,18 @@ describe("BI-086DC167: a graph instance in flight at a cycle boundary is not dis
       expect(children()).toHaveLength(1);
       const [child] = children();
       const before = instance(h);
+      const hold = { holdKind: "source", resolverRef: child!.capsuleId, wakeCondition: "child-completion" };
+      const contribution = { fromWorkroomId: child!.id, toWorkroomId: "row-x", relation: "contributes_to" };
 
       for (const time of ["2026-03-03T00:00:00.000Z", "2026-03-03T00:15:00.000Z", "2026-03-03T09:00:00.000Z"]) {
         expect(await tick(h, new Date(time)), time).toMatchObject({ action: "attention", reason: "awaiting_sub_shape" });
         expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status, time).toBe("working");
-        expect(h.db.state.relations, time).toEqual([{ fromWorkroomId: "row-x", toWorkroomId: child!.id, relation: "contains" }]);
+        expect(h.db.state.relations, time).toEqual([
+          { fromWorkroomId: "row-x", toWorkroomId: child!.id, relation: "contains" },
+          { fromWorkroomId: "row-x", toWorkroomId: child!.id, relation: "depends_on", ...hold },
+          { fromWorkroomId: child!.id, toWorkroomId: "row-x", relation: "blocks", ...hold },
+          contribution,
+        ]);
         expect(children(), time).toHaveLength(1);
         expect(instance(h), time).toEqual(before);
       }
@@ -369,6 +377,7 @@ describe("BI-086DC167: a graph instance in flight at a cycle boundary is not dis
       child!.workspaceState = { workroomDrive: { action: "stop", reason: "success" } };
       await tick(h, new Date("2026-03-03T09:15:00.000Z"));
       expect(h.db.state.workrooms.find((row: Row) => row.id === child!.id)?.status).toBe("complete");
+      expect(h.db.state.relations).toEqual([contribution]);
       expect(await tick(h, new Date("2026-03-03T09:30:00.000Z"))).toMatchObject({ action: "dispatch_agent", reason: "agent_stage" });
       expect(h.upserts.at(-1)).toBe(`${workroomDriveTaskId("WC-X", SUB_SEQ.key)}@c`);
     });

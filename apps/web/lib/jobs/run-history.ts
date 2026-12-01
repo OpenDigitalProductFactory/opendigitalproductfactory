@@ -9,12 +9,23 @@
 export const RUN_HISTORY_DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const RUN_HISTORY_MAX_LIMIT = 200;
 
+export type PrDeliveryCaseOutcome = {
+  repository: string;
+  prNumber: number;
+  headSha: string;
+} & (
+  | { kind: "observation-only" | "unknown"; reason: string }
+  | { kind: "repair-accepted"; receiptRef: string }
+  | { kind: "held"; reason: string; accountableAction: string; recheck: string }
+);
+
 export type JobRunView = {
   runId: string;
   scheduledAt: Date;
   finishedAt: Date | null;
   outcome: "completed" | "skipped" | "failed" | "running" | "cancelled";
   detail: string | null;
+  caseOutcomes?: PrDeliveryCaseOutcome[];
 };
 
 export type JobRunHistory = {
@@ -33,6 +44,27 @@ function skipReason(output: unknown): { skipped: boolean; reason: string | null 
     return { skipped: true, reason: typeof reason === "string" ? reason : null };
   }
   return { skipped: false, reason: null };
+}
+
+const code = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9-]{1,96}$/i.test(value);
+
+/** Expose only typed PR metadata for this job, never generic output or Workroom contents. */
+export function readPrDeliveryCaseOutcomes(output: unknown): PrDeliveryCaseOutcome[] | undefined {
+  const values = (output as { caseOutcomes?: unknown } | null)?.caseOutcomes;
+  if (!Array.isArray(values)) return undefined;
+  return values.slice(0, 50).flatMap((value): PrDeliveryCaseOutcome[] => {
+    if (!value || typeof value !== "object") return [];
+    const { repository, prNumber, headSha, kind, reason, receiptRef, accountableAction, recheck } = value;
+    if (typeof repository !== "string" || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repository)
+      || !Number.isSafeInteger(prNumber) || prNumber <= 0 || typeof headSha !== "string" || !/^[0-9a-f]{40}$/i.test(headSha)) return [];
+    const subject = { repository, prNumber, headSha };
+    if (kind === "repair-accepted" && code(receiptRef)) return [{ ...subject, kind, receiptRef }];
+    if ((kind === "observation-only" || kind === "unknown") && code(reason)) return [{ ...subject, kind, reason }];
+    if (kind === "held" && code(reason) && code(accountableAction) && code(recheck)) {
+      return [{ ...subject, kind, reason, accountableAction, recheck }];
+    }
+    return [];
+  });
 }
 
 export async function readJobRuns(input: {
@@ -67,12 +99,15 @@ export async function readJobRuns(input: {
       : r.status === "completed" || r.status === "failed" || r.status === "cancelled"
         ? r.status
         : "running";
+    const caseOutcomes = outcome === "completed" && input.functionKey === "build/pr-delivery-reconcile"
+      ? readPrDeliveryCaseOutcomes(r.output) : undefined;
     return {
       runId: r.id,
       scheduledAt: r.trigger.ts,
       finishedAt: r.finishedAt,
       outcome,
       detail: skip.skipped ? skip.reason : r.error,
+      ...(caseOutcomes !== undefined ? { caseOutcomes } : {}),
     };
   });
 

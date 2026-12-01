@@ -159,3 +159,36 @@ export function planPrFollowThroughAnnouncement(input: {
     proposeBoundary: decision.kind === "repair" && decision.mode === "propose",
   } };
 }
+
+/** Plan notice writeback without authorizing a repair dispatch. */
+export function planPrFollowThroughHandoff(input: {
+  room: PrFollowThroughRoom;
+  decision: PrFollowThroughDecision;
+  priorHandoff: FollowThroughHandoff | null;
+  followThrough: PrFollowThroughDecision["followThrough"];
+  priorAttentionKey: string | null;
+  headSha: string;
+  authorityKey: string;
+  mayRoute: boolean;
+  currentRedCustody: boolean;
+}) {
+  const { room, decision, priorHandoff, headSha, authorityKey, mayRoute, followThrough } = input;
+  const { attentionKey } = followThrough;
+  // Older exhausted holds may have the dedupe key but no persisted recovery ask.
+  const restoreExhaustedAsk = mayRoute && input.currentRedCustody && decision.kind === "hold"
+    && !priorHandoff && attentionKey === `follow-through:repair-startup-retry-exhausted:${headSha}`;
+  const announcement = planPrFollowThroughAnnouncement({
+    room,
+    priorAttentionKey: restoreExhaustedAsk ? null : input.priorAttentionKey,
+    decision: restoreExhaustedAsk
+      ? { kind: "attention", reason: "repair-startup-retry-exhausted", target: "platform-operator", headSha, followThrough }
+      : decision,
+  });
+  const handoff = priorHandoff?.headSha === headSha && priorHandoff.attentionKey === attentionKey
+    && priorHandoff.authorityKey === authorityKey
+    ? priorHandoff
+    : mayRoute && announcement?.issue && attentionKey
+      ? { headSha, authorityKey, attentionKey, issue: announcement.issue, disposition: { kind: "pending" as const } }
+      : null;
+  return { announcement, handoff };
+}

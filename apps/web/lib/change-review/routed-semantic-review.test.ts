@@ -11,6 +11,8 @@ vi.mock("./semantic-review-source-sensitivity", () => ({
   resolveSemanticReviewRoute: vi.fn(async () => ({ sensitivity: "internal", workroomPayloadCeiling: "internal" })),
 }));
 
+import { makeEndpoint } from "@/lib/routing/__fixtures__/pipeline-v2-fixtures";
+import { getExclusionReasonV2 } from "@/lib/routing/pipeline-v2";
 import { WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
 import { routeAndCall } from "@/lib/inference/routed-inference";
 import { buildEffectiveRequestContract, buildInitialRouteContext } from "@/lib/inference/route-contract-builder";
@@ -71,7 +73,6 @@ describe("routed semantic review", () => {
     });
     expect(routeAndCall).toHaveBeenCalledTimes(2);
     for (const call of vi.mocked(routeAndCall).mock.calls) {
-      expect(call[3]?.activityContract?.successShape).toBe("json");
       expect(call[3]?.activityContract?.tokenEnvelope.maxOutputTokens).toBe(16384);
     }
     for (const [messages, systemPrompt, sensitivity] of vi.mocked(routeAndCall).mock.calls) {
@@ -203,7 +204,7 @@ describe("routed semantic review", () => {
     expect(result.issues).toEqual([]);
   });
 
-  it("requests completed non-streaming results for the reviewer and every specialist", async () => {
+  it("admits prompt-only text endpoints for the reviewer and every specialist", async () => {
     vi.mocked(routeAndCall).mockResolvedValue({
       content: JSON.stringify({ decision: "pass", issues: [], summary: "Completed review." }),
     } as never);
@@ -222,7 +223,18 @@ describe("routed semantic review", () => {
         posture: null, localOnlyInference: false });
       const contract = await buildEffectiveRequestContract({ taskType: "build-review",
         messages, tools: undefined, routeContext, options, taskRequirement: null });
-      expect(contract).toMatchObject({ interactionMode: "sync", requiresStreaming: false });
+      const textEndpoint = makeEndpoint({
+        sensitivityClearance: [sensitivity],
+        supportsStructuredOutput: false,
+        capabilities: { ...makeEndpoint().capabilities, structuredOutput: false },
+      });
+      expect(getExclusionReasonV2(textEndpoint, contract)).toBeNull();
+      expect(getExclusionReasonV2(textEndpoint, { ...contract, requiresStrictSchema: true }))
+        .toBe("Missing required capability: structuredOutput");
+      expect(getExclusionReasonV2({
+        ...textEndpoint, eligibilityExclusionReason: "provider capacity quota_resets_at",
+      }, contract)).toBe("provider capacity quota_resets_at");
+      expect(contract).toMatchObject({ interactionMode: "sync", requiresStreaming: false, requiresStrictSchema: false });
     }
   });
 

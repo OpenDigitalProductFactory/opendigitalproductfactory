@@ -359,3 +359,22 @@ describe("loadCapsuleLivenessInventory", () => {
     expect(result.capsulesAll[0]).not.toHaveProperty("workspaceState");
   });
 });
+
+it("does not fetch workspace evidence for a parked dependent on repeated inventory reads", async () => {
+  const now = new Date("2026-11-03T20:00:00Z");
+  const parked = { id: "parked-row", capsuleId: "WC-PARKED", title: "Parked", status: "working" };
+  const root = { id: "root-row", capsuleId: "WC-ROOT", title: "Root", status: "working", updatedAt: now };
+  const findMany = vi.fn(async (query: { select: { workspaceState?: boolean }; where: unknown }) =>
+    query.select.workspaceState && JSON.stringify(query.where).includes("root-row")
+      ? [root] : [parked, root]);
+  const db = { workroom: { findMany }, featureBuild: { findMany: vi.fn() }, $queryRaw: reviewQueries() };
+  const input = { where: { archivedAt: null }, take: 3, portalSummary: true, parkedCapsuleIds: ["WC-PARKED"] };
+  for (let i = 0; i < 2; i++) {
+    const result = await loadCapsuleLivenessInventory(db, input, now);
+    expect(result.capsulesAll.map(r => r.capsuleId)).toEqual(["WC-PARKED", "WC-ROOT"]);
+  }
+  const detailReads = findMany.mock.calls.map(([query]) => query).filter(query => query.select.workspaceState);
+  expect(detailReads).toHaveLength(2);
+  expect(detailReads.every(query => JSON.stringify(query.where).includes("root-row")
+    && !JSON.stringify(query.where).includes("parked-row"))).toBe(true);
+});
