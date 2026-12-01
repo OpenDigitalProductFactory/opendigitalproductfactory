@@ -7,7 +7,7 @@ import type { ToolResult } from "@/lib/mcp-tool-types";
 import { isEligiblePrCustodyRoom, readPrCustodyRecord, repairDispatchDeadline } from "./pr-custody-contract";
 import { productionWorkroomRepairDeps, TERMINAL_ROOM_STATUSES, type WorkroomPrCiRepairDeps } from "./pr-custody-repair-runtime";
 
-import { verificationTrustConfigured } from "../../../../scripts/lib/pr-head-verification-admission.mjs";
+import { verificationTrustConfigured } from "./pr-head-verification-admission.mjs";
 import { prepareVerificationIssuer, type VerificationIssuer } from "./pr-verification-issuer";
 
 const UNPROVISIONED = "HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED" as const;

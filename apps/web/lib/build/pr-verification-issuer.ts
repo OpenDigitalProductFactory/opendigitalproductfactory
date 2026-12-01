@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
-import { PR_VERIFICATION_TRUST, signVerificationAdmission, verificationTrustConfigured, type VerificationAdmission, type VerificationTrust } from "../../../../scripts/lib/pr-head-verification-admission.mjs";
+import { PR_VERIFICATION_TRUST, signVerificationAdmission, verificationTrustConfigured, type VerificationAdmission, type VerificationTrust } from "./pr-head-verification-admission.mjs";
 import { dispatchPrHeadVerificationWorkflow } from "./github-pr-readiness";
 
 export type VerificationIssuer = (claim: VerificationAdmission) => Promise<"accepted" | "refused" | "expired">;

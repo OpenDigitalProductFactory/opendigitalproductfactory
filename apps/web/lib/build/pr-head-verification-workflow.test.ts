@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "vitest";
-import { verifiesWorkflowAdmission } from "../../../../scripts/lib/pr-head-verification-admission.mjs";
+import { verifiesWorkflowAdmission } from "./pr-head-verification-admission.mjs";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const pin = join(root, ".node-version");

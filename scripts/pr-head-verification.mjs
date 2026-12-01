@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { gitText } from "./lib/git.mjs";
 import { runPolicyProfile } from "./lib/ci-policy-guards.mjs";
 import { parseImporters, parsePackageKeys } from "./lib/pnpm-lock.mjs";
-import { verifiesWorkflowAdmission } from "./lib/pr-head-verification-admission.mjs";
 import { LOCKFILE_ROOTS, rootFile } from "./sbom/lockfile-roots.mjs";
 
 const PROFILE = "dependency-source";
@@ -117,6 +116,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (action === "admit" && args.length === 0) {
       // Read the signed input from the event file rather than an Actions env
       // expression, which can print values in the step's env inventory.
+      const { verifiesWorkflowAdmission } = await import("../apps/web/lib/build/pr-head-verification-admission.mjs");
       const input = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs;
       if (!verifiesWorkflowAdmission({ ...process.env,
         VERIFY_ADMISSION: input.admission, VERIFY_REQUEST_ID: input.request_id,

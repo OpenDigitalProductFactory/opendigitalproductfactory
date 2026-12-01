@@ -420,7 +420,7 @@ cannot set or override trust. To release this hold:
    Keep the private key and credential off GitHub and out of logs.
 4. Submit a reviewed protected-main change pinning only the numeric actor ID
    and public PEM in the admission module (`pr-head-verification-admission.mjs`
-   in the scripts/lib directory). After
+   in the web app’s build library). After
    approved deployment of the matching server source, run the authorized
    one-shot verification and read back its exact GitHub run.
 
