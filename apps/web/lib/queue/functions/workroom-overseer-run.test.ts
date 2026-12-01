@@ -241,12 +241,15 @@ describe("the drive cycle runs the duty first", () => {
   });
 
   describe("Build Studio custody", () => {
-    function custodyEstate(options: { observed?: "open" | "stale"; itemStatus?: string; itemReopens?: boolean; shaped?: boolean } = {}) {
+    type Delivery = ReturnType<typeof createBuildPrDeliveryState>;
+    function custodyEstate(options: { observed?: "open" | "stale"; itemStatus?: string; itemReopens?: boolean;
+      shaped?: boolean; delivery?: Partial<Delivery>; changedOnLock?: Partial<Delivery>; reboundOnLock?: string;
+      custodyLost?: boolean; selectorFails?: boolean } = {}) {
       const claim = { kind: "path", value: "apps/web/example.ts", intent: "edit", recordedAt: NOW.toISOString(),
         recordedByPrincipalId: "principal-example", releaseEpoch: "00000000-0000-4000-8000-000000000001" };
       const room = {
         id: "build-room", capsuleId: "WC-BUILD", title: "Build delivery", status: "working", source: "external-adoption",
-        executorKind: "build-studio", idempotencyKey: null,
+        executorKind: options.custodyLost ? "codex-desktop" : "build-studio", idempotencyKey: null,
         scopeClaims: [claim, ...(options.shaped ? [buildWorkShapeClaim({ key: "delivery-medium", version: "1.0.0" })] : [])],
         backlogItemId: "BI-BUILD",
         leaseExpiresAt: DAYS_AGO(6), lastSyncedAt: null, updatedAt: NOW, repositoryFullName: "example/repo",
@@ -258,17 +261,23 @@ describe("the drive cycle runs the duty first", () => {
             status: options.observed === "open" ? "checking" : "awaiting-release",
             lastReadiness: options.observed === "open" ? "checking" : "merged",
             lastObservedHeadSha: (options.observed === "stale" ? "c" : "b").repeat(40),
-          },
+            ...options.delivery,
+          } satisfies Delivery,
         },
       };
       const item = { id: "item-row", itemId: "BI-BUILD", status: options.itemStatus ?? "done", effortSize: "medium" };
       const trail: Array<Record<string, unknown>> = [];
       const raw = vi.fn(async (query: TemplateStringsArray) => {
         const sql = query.join("?");
-        if (sql.includes("FOR SHARE")) return [{ status: item.status }];
-        if (sql.includes("FOR UPDATE")) return [{ id: room.id }];
+        if (sql.includes("FOR SHARE")) return [{ ...item }];
+        if (sql.includes("FOR UPDATE")) {
+          if (options.changedOnLock) Object.assign(room.workspaceState.prDelivery, options.changedOnLock);
+          if (options.reboundOnLock) room.backlogItemId = options.reboundOnLock;
+          return [{ id: room.id }];
+        }
         // Let a candidate slip through the selection to exercise the room
         // projection and guarded writer as well as the happy path.
+        if (options.selectorFails) throw new Error("custody query unavailable");
         return room.status === "working" ? [{ id: room.id }] : [];
       });
       const tx = {
@@ -327,11 +336,15 @@ describe("the drive cycle runs the duty first", () => {
       { observed: "open" as const },
       { observed: "stale" as const },
       { itemStatus: "open" },
+      { delivery: { repository: "different/repo" } },
+      { delivery: { prNumber: 9 } },
+      { delivery: { prUrl: "https://github.com/example/repo/pull/9" } },
     ])("keeps custody unchanged without exact merged + terminal proof (%j)", async (options) => {
       const world = custodyEstate({ ...options, shaped: true });
       // A previously selected room may have just changed custodians. That
       // cannot turn an ordinary R1, R2 or R3 rule into a Build Studio writer.
       const result = await world.tick([world.room.id]);
+      expect(result.overseer?.fired.R1).toBe(0);
       expect(result.overseer?.closedRoomIds).toEqual([]);
       expect(world.room.status).toBe("working");
       expect(world.room.scopeClaims).toEqual([world.claim, expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
@@ -345,6 +358,44 @@ describe("the drive cycle runs the duty first", () => {
       expect(result.overseer?.refused).toBe(1);
       expect(world.room.scopeClaims).toEqual([world.claim]);
       expect(world.trail).toEqual([]);
+    });
+
+    it("locks the item before taking any room lock", async () => {
+      const world = custodyEstate();
+      await world.tick();
+      const locks = world.raw.mock.calls.map(([parts]) => parts.join("?")).filter(sql => /FOR (UPDATE|SHARE)/.test(sql));
+      expect(locks[0]).toMatch(/FROM "BacklogItem"[\s\S]*FOR SHARE/);
+      expect(locks[1]).toMatch(/FROM "WorkCapsule"[\s\S]*FOR UPDATE/);
+    });
+
+    it("rechecks the merge after locking the room, even if updatedAt did not move", async () => {
+      const world = custodyEstate({ changedOnLock: { lastReadiness: "checking" } });
+      const result = await world.tick();
+      expect(result.overseer).toMatchObject({ refused: 1, closedRoomIds: [], fired: { R1: 1 } });
+      expect(world.room.updatedAt).toEqual(NOW);
+      expect(world.room.scopeClaims).toEqual([world.claim]);
+      expect(world.trail).toEqual([]);
+    });
+
+    it("keeps the room open if it no longer points to the locked item", async () => {
+      const world = custodyEstate({ reboundOnLock: "BI-OTHER" });
+      const result = await world.tick();
+      expect(result.overseer?.refused).toBe(1);
+      expect(world.room.scopeClaims).toEqual([world.claim]);
+      expect(world.trail).toEqual([]);
+    });
+
+    it("never admits a room to the ordinary duty just because the custody selector read it", async () => {
+      const world = custodyEstate({ custodyLost: true, shaped: true });
+      const result = await world.tick();
+      expect(result.overseer).toMatchObject({ considered: 0, closedRoomIds: [] });
+      expect(world.trail).toEqual([]);
+    });
+
+    it("still runs the ordinary duty when the separate custody query fails", async () => {
+      const world = custodyEstate({ custodyLost: true, shaped: true, selectorFails: true });
+      const result = await world.tick([world.room.id]);
+      expect(result.overseer).toMatchObject({ considered: 1, closedRoomIds: [world.room.id], fired: { R1: 1 } });
     });
   });
 });

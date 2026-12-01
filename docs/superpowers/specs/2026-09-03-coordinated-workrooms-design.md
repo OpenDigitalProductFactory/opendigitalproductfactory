@@ -732,9 +732,11 @@ Build Studio keeps exclusive stage dispatch for rooms in its custody. A
 separately bounded overseer read admits those rooms only for R1: the linked
 item is terminal and PR delivery recorded a merge for the room's exact
 repository, pull request and current authored head. A missing, unmerged or
-stale observation never authorizes this close-out. Within one transaction the
-overseer rechecks the terminal item and room snapshot, releases only the
-original claim generations, and records the existing delivered close-out.
+stale observation never authorizes this close-out. Malformed delivery records
+and unreleasable claims do not use up the scan window. Within one transaction
+the overseer locks the terminal item before the room, as acceptance does,
+then rechecks the binding and room snapshot. It releases only the original
+claim generations and records the existing delivered close-out.
 
 Rules, first match wins. Rules that resolve a room run before rules that only
 route it, so a merged duplicate is closed rather than reported:

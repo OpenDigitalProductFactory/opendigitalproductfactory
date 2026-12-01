@@ -12,8 +12,9 @@
 
 import { isRecord } from "@/lib/shared/coerce";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
-import { readBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
-import { parseOriginalScopeReleaseTargets } from "@/lib/work-capsules/scope-release-targets";
+import { BUILD_PR_DELIVERY_STATUSES, readBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
+import { SCOPE_KIND_SET } from "@/lib/work-capsules";
+import { parseOriginalScopeReleaseTargets, SCOPE_RELEASE_EPOCH_PATTERN } from "@/lib/work-capsules/scope-release-targets";
 import { authoredHeadSha } from "@/lib/work-capsules/authored-head";
 import type { CapsuleDb, WorkCapsuleActor } from "@/lib/work-capsules/work-capsule-store-types";
 import type { ReaperCapsuleRow } from "@/lib/work-capsules/work-capsule-reaper";
@@ -151,7 +152,7 @@ type OverseerDb = CapsuleDb & {
 
 const BUILD_STUDIO_CLOSEOUT_LIMIT = 200;
 
-/** Separate budget from stage dispatch. Filter for a candidate merge before applying the cap. */
+/** Separate budget from stage dispatch. Rows the writer cannot use must not consume the cap. */
 async function loadBuildStudioCloseoutIds(db: OverseerDb): Promise<string[]> {
   if (!db.$queryRaw) return [];
   const rows = await db.$queryRaw`
@@ -163,16 +164,39 @@ async function loadBuildStudioCloseoutIds(db: OverseerDb): Promise<string[]> {
       AND room."status" <> ALL(${TERMINAL_ROOM_STATUSES}::text[])
       AND (room."idempotencyKey" IS NULL OR room."idempotencyKey" NOT LIKE 'standing-room:%')
       AND snapshot.value->'schemaVersion' = '1'::jsonb
+      AND snapshot.value->>'status' = ANY(${[...BUILD_PR_DELIVERY_STATUSES]}::text[])
       AND snapshot.value->>'lastReadiness' = 'merged'
+      AND jsonb_typeof(snapshot.value->'repository') = 'string' AND room."repositoryFullName" <> ''
       AND lower(snapshot.value->>'repository') = lower(room."repositoryFullName")
+      AND jsonb_typeof(snapshot.value->'prNumber') = 'number' AND room."pullRequestNumber" > 0
       AND snapshot.value->>'prNumber' = room."pullRequestNumber"::text
+      AND jsonb_typeof(snapshot.value->'prUrl') = 'string' AND room."pullRequestUrl" <> ''
       AND snapshot.value->>'prUrl' = room."pullRequestUrl"
-      AND lower(snapshot.value->>'lastObservedHeadSha') = lower(room."headSha")
-      AND lower(room."headSha") IS DISTINCT FROM lower(room."baseSha")
+      AND jsonb_typeof(snapshot.value->'lastObservedHeadSha') = 'string' AND btrim(room."headSha") <> ''
+      AND lower(snapshot.value->>'lastObservedHeadSha') = lower(btrim(room."headSha"))
+      AND lower(btrim(room."headSha")) IS DISTINCT FROM lower(btrim(room."baseSha"))
       AND EXISTS (
         SELECT 1 FROM "BacklogItem" item
         WHERE (item."id" = room."backlogItemId" OR item."itemId" = room."backlogItemId")
           AND item."status" = ANY(${OVERSEER_TERMINAL_ITEM_STATUSES}::text[])
+      )
+      AND jsonb_typeof(room."scopeClaims") = 'array'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(room."scopeClaims") = 'array'
+          THEN room."scopeClaims" ELSE '[]'::jsonb END) AS owned(claim)
+        WHERE jsonb_typeof(claim) = 'object' AND (claim ? 'kind' OR claim ? 'value')
+        GROUP BY claim->>'kind', regexp_replace(claim->>'value', '^[[:space:]]+|[[:space:]]+$', '', 'g')
+        HAVING count(*) > 1 OR NOT bool_and(COALESCE(
+          claim->>'kind' = ANY(${[...SCOPE_KIND_SET]}::text[])
+          AND jsonb_typeof(claim->'value') = 'string' AND claim->>'value' ~ '[^[:space:]]'
+          AND claim->>'intent' IN ('edit', 'read')
+          AND jsonb_typeof(claim->'recordedByPrincipalId') = 'string' AND claim->>'recordedByPrincipalId' ~ '[^[:space:]]'
+          AND jsonb_typeof(claim->'recordedAt') = 'string' AND claim->>'recordedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+          AND pg_input_is_valid(claim->>'recordedAt', 'timestamp with time zone')
+          AND claim->>'releaseEpoch' ~ ${SCOPE_RELEASE_EPOCH_PATTERN.source},
+          false
+        ))
       )
     ORDER BY room."updatedAt" ASC, room."id" ASC
     LIMIT ${BUILD_STUDIO_CLOSEOUT_LIMIT}
@@ -183,7 +207,10 @@ async function loadBuildStudioCloseoutIds(db: OverseerDb): Promise<string[]> {
 /** Stage-drive rooms and their R5 siblings, plus a closeout-only Build Studio batch. */
 export async function loadOverseerRooms(db: OverseerDb, roomIds: readonly string[], now: Date): Promise<OverseerRoom[]> {
   const driveIds = new Set(roomIds);
-  const closeoutIds = new Set(await loadBuildStudioCloseoutIds(db));
+  const closeoutIds = new Set(await loadBuildStudioCloseoutIds(db).catch((error: unknown) => {
+    console.warn("[workroom-overseer] Build Studio closeout lookup failed; ordinary duty continues:", error);
+    return [];
+  }));
   const selectedIds = [...new Set([...driveIds, ...closeoutIds])];
   if (selectedIds.length === 0) return [];
   const selected = (await db.workroom.findMany({ where: { id: { in: selectedIds } }, select: ROOM_SELECT })) as RoomRow[];
@@ -229,24 +256,29 @@ export function createOverseerEffects(loadDb: () => Promise<OverseerDb>): Overse
       if (!claims) return false;
       const written = await db.$transaction(async raw => {
         const tx = raw as OverseerDb;
+        const custody = action.room.buildStudioCloseout;
+        let lockedItem: Pick<ItemRow, "id" | "itemId" | "status"> | undefined;
+        if (custody) {
+          if (!tx.$queryRaw || !custody.itemRowId || !custody.merge) return null;
+          // Acceptance and governed claims lock the item before the room.
+          // Keep its terminal status stable through the closeout writes.
+          const items = await tx.$queryRaw`
+            SELECT "id", "itemId", "status" FROM "BacklogItem"
+            WHERE "id" = ${custody.itemRowId}
+            FOR SHARE
+          `;
+          lockedItem = Array.isArray(items) ? items[0] : undefined;
+          if (!lockedItem || lockedItem.id !== custody.itemRowId || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(lockedItem.status)) return null;
+        }
         if (tx.$queryRaw) await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${action.room.id} FOR UPDATE`;
         const current = await tx.workroom.findUnique({ where: { id: action.room.id } });
         if (!current || current.id !== action.room.id || TERMINAL_ROOM_STATUSES.includes(current.status)
           || !(current.updatedAt instanceof Date) || current.updatedAt.getTime() !== snapshot.updatedAt.getTime()
           || canonicalJson(current.scopeClaims) !== canonicalJson(snapshot.scopeClaims)) return null;
-        const custody = action.room.buildStudioCloseout;
         if (custody || current.executorKind === "build-studio") {
-          if (!tx.$queryRaw || !custody?.itemRowId || !custody.merge || !current.backlogItemId
+          if (!lockedItem || (current.backlogItemId !== lockedItem.id && current.backlogItemId !== lockedItem.itemId)
+            || !custody?.merge
             || canonicalJson(buildStudioMerge(current)) !== canonicalJson(custody.merge)) return null;
-          // The item can reopen independently of the room. Keep its terminal
-          // status stable through the release and the activity writes.
-          const items = await tx.$queryRaw`
-            SELECT "status" FROM "BacklogItem"
-            WHERE "id" = ${custody.itemRowId}
-              AND ("id" = ${current.backlogItemId} OR "itemId" = ${current.backlogItemId})
-            FOR SHARE
-          `;
-          if (!Array.isArray(items) || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(items[0]?.status)) return null;
         }
         const { releaseWorkCapsuleScope, updateWorkCapsuleStatus } = await import("@/lib/work-capsules/work-capsule-store");
         if (claims.length > 0) {
