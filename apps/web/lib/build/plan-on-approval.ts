@@ -42,7 +42,9 @@ type PlanDispatchOutcome =
   | { kind: "dispatched-success"; taskCount: number; durationMs: number }
   | { kind: "dispatched-failure"; error: string; durationMs: number }
   /** BI-5098ECEC: the host was busy; nothing is known about the plan and no repair round is spent. */
-  | { kind: "deferred-capacity"; reason: string; durationMs: number };
+  | { kind: "deferred-capacity"; reason: string; durationMs: number }
+  /** BI-D95E97B1: routing refused before any provider call (a typed hold), not a failed plan. */
+  | { kind: "routing-blocked"; reason: string; eligibility: import("@/lib/inference/routing-exclusion-buckets").RoutingEligibility; durationMs: number };
 
 /** A plan-review blocking issue fed back into a revision round (BI-99B06AD1). */
 export type PlanReviewIssue = { severity: string; description: string };
@@ -484,15 +486,15 @@ async function dispatchPlanForApprovedBuildInner(params: {
       // Non-fatal — proceed without path verification
     }
 
-    // BI-D95E97B1: the Build's own Workroom record is the only source of the
-    // projection binding; an unreadable, archived or ownerless room adds none.
-    const { workroomProjectionBinding } = await import("@/lib/inference/server-bound-projection");
-    const planRoom = await prisma.workroom.findFirst({
-      where: { featureBuildId: build.id, archivedAt: null },
-      orderBy: { createdAt: "desc" },
-      select: { capsuleId: true, archivedAt: true, requestedByPrincipalId: true, createdByPrincipalId: true },
-    }).catch(() => null);
-    const planProjection = workroomProjectionBinding(planRoom);
+    // BI-D95E97B1: the Build's own Workroom record, with its canonical
+    // sensitivity ceiling, is the only source of a projection binding. Read
+    // fresh before every generation; a non-public, archived, ownerless or
+    // unreadable room adds none.
+    const { buildWorkroomProjection } = await import("@/lib/inference/server-bound-projection");
+    const planProjection = async () => {
+      const projection = await buildWorkroomProjection(build.id);
+      return projection ? { projection } : {};
+    };
 
     await log("Dispatching plan generation via portal inference");
 
@@ -506,7 +508,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
       verifiedPaths,
       modelTier: planModelTier,
       sensitivity: planRouteSensitivity,
-      ...(planProjection ? { projection: planProjection } : {}),
+      ...(await planProjection()),
       log,
     });
     if ("error" in gen) {
@@ -553,7 +555,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
         priorReviewIssues: review.issues,
         modelTier: planModelTier,
         sensitivity: planRouteSensitivity,
-        ...(planProjection ? { projection: planProjection } : {}),
+        ...(await planProjection()),
         log,
       });
       if ("error" in revised) {
@@ -640,6 +642,16 @@ async function dispatchPlanForApprovedBuildInner(params: {
       return { kind: "deferred-capacity", reason: deferral.message, durationMs: Date.now() - t0 };
     }
     const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
+    const { NoEligibleEndpointsError } = await import("@/lib/routing/inference-error");
+    if (err instanceof NoEligibleEndpointsError && err.providerDispatch === "not-started") {
+      const { readRoutingEligibility } = await import("@/lib/inference/routing-exclusion-buckets");
+      const eligibility = readRoutingEligibility(err.eligibility);
+      if (eligibility) {
+        // BI-D95E97B1: a proven pre-dispatch refusal is a held route; it spends no repair round.
+        try { await log(`Plan dispatch held before any provider call: ${msg}`); } catch (_) { /**/ }
+        return { kind: "routing-blocked", reason: msg, eligibility, durationMs: Date.now() - t0 };
+      }
+    }
     try { await log(`Plan dispatch failed: ${msg}`); } catch (_) { /**/ }
     return { kind: "dispatched-failure", error: msg, durationMs: Date.now() - t0 };
   }

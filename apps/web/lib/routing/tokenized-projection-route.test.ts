@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import { makeContract, makeEndpoint } from "./__fixtures__/pipeline-v2-fixtures";
 import { getExclusionReasonV2 } from "./pipeline-v2";
 import { isEligibleForScreenedDispatch } from "./inference-dispatch-guard";
-import { TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
+import { isTokenizedProjectionAdapterAllowed, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
 import { bucketExclusionReason, readRoutingEligibility, routingEligibilitySummary } from "@/lib/inference/routing-exclusion-buckets";
 
 const subscription = makeEndpoint({ id: "sub", providerId: "anthropic-sub", executionChannel: "subscription-cli", accountAuthMethod: "oauth2_authorization_code" });
 const apiKeyCli = makeEndpoint({ id: "codex-key", providerId: "codex", executionChannel: "subscription-cli", accountAuthMethod: "api_key" });
 const directApi = makeEndpoint({ id: "api", providerId: "anthropic", executionChannel: "direct-api", accountAuthMethod: "api_key" });
 const local = makeEndpoint({ id: "local", providerId: "local" });
+const chatgptHttp = makeEndpoint({ id: "chatgpt", providerId: "chatgpt", executionChannel: "subscription-cli", accountAuthMethod: "oauth2_authorization_code" });
 
 describe("tokenized projection route floor", () => {
   it("excludes direct-API and API-key accounts only when the payload was tokenized", () => {
@@ -17,6 +18,7 @@ describe("tokenized projection route floor", () => {
     expect(getExclusionReasonV2(directApi, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
     expect(getExclusionReasonV2(apiKeyCli, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
     expect(getExclusionReasonV2(subscription, projected)).toBeNull();
+    expect(getExclusionReasonV2(chatgptHttp, projected)).toBe(TOKENIZED_PROJECTION_ROUTE_EXCLUSION);
     expect(getExclusionReasonV2(local, projected)).toBeNull();
     expect(getExclusionReasonV2(directApi, makeContract())).toBeNull();
   });
@@ -34,6 +36,16 @@ describe("tokenized projection route floor", () => {
     expect(isEligibleForScreenedDispatch(decision, candidate("local"))).toBe(true);
     const untransformed = { ...decision, inferenceDataScreenReceipt: receipt("none") };
     expect(isEligibleForScreenedDispatch(untransformed, candidate("anthropic", "direct-api", "api_key"))).toBe(true);
+  });
+
+  it("accepts only CLI transports on the attempt's final plan", () => {
+    expect(isTokenizedProjectionAdapterAllowed("anthropic-sub", "claude-cli")).toBe(true);
+    expect(isTokenizedProjectionAdapterAllowed("codex", { kind: "codex-cli", authMode: "oauth" })).toBe(true);
+    expect(isTokenizedProjectionAdapterAllowed("anthropic-sub", "chat")).toBe(false);
+    expect(isTokenizedProjectionAdapterAllowed("chatgpt", "responses")).toBe(false);
+    expect(isTokenizedProjectionAdapterAllowed("codex", { kind: "codex-cli", authMode: "api-key" })).toBe(false);
+    expect(isTokenizedProjectionAdapterAllowed("anthropic-sub", undefined)).toBe(false);
+    expect(isTokenizedProjectionAdapterAllowed("local", "chat")).toBe(true);
   });
 
   it("names the hold and keeps only a bounded screen reason", () => {

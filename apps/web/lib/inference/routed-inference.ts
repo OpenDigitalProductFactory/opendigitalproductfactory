@@ -217,7 +217,8 @@ async function prepareRoute(
       taskType,
       "No active endpoint manifests found. Configure at least one AI provider with a profiled model.",
       0,
-      undefined, options?.agentId, routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, 0, []),
+      undefined, options?.agentId, routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, 0, [],
+        screen.receipt.maskAttemptReason),
     );
   }
 

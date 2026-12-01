@@ -67,9 +67,12 @@ the server read, never from request text:
   archived, confidential, restricted or ownerless room yields no binding, so
   the screen keeps its existing local-only clamp.
 - **Planning.** The routed plan-generation call is a single request message of
-  development work. It reads the Build's own unarchived Workroom record and
-  reuses the same helper, so plan generation is screened and projected the
-  same way. A Build with no readable, owned room gets no binding.
+  development work. Before every generation it reads the Build's own
+  unarchived Workroom and that room's canonical sensitivity ceiling, and binds
+  only a public, owned room through the same helper. A confidential,
+  restricted, internal, ownerless or unreadable room gets no binding. A typed
+  pre-dispatch refusal returns `routing-blocked` (with its bounded eligibility)
+  instead of a failed plan, and the resume path reports it as held.
 - **Coding.** The live coding path does not send its payload through
   `routeAndCall`: Build Studio selects a CLI engine with a generic preview and
   the engine runs in the sandbox. That path already treats tier as a
@@ -100,11 +103,15 @@ arguments or file content by this change.
 When the screen's receipt says `transformation: "tokenized"`, the request
 contract carries `tokenizedProjection: true`. The V2 hard filter then excludes
 every non-local endpoint unless its account is a `subscription-cli` connection
-authenticated by OAuth. API-key CLI accounts and direct-API accounts are
-excluded with the reason "Tokenized projection requires a subscription CLI
+authenticated by OAuth and the provider runs through a CLI adapter
+(`codex-cli` or `claude-cli`). An account label is not enough: an OAuth
+subscription account served over an HTTP adapter (for example the `responses`
+adapter) is excluded too, as are API-key CLI accounts and direct-API
+accounts. The reason is "Tokenized projection requires a subscription CLI
 route", bucketed as `projection-route`. The dispatch guard applies the same
-test to every fallback candidate, so a fallback cannot reach a direct API
-either. Local endpoints remain eligible; restricted and residency floors are
+account test to every fallback candidate, and the fallback chain checks the
+execution plan each attempt will actually use, so neither a fallback nor a
+recipe that swaps in an HTTP adapter can carry the payload. Local endpoints remain eligible; restricted and residency floors are
 unchanged.
 
 ### Held work is a typed, non-dispatched refusal

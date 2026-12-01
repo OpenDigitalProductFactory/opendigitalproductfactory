@@ -18,7 +18,8 @@ import { accountAffinityKey, rememberAccountAffinity, reserveProviderAccount } f
 import type { RouteDecision } from "./types";
 import type { RoutedExecutionPlan } from "./recipe-types";
 export { buildFallbackPlan } from "./execution-plan";
-import { buildFallbackPlan } from "./execution-plan";
+import { buildFallbackPlan, resolveDefaultExecutionAdapter } from "./execution-plan";
+import { isTokenizedProjectionAdapterAllowed, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
 import {
   recordRequest,
   learnFromRateLimitResponse,
@@ -328,6 +329,18 @@ export async function callWithFallbackChain(
       if (reassessment) return refuseReassessmentExecution("reassessment-selected-provider-unavailable");
       attempts.push({ endpointId: entry.providerId, error: "provider not found in database" });
       continue;
+    }
+
+    // BI-D95E97B1: the plan this attempt will actually use decides the
+    // transport. A tokenized projection never rides an HTTP adapter, even when
+    // a recipe or fallback plan would choose one for a subscription account.
+    if (decision.inferenceDataScreenReceipt?.transformation === "tokenized") {
+      const attemptPlan = i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan);
+      if (!isTokenizedProjectionAdapterAllowed(entry.providerId,
+        attemptPlan?.executionAdapter ?? resolveDefaultExecutionAdapter(entry.providerId))) {
+        attempts.push({ endpointId: entry.endpointId, error: TOKENIZED_PROJECTION_ROUTE_EXCLUSION });
+        continue;
+      }
     }
 
     const releaseAccount = reserveProviderAccount(entry);

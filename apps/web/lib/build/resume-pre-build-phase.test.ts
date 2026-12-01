@@ -273,6 +273,14 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     expect(out).toMatchObject({ kind: "resumed", via: "dispatchPlanForApprovedBuild" });
   });
 
+  it("reports a typed routing hold as held, not as progress (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({ designDoc: { x: 1 }, buildPlan: null });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-HOLD", phase: "plan", userId: "u2" });
+    expect(out).toMatchObject({ kind: "skipped", phase: "plan", reason: expect.stringContaining("held before any provider call") });
+  });
+
   it("re-runs the canonical plan review when a plan already exists (refreshes a stale failed review)", async () => {
     findUniqueMock.mockResolvedValue({ designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] } });
     const out = await resumePreBuildPhase({ buildId: "FB-3", phase: "plan", userId: "u3" });

@@ -125,6 +125,10 @@ const subscription = () => cloudEndpoint("subscription-cli", "anthropic-sub", "s
 // Cheaper on paper, so a projection floor, not ranking, must exclude it.
 const directApi = () => cloudEndpoint("direct-api", "anthropic", "synthetic-api-model", "api_key", "direct-api",
   { costPerOutputMToken: 0.5, pricing: { inputPerMToken: 0.1, outputPerMToken: 0.5 } as never });
+// OAuth subscription account served over the HTTP `responses` adapter: labelled
+// subscription-cli by the default connection, but not a CLI transport.
+const chatgptHttp = () => cloudEndpoint("chatgpt-http", "chatgpt", "synthetic-chatgpt-model", "oauth2_authorization_code", "subscription-cli",
+  { costPerOutputMToken: 0.1, pricing: { inputPerMToken: 0.01, outputPerMToken: 0.1 } as never });
 const local = () => makeEndpoint({ id: "local-runtime", providerId: "local", modelId: "synthetic-local-model", name: "local",
   providerTier: "bundled", sensitivityClearance: ["public", "internal", "development", "confidential", "restricted"],
   supportsStreaming: false, maxContextTokens: 400_000, maxOutputTokens: 64_000, costPerOutputMToken: 0 });
@@ -160,6 +164,9 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     expect(result).toMatchObject({ decision: "pass", issues: [] });
     expect(mocks.callProvider).toHaveBeenCalledTimes(1);
     expect(mocks.callProvider.mock.calls[0]![0]).toBe("anthropic-sub");
+    // The plan the adapter receives is a CLI transport, not an HTTP adapter.
+    const attemptPlan = mocks.callProvider.mock.calls[0]![5] as { executionAdapter?: unknown } | undefined;
+    expect(attemptPlan?.executionAdapter ?? "claude-cli").toBe("claude-cli");
     const sent = wire();
     expect(sent).not.toContain(PROTECTED);
     expect(sent).toContain("export const answer = 42;");
@@ -173,6 +180,39 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     expect(mocks.callProvider).not.toHaveBeenCalled();
     expect(result).toMatchObject({ decision: "inconclusive", inconclusiveReason: "review-endpoint-ineligible",
       routingEligibility: [expect.objectContaining({ exclusions: [{ bucket: "projection-route", count: 1 }] })] });
+  });
+
+  it("AC-3: an OAuth subscription account on an HTTP adapter never carries the projection", async () => {
+    mocks.loadEndpointManifests.mockResolvedValue([chatgptHttp(), subscription(), directApi()]);
+    await dispatchRoutedSemanticReview(PROMPT, { ...context }, undefined, noCraft, routeFor(PUBLIC_ROOM));
+    expect(mocks.callProvider.mock.calls.map(call => call[0])).toEqual(["anthropic-sub"]);
+    mocks.callProvider.mockClear();
+    mocks.loadEndpointManifests.mockResolvedValue([chatgptHttp()]);
+    const held = await dispatchRoutedSemanticReview(PROMPT, { ...context }, undefined, noCraft, routeFor(PUBLIC_ROOM));
+    expect(mocks.callProvider).not.toHaveBeenCalled();
+    expect(held).toMatchObject({ inconclusiveReason: "review-endpoint-ineligible",
+      routingEligibility: [expect.objectContaining({ exclusions: [{ bucket: "projection-route", count: 1 }] })] });
+  });
+
+  it("AC-3: a plan that swaps the subscription CLI for an HTTP adapter is refused before the attempt", async () => {
+    mocks.loadEndpointManifests.mockResolvedValue([subscription()]);
+    const fallback = await vi.importActual<typeof import("@/lib/routing/fallback")>("@/lib/routing/fallback");
+    const routed = await import("@/lib/inference/routed-inference");
+    // Capture the real routed decision, then replay it with an HTTP plan.
+    let captured: Parameters<typeof fallback.callWithFallbackChain> | null = null;
+    const spy = vi.spyOn(await import("@/lib/routing/fallback"), "callWithFallbackChain")
+      .mockImplementation(async (...args) => { captured = args; throw new Error("captured"); });
+    await routed.routeAndCall([{ role: "user", content: PROMPT }], "", "development", {
+      taskType: "build-review", requiresStreaming: false, responseRehydration: (await routeFor(PUBLIC_ROOM)("WC-SYNTHETIC", serverRead)).projection,
+      sourceCodeProvenance: (await routeFor(PUBLIC_ROOM)("WC-SYNTHETIC", serverRead)).sourceCodeProvenance,
+    }).catch(() => null);
+    spy.mockRestore();
+    expect(captured).not.toBeNull();
+    const [decision, messages, systemPrompt, tools, plan, ...rest] = captured!;
+    expect(decision.inferenceDataScreenReceipt?.transformation).toBe("tokenized");
+    await expect(fallback.callWithFallbackChain(decision, messages, systemPrompt, tools,
+      { ...(plan ?? {}), executionAdapter: "chat" } as never, ...rest)).rejects.toThrow(/requires a subscription CLI route/);
+    expect(mocks.callProvider).not.toHaveBeenCalled();
   });
 
   it("AC-3: a failed subscription attempt does not fall back to a direct-API account", async () => {

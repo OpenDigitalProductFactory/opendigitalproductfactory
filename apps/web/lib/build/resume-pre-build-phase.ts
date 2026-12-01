@@ -797,6 +797,10 @@ export async function resumePreBuildPhase(params: {
         // reviewBuildPlan, which advances plan->build when the gate is satisfied.
         const { dispatchPlanForApprovedBuild } = await import("@/lib/build/plan-on-approval");
         const outcome = await dispatchPlanForApprovedBuild({ buildId, userId });
+        // BI-D95E97B1: a typed routing hold is reported as held, not as progress.
+        if (outcome.kind === "routing-blocked") {
+          return { kind: "skipped", phase, reason: `plan generation held before any provider call: ${outcome.reason}` };
+        }
         return { kind: "resumed", phase, via: "dispatchPlanForApprovedBuild", detail: outcome.kind };
       }
       const planReviewIncomplete = (build.planReview as { reviewIncomplete?: boolean } | null)?.reviewIncomplete === true;
