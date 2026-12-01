@@ -34,6 +34,7 @@ import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError,
 import { readRoutingEligibility } from "../inference/routing-exclusion-buckets";
 import { endpointIneligibleSummary } from "./semantic-review-evidence-budget";
 import { json, object, select, native, state, progress, type Run } from "./semantic-review-run";
+import { allRequiredReviewRoutesEligible, previewSavedReviewRoutes } from "./saved-semantic-review-eligibility";
 import { admitReviewSuccessor, noDispatchSuccessorAvailable, provenNoDispatchLineage } from "./semantic-review-successor";
 /** The packet's window plus credited capacity wait (BI-73D878A5); the packet itself never changes. */
 function reviewDeadline(row: Run, packet: SemanticReviewRequest, now = Date.now()): string {
@@ -292,6 +293,8 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
   if (!(await verifySemanticReviewAuthority(packet, taskRunId))) throw new Error("semantic-review-recovery-authority-denied");
   const { getQuiescenceLevel } = await import("@/lib/self-upgrade/quiescence");
   if (await getQuiescenceLevel() !== "normal") throw new Error("semantic-review-recovery-quiescing");
+  const currentEligibilityVerified = eligibilityBlocked && successor?.expectedRequestDigest === packet.digest
+    && allRequiredReviewRoutesEligible(packet, await previewSavedReviewRoutes(packet));
   const publication = await prisma.$transaction(async (tx) => {
     if (eligibilityBlocked) {
       if (!successor || successor.expectedRequestDigest !== packet.digest) throw new Error("semantic-review-eligibility-remediation-required");
@@ -300,6 +303,7 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
       const proof = capsule ? readSemanticReviewRemediation(verification, { capsuleId: capsule.id,
         taskRunId, requestDigest: packet.digest, updatedAt: row.updatedAt }) : null;
       if (!proof?.eligibilityVerified) throw new Error("semantic-review-eligibility-remediation-required");
+      if (!currentEligibilityVerified) throw new Error("semantic-review-eligibility-changed");
       const nodes = await tx.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
       if (nodes.length > 100 || nodes.some(node => node.status !== "completed" && node.status !== "superseded"
         && !proof.settledNodeIds.includes(node.taskNodeId))) throw new Error("semantic-review-execution-unresolved");
