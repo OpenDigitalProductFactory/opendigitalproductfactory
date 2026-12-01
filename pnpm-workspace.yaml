@@ -118,8 +118,9 @@ overrides:
   'hono@<4.13.11': '4.13.13'
   # source-map-js >= 1.0.0 < 1.2.2: GHSA-68fv-2mgg-jv7q / CVE-2026-93749
   # (Dependabot #221, high). Indexed source-map section offsets can stall the
-  # event loop. css-tree and @tailwindcss/node resolve 1.2.1. Patch floor.
-  'source-map-js@<1.2.2': '1.2.2'
+  # event loop. Keep the advisory floor and align older consumers with the
+  # 1.2.4 release required by postcss, within all current consumers' ranges.
+  'source-map-js@<1.2.4': '1.2.4'
   # @floating-ui/* exact pins. Introduced with the diagram-stack pin set
   # (BI-72E0A27B); the mermaid/zenuml members left with the workspace's
   # mermaid-cli dependency (BI-DBDB8C6D — rendering now runs from the pinned
