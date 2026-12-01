@@ -17,17 +17,18 @@
 //   the existing room), pinned to the stage's `key@version` through
 //   withWorkShapeClaim, owned by the parent's owner (its Process Overseer, else
 //   who requested or created it), with a parent→child `contains` relation
-//   (skipDuplicates). The child records no repository
+//   (skipDuplicates). An open child is both the required prerequisite and
+//   the room actively blocking the parent stage. It also contributes to the parent. The child records no repository
 //   (SUB_SHAPE_ROOM_KEY_PREFIX), so it can be completed. It inherits nothing
 //   else: no permit, binding or grant is copied; a child's calls mint permits
 //   under its own workroom id (design §9.4).
 // - recordChildCompletion: in ONE transaction, `child-completion` evidence on
 //   the parent stage (outcome `completed`, with the child, its shape ref, its
 //   disposition and the iteration), the child set `complete` through
-//   updateWorkCapsuleStatus, and the parent→child `contains` row deleted.
+//   updateWorkCapsuleStatus, and the live parent→child edges deleted.
 //   Idempotent: a child already complete records nothing again.
 // - abandonChild: in ONE transaction, the child set `abandoned` with the
-//   reason, and its `contains` row deleted. A terminal child is left as it is.
+//   reason, and its live parent→child edges deleted. A terminal child is left as it is.
 //
 // The drive deletes the `contains` row itself because the terminal-room
 // reconcile covers only `standing-room:` keys (workroom-drive-data.ts,
@@ -42,6 +43,7 @@
 // item, build or task run, which a child never is. So the system actor below
 // completes and abandons children through the ordinary path.
 
+import { toWorkroomRelationRow } from "@/lib/work-management/room-relations";
 import { scopeWriteWhere } from "@/lib/work-capsules/scope-input";
 import type { DrivePlan } from "@/lib/work-management/drive-resolution";
 import { readStoredDriveMarking, type DriveMarking } from "@dpf/validators/workroom/marking";
@@ -183,6 +185,13 @@ type ChildTx = {
 
 const TERMINAL = new Set(["complete", "abandoned", "archived"]);
 
+async function clearLiveChildRelations(tx: ChildTx, parentId: string, childId: string) {
+  await tx.workroomRelation.deleteMany({ where: { OR: [
+    { fromWorkroomId: parentId, toWorkroomId: childId, relation: { in: ["contains", "depends_on"] } },
+    { fromWorkroomId: childId, toWorkroomId: parentId, relation: "blocks" },
+  ] } });
+}
+
 /** The live child-room effects, over the platform database. */
 export function createSubShapeChildEffects(loadDb: () => Promise<ChildDb> = async () => (await import("@dpf/db")).prisma as never): Required<SubShapeChildEffects> {
   return {
@@ -221,7 +230,21 @@ export function createSubShapeChildEffects(loadDb: () => Promise<ChildDb> = asyn
           await tx.workroom.update({ where: { ...scopeWriteWhere(child), id: child.id }, data: { scopeClaims: withWorkShapeClaim(child.scopeClaims, ensure.ref, now) as object } });
         }
         if (owner) await establishRoomOwnership(tx as never, { workroomId: child.id, ownerPrincipalId: owner, assistantPrincipalId: null });
-        await tx.workroomRelation.createMany({ data: [{ fromWorkroomId: parent.id, toWorkroomId: child.id, relation: "contains" }], skipDuplicates: true });
+        const relationRows = [
+          toWorkroomRelationRow({ fromWorkroomId: parent.id, toWorkroomId: child.id, relation: "contains" }),
+          ...(!TERMINAL.has(child.status) ? [
+            toWorkroomRelationRow({
+              fromWorkroomId: parent.id, toWorkroomId: child.id, relation: "depends-on",
+              holdKind: "source", resolverRef: child.capsuleId, wakeCondition: "child-completion",
+            }),
+            toWorkroomRelationRow({
+              fromWorkroomId: child.id, toWorkroomId: parent.id, relation: "blocks",
+              holdKind: "source", resolverRef: child.capsuleId, wakeCondition: "child-completion",
+            }),
+          ] : []),
+          toWorkroomRelationRow({ fromWorkroomId: child.id, toWorkroomId: parent.id, relation: "contributes-to" }),
+        ];
+        await tx.workroomRelation.createMany({ data: relationRows, skipDuplicates: true });
         return { capsuleId: child.capsuleId as string };
       });
     },
@@ -254,7 +277,7 @@ export function createSubShapeChildEffects(loadDb: () => Promise<ChildDb> = asyn
             now,
           });
         }
-        await tx.workroomRelation.deleteMany({ where: { fromWorkroomId: parent.id, toWorkroomId: child.id, relation: "contains" } });
+        await clearLiveChildRelations(tx, parent.id, child.id);
         return true;
       });
     },
@@ -267,7 +290,7 @@ export function createSubShapeChildEffects(loadDb: () => Promise<ChildDb> = asyn
         if (!TERMINAL.has(child.status)) {
           await updateWorkCapsuleStatus({ db: tx as never, capsuleId: abandon.childCapsuleId, status: "abandoned", reason: abandon.reason, actor: { ...SUB_SHAPE_DRIVE_ACTOR }, now });
         }
-        await tx.workroomRelation.deleteMany({ where: { fromWorkroomId: parent.id, toWorkroomId: child.id, relation: "contains" } });
+        await clearLiveChildRelations(tx, parent.id, child.id);
         return true;
       });
     },

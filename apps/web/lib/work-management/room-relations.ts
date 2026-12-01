@@ -1,3 +1,5 @@
+import { WORK_CASE_BLOCKING_ACTOR_KINDS, type WorkCaseBlockingActorKind } from "./case-types";
+
 /**
  * Work-coordination relations (BI-662254C6).
  *
@@ -30,7 +32,7 @@ export type WorkroomRelation = {
 };
 
 export class WorkroomRelationError extends Error {
-  constructor(readonly reason: "unknown_kind" | "portfolio_dependency" | "contains_cycle" | "self_relation", message: string) {
+  constructor(readonly reason: "unknown_kind" | "portfolio_dependency" | "contains_cycle" | "self_relation" | "invalid_hold", message: string) {
     super(message);
     this.name = "WorkroomRelationError";
   }
@@ -102,4 +104,32 @@ export function assertWorkroomRelation(
     );
   }
   return parsed;
+}
+
+const RELATION_ROW_KINDS = {
+  contains: "contains",
+  "spawned-from": "spawned_from",
+  "depends-on": "depends_on",
+  blocks: "blocks",
+  "contributes-to": "contributes_to",
+} as const;
+
+type WorkroomRelationHold = {
+  holdKind: WorkCaseBlockingActorKind;
+  resolverRef: string;
+  wakeCondition: string;
+};
+
+/** Canonical row input for existing transactional Workroom relation writers. */
+export function toWorkroomRelationRow(input: unknown) {
+  const relation = parseWorkroomRelation(input);
+  const row = { ...relation, relation: RELATION_ROW_KINDS[relation.relation] };
+  if (relation.relation !== "depends-on" && relation.relation !== "blocks") return row;
+  const hold = input as Partial<WorkroomRelationHold>;
+  if (!hold.holdKind || !WORK_CASE_BLOCKING_ACTOR_KINDS.includes(hold.holdKind)
+    || typeof hold.resolverRef !== "string" || !hold.resolverRef.trim() || hold.resolverRef.length > 120
+    || typeof hold.wakeCondition !== "string" || !hold.wakeCondition.trim() || hold.wakeCondition.length > 120) {
+    throw new WorkroomRelationError("invalid_hold", "A blocking relation needs a known hold kind, resolver reference, and wake condition.");
+  }
+  return { ...row, holdKind: hold.holdKind, resolverRef: hold.resolverRef.trim(), wakeCondition: hold.wakeCondition.trim() };
 }

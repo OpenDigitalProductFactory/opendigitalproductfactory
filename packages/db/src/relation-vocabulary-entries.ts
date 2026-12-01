@@ -20,6 +20,12 @@ export const RELATION_TYPE_ENTRIES = [
   { key: "DEPENDS_ON", label: "depends on", inverseLabel: "is depended on by", meaning: "The source cannot deliver its function when the target is unavailable.", relationClass: "semantic", domain: ["DigitalProduct", "InfraCI", ...EA], range: ["InfraCI", "DigitalProduct", ...EA], standard: { vocabulary: "archimate-3.2", term: "serving (inverse)" }, status: "active" },
   { key: "PART_OF", label: "is part of", inverseLabel: "has part", meaning: "The product is a component of the target product.", relationClass: "semantic", domain: ["DigitalProduct"], range: ["DigitalProduct"], standard: { vocabulary: "schema.org", term: "isPartOf" }, status: "active" },
 
+  // Workroom keys are separate from infrastructure impact types. Both
+  // endpoints are gated Workroom nodes, so these do not feed EA explorer reads.
+  { key: "WORKROOM_DEPENDS_ON", label: "workroom depends on", inverseLabel: "is a prerequisite of", meaning: "The source Workroom waits for a prerequisite in the target Workroom.", relationClass: "semantic", domain: ["Workroom"], range: ["Workroom"], requiredProps: ["workroomRelationId"], status: "active" },
+  { key: "WORKROOM_BLOCKS", label: "workroom blocks", inverseLabel: "is blocked by", meaning: "The source Workroom holds up the target Workroom.", relationClass: "semantic", domain: ["Workroom"], range: ["Workroom"], requiredProps: ["workroomRelationId"], status: "active" },
+  { key: "WORKROOM_CONTRIBUTES_TO", label: "workroom contributes to", inverseLabel: "receives contribution from", meaning: "The source Workroom contributes to the outcome of the target Workroom.", relationClass: "semantic", domain: ["Workroom"], range: ["Workroom"], requiredProps: ["workroomRelationId"], status: "active" },
+
   // ── Infrastructure (CSDM terms, ArchiMate technology layer) ─────────────────
   { key: "HOSTS", label: "hosts", inverseLabel: "is hosted on", meaning: "The source configuration item provides the runtime the target runs in.", relationClass: "semantic", domain: CI, range: CI, standard: { vocabulary: "archimate-3.2", term: "assignment" }, status: "active" },
   { key: "RUNS_ON", label: "runs on", inverseLabel: "runs", meaning: "The source workload executes on the target platform.", relationClass: "semantic", domain: CI, range: CI, standard: { vocabulary: "archimate-3.2", term: "assignment (inverse)" }, status: "active" },

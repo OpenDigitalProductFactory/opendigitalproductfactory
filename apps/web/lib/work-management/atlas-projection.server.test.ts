@@ -64,3 +64,67 @@ describe("loadAtlasPicture", () => {
     expect(picture.rooms[1]).not.toHaveProperty("shape");
   });
 });
+
+function edge(dependent: number, blocker: number, kind: "depends_on" | "blocks" = "depends_on") {
+  const [from, to] = kind === "depends_on" ? [dependent, blocker] : [blocker, dependent];
+  return {
+    relation: kind, fromWorkroom: { capsuleId: `WC-${from}` }, toWorkroom: { capsuleId: `WC-${to}` },
+    holdKind: "source", resolverRef: `WC-${blocker}`, wakeCondition: "child-completion",
+  };
+}
+
+describe("Atlas dependency observations", () => {
+  function fixture(relations: ReturnType<typeof edge>[]) {
+    loadCapsuleLivenessInventory.mockResolvedValueOnce({ capsulesAll: [0, 1, 2, 3].map(inventoryRow), livenessSummary: {} });
+    loadRoomAccountabilityBatch.mockResolvedValueOnce(new Map());
+    return { workroomRelation: { findMany: vi.fn(async () => relations) } };
+  }
+
+  it("counts a shared deepest blocker once, even when both directions describe the same hold", async () => {
+    const db = fixture([edge(0, 2), edge(0, 2, "blocks"), edge(1, 2, "blocks"), edge(2, 3)]);
+    const picture = await loadAtlasPicture(db as never);
+    expect(picture).toMatchObject({ dependencySummary: { activeRootCount: 1, cycle: false, complete: true } });
+    expect(picture.rooms[0]).toMatchObject({ blockedBy: [{ capsuleId: "WC-2", holdKind: "source", resolverRef: "WC-2", wakeCondition: "child-completion" }], activeRoots: ["WC-3"] });
+    expect(picture.rooms[1]).toMatchObject({ activeRoots: ["WC-3"] });
+    expect(picture.rooms[2]).toMatchObject({ activeRoots: ["WC-3"] });
+  });
+
+  it("flags a reachable cycle without inventing a terminal root or parking its members", async () => {
+    const db = fixture([edge(0, 1), edge(1, 2), edge(2, 1, "blocks")]);
+    const picture = await loadAtlasPicture(db as never);
+    expect(picture).toMatchObject({ dependencySummary: { activeRootCount: 0, cycle: true, complete: true } });
+    expect(picture.rooms.slice(0, 3)).toEqual(expect.arrayContaining([0, 1, 2].map(i =>
+      expect.objectContaining({ capsuleId: `WC-${i}`, dependencyCycle: true, activeRoots: [] }),
+    )));
+    expect(loadCapsuleLivenessInventory.mock.lastCall?.[1].parkedCapsuleIds).toBeUndefined();
+  });
+
+  it("asks the inventory to leave parked work unexpanded until its blocking edge clears", async () => {
+    for (const relations of [[edge(0, 1)], [edge(0, 1)], []]) {
+      await loadAtlasPicture(fixture(relations) as never);
+      expect(loadCapsuleLivenessInventory.mock.lastCall?.[1].parkedCapsuleIds)
+        .toEqual(relations.length ? ["WC-0"] : undefined);
+    }
+  });
+});
+
+it("applies the caller's room scope to both edge endpoints", async () => {
+  loadCapsuleLivenessInventory.mockResolvedValueOnce({ capsulesAll: [], livenessSummary: {} });
+  loadRoomAccountabilityBatch.mockResolvedValueOnce(new Map());
+  const findMany = vi.fn(async () => []);
+  const ownerScope = { AND: [{ OR: [{ createdByPrincipalId: "P-visible" }] }] };
+  const picture = await loadAtlasPicture({ workroomRelation: { findMany } } as never, { ownerScope });
+  expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+    fromWorkroom: expect.objectContaining(ownerScope), toWorkroom: expect.objectContaining(ownerScope),
+  }) }));
+  expect(picture.dependencySummary).toMatchObject({ scope: "caller-visible", complete: true, activeRootCount: 0 });
+});
+
+it("flags unavailable graph coverage instead of counting unknown roots as zero", async () => {
+  loadCapsuleLivenessInventory.mockResolvedValueOnce({ capsulesAll: [inventoryRow(0)], livenessSummary: {} });
+  loadRoomAccountabilityBatch.mockResolvedValueOnce(new Map());
+  const findMany = vi.fn().mockRejectedValueOnce(new Error("graph unavailable"));
+  const picture = await loadAtlasPicture({ workroomRelation: { findMany } } as never);
+  expect(picture.dependencySummary).toMatchObject({ complete: false, activeRootCount: null, cycle: null });
+  expect(loadCapsuleLivenessInventory.mock.lastCall?.[1].parkedCapsuleIds).toBeUndefined();
+});

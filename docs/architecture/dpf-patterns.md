@@ -93,6 +93,15 @@ Result is `{ recommendation, confidence, perPrincipleLedger, ... }`. Persist the
 
 ---
 
+Workroom coordination links belong to the Workroom relation row. A dependency
+or block records a hold kind, resolver reference and wake condition. A
+contribution is not a hold. The derived Postgres graph links the same Workroom
+keys but contains no hold text and grants no access or authority. The existing
+child-room completion path clears the recorded dependency in its transaction.
+Atlas projects active holds, shared roots and cycles over that record. It
+leaves parked rooms unexpanded and never treats an incomplete read as proof
+that work has no blocker.
+
 ### 1.4 Propose-Acknowledge-Reassign (PAR) — concurrent-session ownership protocol
 
 **What.** Either side (operator or coworker) may **propose** that the other take a body of work. The named owner must **acknowledge** explicitly before mutation begins. Reassignment back — preserve / abandon / complete / escalate / defer — is also explicit, never implicit. Acknowledgement is recorded as state, not chat.

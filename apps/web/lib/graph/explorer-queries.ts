@@ -203,14 +203,14 @@ const NODE_DETAIL_SQL = `
 `;
 
 const NODE_DEGREE_SQL = `
-  SELECT count(*)::bigint AS count FROM graph_edge WHERE (src_key = $1 OR dst_key = $1) AND rel_type <> 'MENTIONS'
+  SELECT count(*)::bigint AS count FROM graph_edge WHERE (src_key = $1 OR dst_key = $1) AND rel_type NOT IN ('MENTIONS', 'WORKROOM_DEPENDS_ON', 'WORKROOM_BLOCKS', 'WORKROOM_CONTRIBUTES_TO')
 `;
 
 const EDGES_TOUCHING_SQL = `
   SELECT e.src_key, e.dst_key, e.rel_type
     FROM graph_edge e
    WHERE (e.src_key = ANY($1::text[]) OR e.dst_key = ANY($1::text[]))
-     AND e.rel_type <> 'MENTIONS'
+     AND e.rel_type NOT IN ('MENTIONS', 'WORKROOM_DEPENDS_ON', 'WORKROOM_BLOCKS', 'WORKROOM_CONTRIBUTES_TO')
      AND ($2::text[] IS NULL OR e.rel_type = ANY($2::text[]))
    LIMIT $3
 `;
@@ -220,7 +220,7 @@ const EDGES_AMONG_SQL = `
     FROM graph_edge e
    WHERE e.src_key = ANY($1::text[])
      AND e.dst_key = ANY($1::text[])
-     AND e.rel_type <> 'MENTIONS'
+     AND e.rel_type NOT IN ('MENTIONS', 'WORKROOM_DEPENDS_ON', 'WORKROOM_BLOCKS', 'WORKROOM_CONTRIBUTES_TO')
      AND ($2::text[] IS NULL OR e.rel_type = ANY($2::text[]))
    LIMIT $3
 `;
@@ -232,13 +232,13 @@ const LABEL_CENSUS_SQL = `
 
 const REL_TYPE_CENSUS_SQL = `
   SELECT rel_type, count(*)::bigint AS count
-    FROM graph_edge WHERE rel_type <> 'MENTIONS' GROUP BY 1 ORDER BY 2 DESC
+    FROM graph_edge WHERE rel_type NOT IN ('MENTIONS', 'WORKROOM_DEPENDS_ON', 'WORKROOM_BLOCKS', 'WORKROOM_CONTRIBUTES_TO') GROUP BY 1 ORDER BY 2 DESC
 `;
 
 const NODE_TOTAL_SQL = `SELECT count(*)::bigint AS count FROM graph_node n WHERE NOT (n.labels && ARRAY['BacklogItem', 'Epic', 'Document', 'Workroom', 'WorkroomMessage']::text[])`;
-const EDGE_TOTAL_SQL = `SELECT count(*)::bigint AS count FROM graph_edge WHERE rel_type <> 'MENTIONS'`;
+const EDGE_TOTAL_SQL = `SELECT count(*)::bigint AS count FROM graph_edge WHERE rel_type NOT IN ('MENTIONS', 'WORKROOM_DEPENDS_ON', 'WORKROOM_BLOCKS', 'WORKROOM_CONTRIBUTES_TO')`;
 
-// BI-A63A9476 (AC-KLR-7): every statement above leaves out MENTIONS edges and
+// BI-A63A9476 (AC-KLR-7): every statement above leaves out gated mention and Workroom coordination edges, and
 // the gated reference labels (backlog items, epics, documents, Workrooms and
 // messages; GATED_REFERENCE_LABELS in @dpf/db). Those are read only through the
 // shared reader (lib/references/read-references.ts), which checks the reader's
