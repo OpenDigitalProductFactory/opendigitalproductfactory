@@ -1,6 +1,7 @@
 import { isRecord } from "@/lib/shared/coerce";
 
-export type DispatchPhase = "initial" | "startup-retry";
+/** "verify" (BI-616132D0) is the no-write verification of one exact head; it never shares a repair reservation. */
+export type DispatchPhase = "initial" | "startup-retry" | "verify";
 export const repairDispatchCommandId = (phase: DispatchPhase, headSha: string) => `repair-dispatch:${phase}:${headSha}`;
 
 // A bounded authority window for initialization, aligned with the job
@@ -19,7 +20,14 @@ export function repairReservationKey(roomId: string, headSha: string, phase: Dis
 export type PrRepairBinding = {
   headSha: string; prNumber: number; prUrl: string; repositoryFullName: string;
   headBranch: string; accountableOwnerPrincipalId: string; expectedUpdatedAt: string;
+  /** BI-616132D0: a verification run. Runtime acceptance binds it to the "verify" reservation and opens a no-write session. */
+  mode?: "verify";
 };
+
+/** Evidence summary prefix that settles an unaccepted dispatch of this phase. */
+export function notDispatchedPrefix(phase: DispatchPhase, headSha: string): string {
+  return phase === "verify" ? `[verify-not-dispatched head=${headSha}]` : `[not-dispatched head=${headSha}]`;
+}
 
 export type PrCustodyRecord = {
   mode: "build-studio-custody" | "observe-only";

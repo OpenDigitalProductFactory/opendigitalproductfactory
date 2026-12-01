@@ -198,8 +198,9 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
             const posture = resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
               platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null });
             if (!posture.actuationAllowed) throw new PrRepairAuthorityChangedError("Workroom posture no longer permits repair actuation");
-            const phase: DispatchPhase = input.commandId === repairDispatchCommandId("startup-retry", repair.headSha)
-              ? "startup-retry" : "initial";
+            // BI-616132D0: a verification binding names its own phase and opens only a fresh no-write session.
+            const phase: DispatchPhase = repair.mode === "verify" ? "verify"
+              : input.commandId === repairDispatchCommandId("startup-retry", repair.headSha) ? "startup-retry" : "initial";
             const reservation: { recordedAt: Date } | null | undefined = await tx.workroomActivity.findFirst?.({
               where: repairReservationKey(room.id, repair.headSha, phase), select: { recordedAt: true },
             });
@@ -207,6 +208,7 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
             // projection uses that same lock before considering expiry final.
             if (input.commandId !== repairDispatchCommandId(phase, repair.headSha)
               || (phase === "startup-retry" && input.command.type !== "session.open")
+              || (phase === "verify" && (input.command.type !== "session.open" || input.command.writes !== "none"))
               || !reservation || !(clock() < repairDispatchDeadline(new Date(reservation.recordedAt)))) {
               throw new PrRepairReservationExpiredError("PR repair reservation missing or expired before acceptance");
             }

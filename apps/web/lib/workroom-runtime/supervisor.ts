@@ -63,6 +63,8 @@ type LiveSession = {
   /** Provider events in the order they arrived; each becomes a command with a deterministic id. */
   eventSeq: number;
   commits: Promise<unknown>;
+  /** BI-616132D0: a verification session declines edits and outward requests instead of holding them. */
+  writes?: "none";
 };
 
 export type SupervisionLost = {
@@ -321,6 +323,8 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
     }
     const sameInstance = stored?.provider === provider && (stored.connectionId ?? defaultRuntimeConnection(provider)) === (connectionId ?? defaultRuntimeConnection(provider));
     const cwd = input.cwd ?? stored?.cwd ?? DEFAULT_RUNTIME_CWD;
+    // A verification binding opens a no-write session; a re-attach keeps the stored policy.
+    const writes = input.prRepair?.mode === "verify" || (input.reattach === true && stored?.writes === "none") ? "none" as const : undefined;
     const token = await deps.issueToken({ userId: input.actor.userId, agentId: input.actor.agentId, capsuleId: input.capsuleId, runRef: room.taskRunId ?? null });
     const generation = randomUUID();
     const entryRef: { current: LiveSession | null } = { current: null };
@@ -341,6 +345,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
     const entry: LiveSession = {
       capsuleId: input.capsuleId, provider, session, tokenId: token.tokenId, cwd, actor: input.actor, generation, capabilities: adapter.capabilities,
       providerPending: new Set(), eventSeq: 0, commits: new Promise<void>((resolve) => { releaseEvents = resolve; }),
+      ...(writes ? { writes } : {}),
     };
     live.set(input.capsuleId, entry);
     entryRef.current = entry;
@@ -356,6 +361,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
       const reply = await commit(input.capsuleId, input.repairCommandId ?? `session-open:${generation}`, {
         type: "session.open", provider, connectionId, threadId, tokenId: token.tokenId, cwd, actor: supervisionActor(input.actor),
         addressedAs, generation, hostId, reattach: input.reattach === true, prompt: input.prompt?.trim() || null, handoff, at: at(),
+        ...(writes ? { writes } : {}),
       }, input.actor, input.prRepair);
       if (!reply) throw new Error(`Workroom ${input.capsuleId} not found`);
       releaseEvents();
@@ -451,8 +457,10 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
       Promise<{ behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string }> {
       const entry = live.get(input.capsuleId);
       if (!entry) return { behavior: "deny", message: "This room has no live runtime session." };
-      const verdict = decideClaudeToolCall({ toolName: input.toolName, input: input.toolInput, cwd: entry.cwd });
+      const verdict = decideClaudeToolCall({ toolName: input.toolName, input: input.toolInput, cwd: entry.cwd, writes: entry.writes });
       if (verdict.verdict === "accept") return { behavior: "allow", updatedInput: input.toolInput };
+      // A verification session has no room decision that could widen it: decline, never hold.
+      if (entry.writes === "none") return { behavior: "deny", message: `Declined: verification only (${verdict.reason}).` };
       const callKey = claudeCallKey(input.toolName, input.toolInput);
       if (await held.isApproved(input.capsuleId, callKey, entry.actor.userId)) return { behavior: "allow", updatedInput: input.toolInput };
       const requestId = `req-${randomUUID().slice(0, 8)}`;

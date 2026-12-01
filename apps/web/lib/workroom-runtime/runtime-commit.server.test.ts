@@ -150,6 +150,48 @@ describe("commitRuntimeCommand", () => {
     expect(state().activities).toEqual([]);
   });
 
+  describe("BI-616132D0: a verification binding opens only one fresh no-write session on its own reservation", () => {
+    const verify = { ...repair, mode: "verify" as const };
+    const open = (writes?: "none"): RuntimeCommand => ({ type: "session.open", provider: "codex", threadId: "new", tokenId: "new-token",
+      cwd: "/workspace", actor, generation: "new", hostId: "host-a", addressedAs: null, reattach: false, at: "x", prompt: "verify",
+      ...(writes ? { writes } : {}) });
+    const reserve = (state: () => State, phase: string) => state().activities.push({ kind: "repair-dispatch-reserved",
+      commandScopeKey: `repair-dispatch:row-1:${phase}`, commandKey: repair.headSha, recordedAt: "2026-11-29T00:00:00.000Z" });
+    const at = () => new Date("2026-11-29T00:01:00Z");
+
+    it("accepts the reserved verification and stores a no-write session", async () => {
+      const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: false });
+      reserve(state, "verify");
+      const commit = createRuntimeCommitter({ db, now: at });
+      await expect(commit({ capsuleId: "WC-1", commandId: "repair-dispatch:verify:exact-head", actor, prRepair: verify, command: open("none") }))
+        .resolves.toMatchObject({ threadId: "new" });
+      expect(state().workspaceState.runtimeSession).toMatchObject({ status: "supervised", writes: "none" });
+    });
+
+    it.each([
+      ["a repair command id", "repair-dispatch:initial:exact-head", verify, "verify", open("none")],
+      ["a repair binding on the verify command id", "repair-dispatch:verify:exact-head", repair, "verify", open("none")],
+      ["a session that would allow writes", "repair-dispatch:verify:exact-head", verify, "verify", open()],
+      ["a repair reservation only", "repair-dispatch:verify:exact-head", verify, "initial", open("none")],
+    ])("refuses %s", async (_label, commandId, prRepair, reservedPhase, command) => {
+      const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: false });
+      reserve(state, reservedPhase);
+      const commit = createRuntimeCommitter({ db, now: at });
+      await expect(commit({ capsuleId: "WC-1", commandId, actor, prRepair, command })).rejects.toThrow(/reservation|custody/);
+      expect(state().effects).toEqual([]);
+      expect(state().workspaceState.runtimeSession).toBeUndefined();
+    });
+
+    it("never rides a live session as a turn", async () => {
+      const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: true });
+      reserve(state, "verify");
+      const commit = createRuntimeCommitter({ db, now: at });
+      await expect(commit({ capsuleId: "WC-1", commandId: "repair-dispatch:verify:exact-head", command: request, actor,
+        prRepair: verify, expectedRuntimeGeneration: "gen-1" })).rejects.toThrow(/reservation|custody/);
+      expect(state().effects).toEqual([]);
+    });
+  });
+
   it("a failure after the log rows are written leaves nothing: no log row, no record change, no effect, no receipt", async () => {
     const { db, state } = fakeDb(fail);
     const commit = createRuntimeCommitter({ db });

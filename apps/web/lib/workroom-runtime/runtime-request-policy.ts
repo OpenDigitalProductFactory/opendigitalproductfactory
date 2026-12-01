@@ -29,6 +29,9 @@ const OUTWARD_COMMANDS: ReadonlyArray<[RegExp, string]> = [
 
 /** Claude Code tools that leave the sandbox. */
 const OUTWARD_TOOLS = new Set(["WebFetch", "WebSearch"]);
+/** BI-616132D0: a verification session (writes "none") declines file edits and every outward request. */
+export type WritePolicy = { writes?: "none" };
+const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 /** Claude Code tools that only read or edit inside the workspace. */
 const WORKSPACE_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "Edit", "MultiEdit", "Write", "NotebookEdit", "TodoWrite", "Task"]);
 
@@ -48,8 +51,9 @@ export function decideCodexRequest(input: {
   kind: "command" | "file-change" | "permission" | "tool";
   summary: string;
   detail: Record<string, unknown>;
-}): RuntimeRequestVerdict {
+}, policy: WritePolicy = {}): RuntimeRequestVerdict {
   if (input.kind === "permission") return { verdict: "escalate", reason: "it asks to widen the sandbox's access" };
+  if (policy.writes === "none" && input.kind === "file-change") return { verdict: "escalate", reason: "a verification session does not change files" };
   if (input.kind === "command") {
     const why = outwardCommand(input.summary);
     return why ? { verdict: "escalate", reason: `the command ${why}` } : { verdict: "accept", reason: "a command inside the sandbox workspace" };
@@ -58,8 +62,9 @@ export function decideCodexRequest(input: {
 }
 
 /** A Claude Code tool call, asked through --permission-prompt-tool. */
-export function decideClaudeToolCall(input: { toolName: string; input: Record<string, unknown>; cwd: string }): RuntimeRequestVerdict {
+export function decideClaudeToolCall(input: { toolName: string; input: Record<string, unknown>; cwd: string } & WritePolicy): RuntimeRequestVerdict {
   const { toolName } = input;
+  if (input.writes === "none" && EDIT_TOOLS.has(toolName)) return { verdict: "escalate", reason: "a verification session does not edit files" };
   // DPF's own tools are governed by DPF on the room's scoped credential.
   if (toolName.startsWith("mcp__dpf__")) return { verdict: "accept", reason: "a DPF tool, governed on the room's credential" };
   if (toolName.startsWith("mcp__")) return { verdict: "escalate", reason: `${toolName} is an MCP server outside DPF` };

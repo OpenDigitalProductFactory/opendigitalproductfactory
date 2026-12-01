@@ -240,6 +240,51 @@ describe("a live session", () => {
     await expect(h.runtime.claudePermission({ capsuleId: "WC-2", toolName: "Edit", toolInput: {} })).resolves.toMatchObject({ behavior: "deny" });
   });
 
+  describe("BI-616132D0: a verification session cannot write", () => {
+    const verify = { headSha: "a".repeat(40), prNumber: 7262, prUrl: "https://github.com/o/r/pull/7262", repositoryFullName: "o/r",
+      headBranch: "dependabot/x", accountableOwnerPrincipalId: "prn-1", expectedUpdatedAt: "2026-12-01T21:00:00.000Z", mode: "verify" as const };
+
+    it("declines Claude edits and outward tools outright, holds nothing, and keeps its own DPF tools", async () => {
+      const h = harness();
+      await h.runtime.start({ capsuleId: "WC-1", provider: "claude", actor, prRepair: verify, repairCommandId: `repair-dispatch:verify:${verify.headSha}` });
+      expect(room.workspaceState["runtimeSession"]).toMatchObject({ status: "supervised", writes: "none" });
+      await expect(h.runtime.claudePermission({ capsuleId: "WC-1", toolName: "Edit", toolInput: { file_path: "/workspace/a.ts" } }))
+        .resolves.toMatchObject({ behavior: "deny" });
+      await expect(h.runtime.claudePermission({ capsuleId: "WC-1", toolName: "Bash", toolInput: { command: "git push origin HEAD" } }))
+        .resolves.toMatchObject({ behavior: "deny" });
+      await expect(h.runtime.claudePermission({ capsuleId: "WC-1", toolName: "Bash", toolInput: { command: "pnpm vitest run lib/x.test.ts" } }))
+        .resolves.toMatchObject({ behavior: "allow" });
+      await expect(h.runtime.claudePermission({ capsuleId: "WC-1", toolName: "mcp__dpf__record_workroom_evidence", toolInput: {} }))
+        .resolves.toMatchObject({ behavior: "allow" });
+      await expect(h.runtime.status("WC-1")).resolves.toMatchObject({ held: [] });
+    });
+
+    it("declines a Codex push instead of holding it for a room decision, and keeps the policy across a re-attach", async () => {
+      const h = harness();
+      await h.runtime.start({ capsuleId: "WC-1", provider: "codex", actor, prRepair: verify, repairCommandId: `repair-dispatch:verify:${verify.headSha}` });
+      h.emit({ type: "runtime-request", request: { requestId: "r-push", kind: "command", turnId: "t", summary: "git push origin HEAD", detail: {} } });
+      h.emit({ type: "runtime-request", request: { requestId: "r-edit", kind: "file-change", turnId: "t", summary: "edit a.ts", detail: {} } });
+      h.emit({ type: "runtime-request", request: { requestId: "r-test", kind: "command", turnId: "t", summary: "pnpm test", detail: {} } });
+      await h.settle();
+      expect(h.session.respondToRuntimeRequest).toHaveBeenCalledWith("r-push", "decline");
+      expect(h.session.respondToRuntimeRequest).toHaveBeenCalledWith("r-edit", "decline");
+      expect(h.session.respondToRuntimeRequest).toHaveBeenCalledWith("r-test", "accept");
+      await expect(h.runtime.status("WC-1")).resolves.toMatchObject({ held: [] });
+
+      const reattached = harness();
+      await reattached.runtime.start({ capsuleId: "WC-1", provider: "codex", actor, reattach: true });
+      expect(room.workspaceState["runtimeSession"]).toMatchObject({ writes: "none" });
+    });
+
+    it("an ordinary session is unchanged: it still edits and holds a push for the room", async () => {
+      const h = harness();
+      await h.runtime.start({ capsuleId: "WC-1", provider: "claude", actor });
+      expect(room.workspaceState["runtimeSession"]).not.toHaveProperty("writes");
+      await expect(h.runtime.claudePermission({ capsuleId: "WC-1", toolName: "Edit", toolInput: { file_path: "/workspace/a.ts" } }))
+        .resolves.toMatchObject({ behavior: "allow" });
+    });
+  });
+
   it("revokes the credential and closes the stored session when the CLI exits or is stopped", async () => {
     const h = harness();
     await h.runtime.start({ capsuleId: "WC-1", provider: "codex", actor });
@@ -273,6 +318,15 @@ describe("runtime request policy", () => {
     expect(claude("mcp__dpf__get_workroom", {})).toBe("accept");
     expect(claude("mcp__other__thing", {})).toBe("escalate");
     expect(claude("SomethingNew", {})).toBe("escalate");
+  });
+
+  it("BI-616132D0: a no-write policy escalates file changes and edit tools", () => {
+    expect(decideCodexRequest({ kind: "file-change", summary: "", detail: {} }, { writes: "none" }).verdict).toBe("escalate");
+    expect(decideCodexRequest({ kind: "command", summary: "pnpm test", detail: {} }, { writes: "none" }).verdict).toBe("accept");
+    for (const toolName of ["Edit", "MultiEdit", "Write", "NotebookEdit"]) {
+      expect(decideClaudeToolCall({ toolName, input: { file_path: "/workspace/a.ts" }, cwd: "/workspace", writes: "none" }).verdict).toBe("escalate");
+    }
+    expect(decideClaudeToolCall({ toolName: "Read", input: { file_path: "/workspace/a.ts" }, cwd: "/workspace", writes: "none" }).verdict).toBe("accept");
   });
 });
 

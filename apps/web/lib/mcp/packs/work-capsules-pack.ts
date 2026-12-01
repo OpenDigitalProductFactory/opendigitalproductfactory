@@ -405,12 +405,13 @@ const definitions: RegisteredToolDefinition[] = [
       "turn sends input (queued when a turn is running); steer adds input to the running turn where the CLI supports it; " +
       "interrupt stops the running turn; stop ends the session and revokes its credential; " +
       "decide answers a request the room held for a decision (requestId from the room's question activity); status reports the session. " +
+      "verify-pr starts exactly one no-write verification of a PR-custody room's pull request at headSha, as you; only the custody owner or the room's admitted coordinator may, and never twice for one head. " +
       "Everything the session does is written to the room's log (get_workroom afterSequence).",
     inputSchema: {
       type: "object",
       properties: {
         capsuleId: { type: "string", description: "Semantic Workroom id (WC-*)." },
-        action: { type: "string", enum: ["start", "turn", "steer", "interrupt", "stop", "decide", "status"] },
+        action: { type: "string", enum: ["start", "turn", "steer", "interrupt", "stop", "decide", "status", "verify-pr"] },
         provider: { type: "string", enum: ["codex", "claude"], description: "start: choose a CLI default when connectionId is omitted." },
         connectionId: { type: "string", description: "start: provider account connection id. Selects the CLI and credentials." },
         prompt: { type: "string", description: "start (optional first turn), turn, steer: the input." },
@@ -419,6 +420,7 @@ const definitions: RegisteredToolDefinition[] = [
         requestId: { type: "string", description: "decide: the held request." },
         decision: { type: "string", enum: ["accept", "decline", "cancel"], description: "decide: the room's answer." },
         reason: { type: "string", description: "stop, decide: why." },
+        headSha: { type: "string", description: "verify-pr: the full commit SHA the pull request is at." },
       },
       required: ["capsuleId", "action"],
     },
@@ -668,8 +670,10 @@ export const workCapsulesPack: ToolPack = {
     heartbeat_workroom: (params, userId, context) => receipted("heartbeat", (m) => m.heartbeatCapsuleTool)(params, userId, context),
     update_workroom_status: (params, userId, context) => HANDLERS().then((m) => m.updateWorkCapsuleStatusTool(params, userId, context)),
     release_workroom_scope: releaseScope,
-    drive_workroom_runtime: (params, userId, context) =>
-      import("@/lib/workroom-runtime/runtime-tools").then((m) => m.driveWorkroomRuntimeTool(params, userId, context)),
+    // BI-616132D0: verify-pr belongs to the PR repair launch's verification mode, not the runtime module.
+    drive_workroom_runtime: (params, userId, context) => params.action === "verify-pr"
+      ? import("@/lib/build/pr-ci-verify").then((m) => m.verifyPullRequestTool(params, userId, context))
+      : import("@/lib/workroom-runtime/runtime-tools").then((m) => m.driveWorkroomRuntimeTool(params, userId, context)),
     approve_runtime_permission: (params, userId, context) =>
       import("@/lib/workroom-runtime/runtime-tools").then((m) => m.approveRuntimePermissionTool(params, userId, context)),
     resume_workroom_queue: (params, userId, context) =>

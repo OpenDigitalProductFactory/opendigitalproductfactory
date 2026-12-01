@@ -72,7 +72,9 @@ export type RuntimeHandoff = { text: string; included: number; omitted: number; 
 
 export type RuntimeCommand =
   | { type: "session.open"; provider: RuntimeProvider; connectionId?: string; threadId: string; tokenId: string; cwd: string; actor: SupervisionActor;
-    addressedAs: string | null; generation: string; hostId: string; reattach: boolean; prompt: string | null; handoff?: RuntimeHandoff | null; at: string }
+    addressedAs: string | null; generation: string; hostId: string; reattach: boolean; prompt: string | null; handoff?: RuntimeHandoff | null; at: string;
+    /** BI-616132D0: "none" opens a verification session whose outward requests are declined, never held. */
+    writes?: "none" }
   | { type: "turn.request"; prompt: string; steer: boolean; supportsSteer: boolean }
   | { type: "room-message.deliver"; prompt: string; deliveredCursor: string; at: string; wake?: RoomMessageWakeWrite | null }
   | { type: "turn.interrupt" }
@@ -156,10 +158,15 @@ function decideEvent(s: StoredRuntimeSession, generation: string, event: Runtime
     }
     case "runtime-request": {
       const { request } = event;
-      const verdict = decideCodexRequest(request);
+      const verdict = decideCodexRequest(request, { writes: s.writes });
       if (verdict.verdict === "accept") {
         return { activities: [runtime("action", `Accepted: ${request.summary}`, { requestId: request.requestId, kind: request.kind, reason: verdict.reason })],
           effects: [{ kind: "answer-request", payload: { requestId: request.requestId, decision: "accept" } }], reply: {} };
+      }
+      if (s.writes === "none") {
+        // A verification session has no room decision that could widen it: decline, never hold.
+        return { activities: [runtime("action", `Declined: ${request.summary}`, { requestId: request.requestId, kind: request.kind, reason: `verification only: ${verdict.reason}` })],
+          effects: [{ kind: "answer-request", payload: { requestId: request.requestId, decision: "decline" } }], reply: {} };
       }
       // An earlier room decision may already cover it: the effect checks, then answers or holds it.
       return { activities: [], effects: [{ kind: "hold-request", payload: { request, reason: verdict.reason } }], reply: {} };
@@ -268,6 +275,7 @@ function decideOpen(s: StoredRuntimeSession | null, commandId: string, c: Extrac
     deliveredCursor: s?.provider === c.provider ? s.deliveredCursor ?? null : null,
     queuedInputs: first ? [{ commandId: `${commandId}:first-turn`, prompt: first }, ...kept] : kept,
     generation: c.generation, hostId: c.hostId, activeTurnId: null, inFlight: null,
+    ...(c.writes === "none" ? { writes: "none" as const } : {}),
   };
   const next = startNextQueued(opened);
   return {
