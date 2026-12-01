@@ -25,12 +25,17 @@ type CanonicalArtifactDb = Parameters<typeof resolveGithubToken>[0];
 
 type CurrentDesignDb = Pick<typeof prisma, "backlogItem" | "backlogItemActivity" | "workroom">
   & { $queryRaw?: typeof prisma.$queryRaw };
+type ArchivedPlanCoverage = {
+  receiptId: string;
+  artifactRef: Extract<InitiativeArtifactRef, { kind: "repo-blob-at-commit" }>;
+  digest: string;
+};
 type BoundDesign = {
   kind: "bound"; itemRowId: string; itemId: string; selection: string;
   baselineId: string; baselineDigest: string;
   artifactRef: Extract<InitiativeArtifactRef, { kind: "repo-blob-at-commit" }>;
   room: { capsuleId: string; repositoryFullName: string; baseSha: string; headSha: string; headBranch: string };
-  archivedBootstrap?: { headSha: string; approvalReceiptId: string };
+  archivedBootstrap?: { headSha: string; approvalReceiptId: string; planCoverage?: ArchivedPlanCoverage };
 };
 type CurrentDesignBinding = BoundDesign
   | { kind: "not-applicable"; mayInheritResearch?: true }
@@ -99,13 +104,23 @@ async function bindArchivedDesign(db: CurrentDesignDb, design: Omit<BoundDesign,
   const declaredPaths = declaredDesignPaths(design.selection);
   if (declaredPaths.some(path => !canonicalDesignPath(path))
     || (declaredPaths.length > 0 && !declaredPaths.includes(artifactRef.path))) return unavailable;
-  const rooms = await db.workroom.findMany({ where: { backlogItemId: { in: [itemRowId, itemId] } }, take: 2,
-    select: { capsuleId: true, repositoryFullName: true, baseSha: true, headSha: true, headBranch: true,
-      status: true, archivedAt: true } });
-  const room = rooms.length === 1 ? rooms[0] : null;
+  const subject = { backlogItemId: { in: [itemRowId, itemId] } };
+  const select = { capsuleId: true, repositoryFullName: true, baseSha: true, headSha: true, headBranch: true,
+    status: true, archivedAt: true } as const;
+  const history = await db.workroom.findMany({ where: subject, take: 2, select });
+  // Preserve the established single-room handoff. With other history, only an
+  // archived source at the exact approved revision can identify a predecessor.
+  // Filter before limiting so unrelated history cannot hide a competing archive.
+  const candidates = history.length < 2 ? history : await db.workroom.findMany({
+    where: { ...subject, repositoryFullName: artifactRef.repositoryFullName, headSha: artifactRef.commitSha,
+      OR: [{ status: "archived" }, { status: "complete", archivedAt: { not: null } }] },
+    take: 2, select,
+  });
+  const room = candidates.length === 1 ? candidates[0] : null;
   if (!room || (room.status !== "archived" && !(room.status === "complete" && room.archivedAt))
     || room.repositoryFullName !== artifactRef.repositoryFullName || !room.headBranch || room.headBranch === claimBranch
-    || !isFullSourceCommitSha(room.baseSha) || !isFullSourceCommitSha(room.headSha)) return unavailable;
+    || !isFullSourceCommitSha(room.baseSha) || !isFullSourceCommitSha(room.headSha)
+    || (history.length > 1 && room.headSha !== artifactRef.commitSha)) return unavailable;
   const [approval] = await db.backlogItemActivity.findMany({
     where: { backlogItemId: itemRowId, kind: "initiative_gate_receipt", gateKey: "spec_approval" },
     orderBy: [{ recordedAt: "desc" }, { id: "desc" }], take: 1,
@@ -120,8 +135,38 @@ async function bindArchivedDesign(db: CurrentDesignDb, design: Omit<BoundDesign,
     || ref.kind !== "repo-blob-at-commit" || ref.repositoryFullName !== artifactRef.repositoryFullName
     || ref.path !== artifactRef.path || ref.commitSha !== artifactRef.commitSha
     || ref.providerBlobId !== artifactRef.providerBlobId) return unavailable;
+  const planCoverage = history.length > 1 ? await bindArchivedPlanCoverage(db, design, room.headSha) : null;
+  if (history.length > 1 && !planCoverage) return unavailable;
   return { ...design, room: { capsuleId: room.capsuleId, repositoryFullName: room.repositoryFullName,
-    headBranch: room.headBranch, baseSha: room.baseSha, headSha: room.headSha }, archivedBootstrap: { headSha, approvalReceiptId } };
+    headBranch: room.headBranch, baseSha: room.baseSha, headSha: room.headSha },
+    archivedBootstrap: { headSha, approvalReceiptId, ...(planCoverage ? { planCoverage } : {}) } };
+}
+
+/** The newest coverage must prove the same archive, not merely the same scope.
+ * Readiness still evaluates coverage as a gate. Bind this exact source here so
+ * the normal observation guard re-reads and compares it under the item lock.
+ */
+async function bindArchivedPlanCoverage(db: CurrentDesignDb, design: Omit<BoundDesign, "room">,
+  archivedHead: string): Promise<ArchivedPlanCoverage | null> {
+  const [coverage] = await db.backlogItemActivity.findMany({
+    where: { backlogItemId: design.itemRowId, kind: "plan_backlog_coverage" },
+    orderBy: [{ recordedAt: "desc" }, { id: "desc" }], take: 1,
+    select: { id: true, payload: true },
+  });
+  if (!coverage?.payload || typeof coverage.payload !== "object" || Array.isArray(coverage.payload)) return null;
+  const plan = coverage.payload as Record<string, unknown>;
+  const ref = plan.planArtifactRef;
+  const digest = plan.planArtifactDigest;
+  if (plan.schemaVersion !== 2 || plan.scopeBaselineId !== design.baselineId
+    || plan.scopeBaselineArtifactDigest !== design.baselineDigest
+    || (plan.decision !== "atomic" && plan.decision !== "decomposed") || !Array.isArray(plan.deliverables)
+    || !isInitiativeArtifactRef(ref) || ref.kind !== "repo-blob-at-commit"
+    || ref.repositoryFullName !== design.artifactRef.repositoryFullName || ref.commitSha !== archivedHead
+    || !isFullSourceCommitSha(ref.providerBlobId) || ref.path !== plan.planPath
+    || !/^docs\/superpowers\/plans\/[A-Za-z0-9][A-Za-z0-9._/-]*\.md$/.test(ref.path)
+    || ref.path.split("/").some(part => part === "." || part === "..")
+    || typeof digest !== "string" || !/^sha256:[a-f0-9]{64}$/i.test(digest)) return null;
+  return { receiptId: coverage.id, artifactRef: ref, digest };
 }
 
 export async function readCurrentDesignArtifact(binding: BoundDesign, ports?: {

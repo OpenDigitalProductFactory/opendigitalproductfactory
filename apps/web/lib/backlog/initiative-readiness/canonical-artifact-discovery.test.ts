@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
 import { discoverCanonicalDesignArtifact, discoverCanonicalReviewArtifact, prepareCurrentDesignObservation, readCurrentDesignArtifact } from "./canonical-artifact-discovery";
 import { receipt } from "./entry-adapter.test-fixtures";
 import * as repository from "./repository-artifact";
+import { adoptWorktreeCapsule, claimBacklogItemWorkspace } from "@/lib/work-capsules/work-capsule-store";
 
 const BASE_SHA = "1111111111111111111111111111111111111111";
 const HEAD_SHA = "2222222222222222222222222222222222222222";
@@ -11,6 +12,7 @@ const BLOB_SHA = "9f2c1d4e6b8a0c2e4f6a8b0c2d4e6f8a0b2c4d6e";
 const OTHER_BLOB_SHA = "0a1b2c3d4e5f60718293a4b5c6d7e8f900112233";
 
 describe("current canonical design observation", () => {
+  afterEach(() => vi.restoreAllMocks());
   const snapshot = () => ({
     kind: "bound" as const, itemRowId: "item-row", itemId: "BI-X", selection: "docs/superpowers/specs/x.md",
     baselineId: "baseline-1", baselineDigest: "sha256:old",
@@ -121,7 +123,7 @@ describe("current canonical design observation", () => {
     const { store, baselineRow } = stored();
     const source = { ...snapshot().room, capsuleId: undefined, headBranch: "feat/implementation",
       baseSha: HEAD_SHA, headSha: HEAD_SHA };
-    const archived = { ...snapshot().room, status: "archived", archivedAt: new Date(1) };
+    const archived = { ...snapshot().room, status: "archived", archivedAt: new Date(1) as Date | null };
     const bytes = Buffer.from("Approved design bytes");
     const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
     const approval = receipt("r-approval", "spec-approval");
@@ -134,27 +136,172 @@ describe("current canonical design observation", () => {
     store.workroom.findMany.mockImplementation(async query => query.where.archivedAt === null ? [] : [archived]);
     const observe = (allowArchivedBootstrap = true) => prepareCurrentDesignObservation({ itemId: "BI-X", db: store as never,
       claimSource: source, allowArchivedBootstrap, ports: { lockBinding: vi.fn() } });
-    return { store, approval, scope, source, bytes, digest, observe };
+    return { store, approval, scope, source, archived, bytes, digest, observe };
   }
   it("verifies an approved archived design at the fresh implementation head without restoring the room", async () => {
     const f = archivedHandoff();
     const read = vi.spyOn(repository, "readRepositoryProviderBlob").mockResolvedValue({ ok: true, data: f.bytes,
       blobId: BLOB_SHA });
-    try {
-      const prepared = await f.observe();
-      expect(prepared.evidence).toMatchObject({ state: "verified", digest: f.digest });
-      expect(await prepared.admissionGuard(f.store as never)).toEqual(prepared.evidence);
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(read).toHaveBeenCalledWith({ repositoryFullName: "org/repo", commitSha: HEAD_SHA,
-        path: f.scope.payload.artifactRef.path, expectedBlobId: BLOB_SHA });
-    } finally { read.mockRestore(); }
+    const prepared = await f.observe();
+    expect(prepared.evidence).toMatchObject({ state: "verified", digest: f.digest });
+    expect(await prepared.admissionGuard(f.store as never)).toEqual(prepared.evidence);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith({ repositoryFullName: "org/repo", commitSha: HEAD_SHA,
+      path: f.scope.payload.artifactRef.path, expectedBlobId: BLOB_SHA });
+  });
+  function withArchivedHistory() {
+    const f = archivedHandoff();
+    f.scope.payload.artifactRef.commitSha = HEAD_SHA;
+    const successorBase = "3".repeat(40);
+    Object.assign(f.source, { baseSha: successorBase, headSha: successorBase });
+    const { archived } = f;
+    const tracker = { ...snapshot().room, capsuleId: "WC-TRACKER", headBranch: "fix/tracker",
+      headSha: OTHER_BLOB_SHA, status: "archived", archivedAt: null };
+    const unrelated = { ...archived, capsuleId: "WC-UNRELATED", headBranch: "fix/unrelated", headSha: BASE_SHA,
+      status: "complete" };
+    const history = [tracker, unrelated, archived];
+    const coverage = { id: "r-coverage", kind: "plan_backlog_coverage", recordedAt: new Date(2),
+      payload: { schemaVersion: 2, decision: "atomic", planPath: "docs/superpowers/plans/x.md", deliverables: [{ key: "successor" }],
+        scopeBaselineId: f.scope.payload.baselineId, scopeBaselineArtifactDigest: f.digest,
+        planArtifactDigest: "sha256:" + "a".repeat(64),
+        planArtifactRef: { kind: "repo-blob-at-commit", repositoryFullName: "org/repo", commitSha: HEAD_SHA,
+          path: "docs/superpowers/plans/x.md", providerBlobId: "d".repeat(40) } } };
+    const coverageRows = [coverage];
+    f.store.backlogItemActivity.findMany.mockImplementation(async ({ where, take, orderBy }) => {
+      if (where.kind === "plan_backlog_coverage") return [...coverageRows].sort((a, b) =>
+        (a.recordedAt.getTime() - b.recordedAt.getTime()) * (orderBy[0].recordedAt === "desc" ? -1 : 1)
+        || a.id.localeCompare(b.id) * (orderBy[1].id === "desc" ? -1 : 1)).slice(0, take);
+      return where.kind === "initiative_gate_receipt" ? [f.approval] : [f.scope];
+    });
+    f.store.workroom.findMany.mockImplementation(async ({ where, take }) => history.filter(room => {
+      if (where.archivedAt === null) return room.archivedAt === null && !where.status?.notIn?.includes(room.status)
+        && ["capsuleId", "repositoryFullName", "headBranch", "baseSha", "headSha"].every(key =>
+          where[key] === undefined || where[key] === room[key as keyof typeof room]);
+      return (where.headSha === undefined || room.headSha === where.headSha)
+        && (where.repositoryFullName === undefined || room.repositoryFullName === where.repositoryFullName)
+        && room.headBranch !== where.headBranch?.not
+        && (!where.OR || where.OR.some((clause: { status?: string; archivedAt?: { not: null } }) =>
+          (clause.status === undefined || room.status === clause.status)
+          && (clause.archivedAt?.not !== null || room.archivedAt !== null)));
+    }).slice(0, take));
+    return { ...f, history, archived, tracker, coverage, coverageRows };
+  }
+  const stubApprovedDesign = (f: ReturnType<typeof withArchivedHistory>) =>
+    vi.spyOn(repository, "readRepositoryProviderBlob").mockResolvedValue({ ok: true, data: f.bytes, blobId: BLOB_SHA });
+  it("selects the exact approved archive beyond the first two history rows", async () => {
+    const f = withArchivedHistory();
+    const read = stubApprovedDesign(f);
+    const prepared = await f.observe();
+    expect(prepared.evidence).toMatchObject({ state: "verified", digest: f.digest });
+    expect(await prepared.admissionGuard(f.store as never)).toEqual(prepared.evidence);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it.each(["baseline ID", "baseline digest", "repository", "commit"] as const)(
+    "refuses newer coverage with the wrong %s instead of using older valid coverage", async field => {
+      const f = withArchivedHistory();
+      const latest = { ...f.coverage, id: "r-new-coverage", recordedAt: new Date(3), payload: {
+        ...f.coverage.payload, planArtifactRef: { ...f.coverage.payload.planArtifactRef },
+      } };
+      if (field === "baseline ID") latest.payload.scopeBaselineId = "different-baseline";
+      if (field === "baseline digest") latest.payload.scopeBaselineArtifactDigest = "sha256:" + "e".repeat(64);
+      if (field === "repository") latest.payload.planArtifactRef.repositoryFullName = "other/repo";
+      if (field === "commit") latest.payload.planArtifactRef.commitSha = f.tracker.headSha;
+      f.coverageRows.push(latest);
+      const read = stubApprovedDesign(f);
+      expect((await f.observe()).evidence).toEqual({ state: "unavailable" });
+      expect(read).not.toHaveBeenCalled();
+    });
+  it("refuses a multi-history bootstrap without coverage", async () => {
+    const f = withArchivedHistory();
+    f.coverageRows.length = 0;
+    const read = stubApprovedDesign(f);
+    expect((await f.observe()).evidence).toEqual({ state: "unavailable" });
+    expect(read).not.toHaveBeenCalled();
+  });
+  it.each(["receipt", "blob", "digest"] as const)("binds the plan %s in the locked observation", async field => {
+    const f = withArchivedHistory();
+    const read = stubApprovedDesign(f);
+    const prepared = await f.observe();
+    expect(prepared.evidence.state).toBe("verified");
+    if (field === "receipt") f.coverage.id = "r-replacement";
+    if (field === "blob") f.coverage.payload.planArtifactRef.providerBlobId = "e".repeat(40);
+    if (field === "digest") f.coverage.payload.planArtifactDigest = "sha256:" + "e".repeat(64);
+    expect(await prepared.admissionGuard(f.store as never)).toEqual({ state: "unavailable" });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it.each(["no exact archive", "competing exact archives", "unarchived exact room",
+    "archived tracker at the approved head", "archived tracker at the approved head on the claim branch",
+    "only exact archive on the claim branch"])(
+    "holds multi-room history with %s without reading bytes", async scenario => {
+      const f = withArchivedHistory();
+      if (scenario.startsWith("archived tracker")) f.archived.status = "complete";
+      if (scenario === "no exact archive") f.archived.headSha = BASE_SHA;
+      else if (scenario === "competing exact archives") f.history.push({
+        ...f.archived, capsuleId: "WC-OTHER-ARCHIVE", headBranch: "fix/other-archive", status: "complete",
+      });
+      else if (scenario === "unarchived exact room") Object.assign(f.archived, { status: "complete", archivedAt: null });
+      else if (scenario === "only exact archive on the claim branch") f.archived.headBranch = f.source.headBranch;
+      else Object.assign(f.tracker, { headSha: HEAD_SHA,
+        headBranch: scenario.endsWith("on the claim branch") ? f.source.headBranch : f.tracker.headBranch });
+      const read = stubApprovedDesign(f);
+      expect((await f.observe()).evidence).toEqual({ state: "unavailable" });
+      expect(read).not.toHaveBeenCalled();
+    });
+  it("rechecks archived predecessor uniqueness inside admission without another provider read", async () => {
+    const f = withArchivedHistory();
+    const read = stubApprovedDesign(f);
+    const prepared = await f.observe();
+    expect(prepared.evidence.state).toBe("verified");
+    f.history.push({ ...f.archived, capsuleId: "WC-LATE-ARCHIVE", headBranch: "fix/late-archive" });
+    expect(await prepared.admissionGuard(f.store as never)).toEqual({ state: "unavailable" });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it("reclaims the admitted ordinary room at the same head and after its new head is synced", async () => {
+    const f = withArchivedHistory();
+    const actor = { userId: "owner", agentId: "assistant", principalId: "principal" };
+    const input = { ...f.source, backlogItemId: "BI-X", worktreePath: "/fixture/successor",
+      executorKind: "codex-desktop" as const, executorRef: "successor-session" };
+    const create = vi.fn(async ({ data }) => {
+      const row = { ...data, id: "successor-row", archivedAt: null };
+      f.history.push(row);
+      return row;
+    });
+    const update = vi.fn(async ({ data }) => Object.assign(f.history.at(-1)!, data));
+    const store = { ...f.store, backlogItem: { ...f.store.backlogItem, update: vi.fn() },
+      workroom: { ...f.store.workroom, create, update,
+        findFirst: vi.fn(async ({ where }) => f.history.find(row =>
+          row.repositoryFullName === where.repositoryFullName && row.headBranch === where.headBranch) ?? null) },
+      workroomActivity: { create: vi.fn() } };
+    const read = vi.fn().mockResolvedValue({ state: "verified", digest: f.digest });
+    const observe = (source = input) => prepareCurrentDesignObservation({ itemId: "BI-X", db: store as never,
+      claimSource: source, allowArchivedBootstrap: true, ports: { readCurrentArtifact: read, lockBinding: vi.fn() } });
+    const claim = (source = input) => claimBacklogItemWorkspace({ db: store as never, input: source, actor });
+    expect((await observe()).evidence.state).toBe("verified");
+    const first = await claim();
+    expect(first).toMatchObject({ claimed: true, conflict: null });
+    expect((await observe()).evidence.state).toBe("verified");
+    expect(read.mock.lastCall?.[0]).toMatchObject({ room: { capsuleId: first.capsuleId, headSha: input.headSha } });
+    expect(read.mock.lastCall?.[0]).not.toHaveProperty("archivedBootstrap");
+    expect(await claim()).toMatchObject({ capsuleId: first.capsuleId, claimed: true });
+    await expect(claimBacklogItemWorkspace({ db: store as never, input: { ...input, headBranch: "fix/competitor" },
+      actor: { ...actor, principalId: "other" } })).rejects.toMatchObject({ code: "backlog_item_already_claimed" });
+    const advanced = { ...input, headSha: "4".repeat(40) };
+    expect((await observe(advanced)).evidence).toEqual({ state: "unavailable" });
+    await adoptWorktreeCapsule({ db: store as never, input: { ...advanced, title: "Successor", objective: "Continue" }, actor });
+    expect(update.mock.calls[0]?.[0].data.headSha).toBe(advanced.headSha);
+    expect(await (await observe(advanced)).admissionGuard(store as never)).toEqual({ state: "verified", digest: f.digest });
+    expect(read.mock.lastCall?.[0]).toMatchObject({ room: { capsuleId: first.capsuleId, headSha: advanced.headSha } });
+    expect(read.mock.lastCall?.[0]).not.toHaveProperty("archivedBootstrap");
+    expect(await claim(advanced)).toMatchObject({ capsuleId: first.capsuleId, claimed: true });
+    expect(create).toHaveBeenCalledTimes(1);
   });
   it.each(["changed-blob", "changed-bytes", "unavailable-provider", "missing-approval", "foreign-repo",
-    "different-approval-artifact", "superseded-before-lock", "read-only-observation", "different-design-selection"])(
+    "different-approval-artifact", "superseded-before-lock", "read-only-observation", "different-design-selection", "archive on the claim branch"])(
     "refuses an archived handoff with %s", async scenario => {
       const f = archivedHandoff();
       if (scenario === "missing-approval") f.store.backlogItemActivity.findMany.mockResolvedValue([f.scope]);
       if (scenario === "foreign-repo") f.source.repositoryFullName = "different/repo";
+      if (scenario === "archive on the claim branch") f.archived.headBranch = f.source.headBranch;
       if (scenario === "different-approval-artifact") Object.assign(f.approval.payload, { artifactRef: {
         ...f.scope.payload.artifactRef, path: "docs/superpowers/specs/other.md",
       } });
@@ -165,14 +312,13 @@ describe("current canonical design observation", () => {
         ? { ok: false, code: "IMMUTABLE_SOURCE_UNAVAILABLE", error: "Provider unavailable" }
         : { ok: true, data: scenario === "changed-bytes" ? Buffer.from("Changed design") : f.bytes,
           blobId: scenario === "changed-blob" ? OTHER_BLOB_SHA : BLOB_SHA });
-      try {
-        const prepared = await f.observe(scenario !== "read-only-observation");
-        if (scenario === "superseded-before-lock") {
-          expect(prepared.evidence.state).toBe("verified");
-          f.scope.payload.approvalReceiptId = "r-new-approval";
-        }
-        expect(await prepared.admissionGuard(f.store as never)).toEqual({ state: "unavailable" });
-      } finally { read.mockRestore(); }
+      const prepared = await f.observe(scenario !== "read-only-observation");
+      if (scenario === "superseded-before-lock") {
+        expect(prepared.evidence.state).toBe("verified");
+        f.scope.payload.approvalReceiptId = "r-new-approval";
+      }
+      expect(await prepared.admissionGuard(f.store as never)).toEqual({ state: "unavailable" });
+      if (scenario === "archive on the claim branch") expect(read).not.toHaveBeenCalled();
     });
   it("does not turn inherited-only scope into a claim-owned amendment", async () => {
     const { store } = multipleRooms(); store.backlogItemActivity.findMany.mockResolvedValue([]);

@@ -97,6 +97,19 @@ describe("backlog Workroom ownership", () => {
     })).toThrow(BacklogItemAlreadyClaimedError);
   });
 
+  it("characterizes the ordinary conflict from a stalled PR tracker", () => {
+    const tracker = { ...liveSummary, capsuleId: "WC-TRACKER", headBranch: "fix/tracker",
+      leaseExpiresAt: "2026-08-30T00:00:00.000Z", liveness: "stalled" };
+    expect(() => assertBacklogWorkroomClaimAvailable({
+      backlogItemId: "BI-ONE",
+      liveWorkrooms: [tracker],
+      repositoryFullName: "org/repo",
+      headBranch: "fix/successor",
+      force: false,
+      overrideReason: null,
+    })).toThrow(BacklogItemAlreadyClaimedError);
+  });
+
   it("allows exact Workroom idempotency and reasoned override only", () => {
     const live = [liveSummary];
 
