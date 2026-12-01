@@ -10,7 +10,7 @@
 // review of PR #7296 showed a coding-agent session cannot be made no-write):
 // keep the repair launch's fence and run the verification as GitHub Actions,
 // not as an agent session. The run is the workflow on the default branch
-// (.github/workflows/pr-head-verification.yml), which checks out the exact
+// (.github/workflows/pull-request-head-verification.yml), which checks out the exact
 // head with a read-only token and reports which source policy guards fail on
 // the head but not on its base. No agent, thread, sandbox or room write
 // credential is involved, so there is nothing that could write.

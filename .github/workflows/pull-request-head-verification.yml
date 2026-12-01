@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-head-verification-${{ inputs.head_sha }}
+  group: pull-request-head-verification-${{ inputs.head_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -129,7 +129,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-head-verification-${{ inputs.head_sha }}
+          name: pull-request-head-verification-${{ inputs.head_sha }}
           path: |
             ${{ runner.temp }}/head.json
             ${{ runner.temp }}/base.json

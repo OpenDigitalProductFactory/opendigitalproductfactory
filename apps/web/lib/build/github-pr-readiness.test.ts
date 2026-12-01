@@ -374,7 +374,7 @@ describe("dispatchPrHeadVerificationWorkflow (BI-616132D0)", () => {
     const accepted = vi.fn().mockResolvedValue({ status: 204 });
     await expect(dispatchPrHeadVerificationWorkflow({ ...request, fetchImpl: accepted as never })).resolves.toBe("accepted");
     const [url, init] = accepted.mock.calls[0]!;
-    expect(url).toBe("https://api.github.com/repos/o/r/actions/workflows/pr-head-verification.yml/dispatches");
+    expect(url).toBe("https://api.github.com/repos/o/r/actions/workflows/pull-request-head-verification.yml/dispatches");
     expect(init).toMatchObject({ method: "POST" });
     expect(JSON.parse(init.body)).toEqual({ ref: "main", inputs: {
       head_sha: head, base_sha: request.baseSha, pr_number: "7262", workroom: "WC-1", request_id: request.requestId } });

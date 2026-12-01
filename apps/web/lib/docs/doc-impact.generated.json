@@ -306,11 +306,11 @@
     ".github/workflows/policy-guards-recheck.yml": [
       "docs/testing/pre-pr-gate.md"
     ],
-    ".github/workflows/pr-head-verification.yml": [
-      "docs/architecture/build-gate-runbook.md"
-    ],
     ".github/workflows/publish-image.yml": [
       "docs/strategy/2026-09-us-dependency-inventory-and-sovereign-channel.md"
+    ],
+    ".github/workflows/pull-request-head-verification.yml": [
+      "docs/architecture/build-gate-runbook.md"
     ],
     ".github/workflows/refresh-docs-staleness.yml": [
       "docs/maintenance/README.md"
@@ -3607,7 +3607,7 @@
       "scripts/worktree-janitor.mjs"
     ],
     "docs/architecture/build-gate-runbook.md": [
-      ".github/workflows/pr-head-verification.yml",
+      ".github/workflows/pull-request-head-verification.yml",
       ".github/workflows/stuck-auto-merge-alarm.yml",
       "apps/web/lib/build/build-orchestrator.ts",
       "apps/web/lib/build/build-pr-delivery-recheck.ts",

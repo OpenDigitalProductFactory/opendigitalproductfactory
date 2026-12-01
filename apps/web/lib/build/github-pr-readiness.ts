@@ -513,7 +513,7 @@ export async function rerunFailedWorkflowJobs(input: {
 }
 
 /** BI-616132D0: the no-write verification workflow, always taken from the default branch. */
-export const PR_HEAD_VERIFICATION_WORKFLOW = "pr-head-verification.yml";
+export const PR_HEAD_VERIFICATION_WORKFLOW = "pull-request-head-verification.yml";
 
 export type PrHeadVerificationDispatch = {
   owner: string;
