@@ -132,9 +132,9 @@ export async function dispatchWorkroomPrVerification(
   // The reservation is spent. Re-read the PR and custody independently; an
   // unknown or changed observation stops this attempt and can never reopen it.
   const after = await observe();
-  if (!after) return stop("unavailable", "pr-unavailable");
+  if (!after) return stop("unavailable", "pull-request-unavailable");
   if (after.headSha.toLowerCase() !== headSha || after.baseSha?.toLowerCase() !== baseSha) {
-    return stop("verification-stale-head", "pr-source-changed");
+    return stop("verification-stale-head", "pull-request-source-changed");
   }
   const current = await deps.readRoomIdentity(input.capsuleId).catch(() => null);
   if (!current || current.id !== room.id || !matchesRoom(current) || current.headSha?.toLowerCase() !== headSha
