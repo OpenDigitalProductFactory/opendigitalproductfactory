@@ -1,3 +1,7 @@
+---
+status: active
+---
+
 # Private case fixture implementation plan
 
 BI-CAP-D366B13D supplies the isolated case for BI-7903B3E2. The [design](../specs/2026-11-30-private-case-verification-fixture.md) defines OBJ-1 and AC-1 through AC-4.
