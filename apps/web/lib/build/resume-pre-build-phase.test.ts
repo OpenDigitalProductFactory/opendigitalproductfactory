@@ -14,6 +14,10 @@ const autoResolveDecomposeMock = vi.fn();
 const buildActivityFindManyMock = vi.fn();
 const backlogItemActivityFindFirstMock = vi.fn();
 const buildActivityCreateMock = vi.fn();
+const buildActivityFindFirstMock = vi.fn();
+const transactionMock = vi.fn();
+const claimFindFirstMock = vi.fn();
+const buildActivityDeleteMock = vi.fn();
 const decideRegenerationMock = vi.fn();
 vi.mock("@/lib/build/plan-traceability-regeneration", () => ({
   PLAN_TRACEABILITY_REGENERATION_TOOL: "plan-coverage:regenerated",
@@ -27,17 +31,26 @@ vi.mock("@dpf/db", () => ({
     buildActivity: {
       findMany: (...args: unknown[]) => buildActivityFindManyMock(...args),
       create: (...args: unknown[]) => buildActivityCreateMock(...args),
+      findFirst: (...args: unknown[]) => buildActivityFindFirstMock(...args),
+      delete: (...args: unknown[]) => buildActivityDeleteMock(...args),
     },
     backlogItemActivity: { findFirst: (...args: unknown[]) => backlogItemActivityFindFirstMock(...args) },
     // abandonStrandedPreBuild wraps its work in a $transaction; run the callback
     // immediately with a tx exposing the row re-check + mutation methods.
+    // BI-D95E97B1: the plan-traceability claim also runs in a transaction; its
+    // create routes to buildActivityCreateMock and its lookup to claimFindFirstMock.
     $transaction: (fn: (tx: unknown) => unknown) =>
-      fn({
+      transactionMock.getMockImplementation() ? transactionMock(fn) : fn({
+        $executeRaw: async () => 1,
         featureBuild: {
           findUnique: (...args: unknown[]) => txFindUniqueMock(...args),
           update: (...args: unknown[]) => txUpdateMock(...args),
         },
-        buildActivity: { create: (...args: unknown[]) => txActivityCreateMock(...args) },
+        buildActivity: {
+          create: (args: { data?: { tool?: string } }) => args?.data?.tool === "plan-coverage:regenerated"
+            ? buildActivityCreateMock(args) : txActivityCreateMock(args),
+          findFirst: (...args: unknown[]) => claimFindFirstMock(...args),
+        },
       }),
   },
 }));
@@ -162,7 +175,11 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     performPlanToBuildTransitionMock.mockReset().mockResolvedValue({ kind: "advanced" });
     attestIdeateResearchMock.mockReset().mockResolvedValue({ recorded: true, reason: "research receipt recorded" });
     buildActivityFindManyMock.mockReset().mockResolvedValue([]);
-    buildActivityCreateMock.mockReset().mockResolvedValue({});
+    buildActivityCreateMock.mockReset().mockResolvedValue({ id: "claim-1" });
+    buildActivityFindFirstMock.mockReset().mockResolvedValue({ id: "claim-1" });
+    transactionMock.mockReset();
+    claimFindFirstMock.mockReset().mockResolvedValue(null);
+    buildActivityDeleteMock.mockReset().mockResolvedValue({});
     decideRegenerationMock.mockReset().mockResolvedValue({ due: false, reason: "plan-lanes-not-owed" });
   });
 
@@ -177,9 +194,92 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     decideRegenerationMock.mockResolvedValue({ due: true });
     const out = await resumePreBuildPhase({ buildId: "FB-TRACE", phase: "plan", userId: "uT" });
     expect(decideRegenerationMock).toHaveBeenCalledWith({ buildId: "FB-TRACE", originatorRowId: "item-row", buildPlan: { tasks: [{ title: "t" }] } });
-    expect(buildActivityCreateMock).toHaveBeenCalledWith({ data: expect.objectContaining({ buildId: "FB-TRACE", tool: "plan-coverage:regenerated" }) });
+    expect(buildActivityCreateMock).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ buildId: "FB-TRACE", tool: "plan-coverage:regenerated" }) }));
     expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-TRACE", userId: "uT", forceRegenerate: true });
     expect(out).toMatchObject({ kind: "resumed", via: "dispatchPlanForApprovedBuild:traceability" });
+  });
+
+  it("releases the traceability claim only on a proven whole-operation hold (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({
+      designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
+      originatingBacklogItemId: "item-row",
+    });
+    performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
+    decideRegenerationMock.mockResolvedValue({ due: true });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-TRACE-HOLD", phase: "plan", userId: "uT" });
+    expect(buildActivityCreateMock).toHaveBeenCalledTimes(1);
+    expect(buildActivityDeleteMock).toHaveBeenCalledWith({ where: { id: "claim-1" } });
+    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("held before any provider call") });
+  });
+
+  it("keeps the claim on an uncertain or failed dispatch", async () => {
+    findUniqueMock.mockResolvedValue({
+      designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
+      originatingBacklogItemId: "item-row",
+    });
+    performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
+    decideRegenerationMock.mockResolvedValue({ due: true });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "dispatched-failure", error: "provider failed", durationMs: 1 });
+    await resumePreBuildPhase({ buildId: "FB-TRACE-FAIL", phase: "plan", userId: "uT" });
+    expect(buildActivityDeleteMock).not.toHaveBeenCalled();
+  });
+
+  it("lets exactly one of two overlapping resumes claim and dispatch", async () => {
+    findUniqueMock.mockResolvedValue({
+      designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
+      originatingBacklogItemId: "item-row",
+    });
+    performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
+    decideRegenerationMock.mockResolvedValue({ due: true });
+    // Model the per-build advisory lock: transactions on one build run one at a time.
+    const claims: string[] = [];
+    let lock = Promise.resolve();
+    transactionMock.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const run = lock.then(() => fn({
+        $executeRaw: vi.fn(async () => 1),
+        buildActivity: {
+          findFirst: vi.fn(async () => (claims.length ? { id: claims[0] } : null)),
+          create: vi.fn(async () => { await new Promise((r) => setTimeout(r, 5)); claims.push(`claim-${claims.length + 1}`); return { id: claims.at(-1) }; }),
+        },
+      }));
+      lock = run.then(() => undefined, () => undefined);
+      return run;
+    });
+    const [a, b] = await Promise.all([
+      resumePreBuildPhase({ buildId: "FB-TRACE-RACE", phase: "plan", userId: "uT" }),
+      resumePreBuildPhase({ buildId: "FB-TRACE-RACE", phase: "plan", userId: "uT" }),
+    ]);
+    expect(claims).toEqual(["claim-1"]);
+    expect(dispatchPlanMock).toHaveBeenCalledTimes(1);
+    expect([a, b]).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "skipped", reason: expect.stringContaining("another resume") })]));
+  });
+
+  it("surfaces a claim that could not be released instead of failing silently", async () => {
+    findUniqueMock.mockResolvedValue({
+      designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
+      originatingBacklogItemId: "item-row",
+    });
+    performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
+    decideRegenerationMock.mockResolvedValue({ due: true });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    buildActivityDeleteMock.mockRejectedValueOnce(new Error("synthetic write failure"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const out = await resumePreBuildPhase({ buildId: "FB-TRACE-STUCK", phase: "plan", userId: "uT" });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("could not be released") });
+  });
+
+  it("reports a held plan repair as held (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({ designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "fail" } });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-REPAIR-HOLD", phase: "plan", userId: "uR" });
+    expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-REPAIR-HOLD", userId: "uR", forceRegenerate: true });
+    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("held before any provider call") });
   });
 
   it("keeps the plan when regeneration cannot move the build", async () => {
@@ -271,6 +371,14 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-2", userId: "u2" });
     expect(executeToolMock).not.toHaveBeenCalled();
     expect(out).toMatchObject({ kind: "resumed", via: "dispatchPlanForApprovedBuild" });
+  });
+
+  it("reports a typed routing hold as held, not as progress (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({ designDoc: { x: 1 }, buildPlan: null });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-HOLD", phase: "plan", userId: "u2" });
+    expect(out).toMatchObject({ kind: "skipped", phase: "plan", reason: expect.stringContaining("held before any provider call") });
   });
 
   it("re-runs the canonical plan review when a plan already exists (refreshes a stale failed review)", async () => {

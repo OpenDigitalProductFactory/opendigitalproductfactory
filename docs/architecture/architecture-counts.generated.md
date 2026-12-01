@@ -11,5 +11,5 @@ this file; never retype them into prose, where they drift (Simplify & Strengthen
 | Prisma models | 650 | `packages/db/prisma/schema/` |
 | Prisma enums | 131 | `packages/db/prisma/schema/` |
 | Migrations | 672 | `packages/db/prisma/migrations/` |
-| Kernel principles | 117 | `docs/founder-kernel/wiki/principles/` |
+| Kernel principles | 118 | `docs/founder-kernel/wiki/principles/` |
 | App routes | 693 | `apps/web/lib/ea/route-manifest.json` |

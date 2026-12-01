@@ -42,7 +42,9 @@ type PlanDispatchOutcome =
   | { kind: "dispatched-success"; taskCount: number; durationMs: number }
   | { kind: "dispatched-failure"; error: string; durationMs: number }
   /** BI-5098ECEC: the host was busy; nothing is known about the plan and no repair round is spent. */
-  | { kind: "deferred-capacity"; reason: string; durationMs: number };
+  | { kind: "deferred-capacity"; reason: string; durationMs: number }
+  /** BI-D95E97B1: routing refused before any provider call (a typed hold), not a failed plan. */
+  | { kind: "routing-blocked"; reason: string; eligibility: import("@/lib/inference/routing-exclusion-buckets").RoutingEligibility; durationMs: number };
 
 /** A plan-review blocking issue fed back into a revision round (BI-99B06AD1). */
 export type PlanReviewIssue = { severity: string; description: string };
@@ -232,6 +234,15 @@ export async function generateNormalizedPlan(args: {
   /** FeatureBuild this generation belongs to — threaded into AdapterRunTelemetry
    *  so completeBuildPhaseRun can meter the plan phase (BI-0A6B8B38). */
   buildId?: string;
+  /** Reads the server-derived projection binding from the Build's canonical
+   *  Workroom before EVERY routed attempt (BI-D95E97B1). Lets the screen
+   *  tokenize protected values for a subscription route; plan output is never
+   *  restored. Absent, or resolving to undefined, leaves routing unchanged. */
+  resolveProjection?: () => Promise<import("@/lib/govern/data/rehydration-token-vault").RehydrationRouteBinding | undefined>;
+  /** Called once any routed attempt may have reached a provider (a response, or a
+   *  failure not proven pre-dispatch), so the caller never reports a later
+   *  pre-dispatch hold as if the whole operation had not dispatched. */
+  onDispatched?: () => void;
   log: (summary: string) => Promise<void>;
 }): Promise<{ plan: { fileStructure?: unknown[]; tasks?: unknown[] } } | { error: string }> {
   const { routeAndCall } = await import("@/lib/inference/routed-inference");
@@ -268,6 +279,7 @@ export async function generateNormalizedPlan(args: {
       attempt === 1
         ? "You are a senior software engineer creating a precise, actionable implementation plan. Respond with ONLY valid JSON."
         : "Your previous response was not valid JSON — it was likely truncated mid-array or wrapped in prose. Respond with ONLY the COMPLETE, valid JSON object (both the fileStructure and tasks arrays fully closed). No prose, no markdown fences.";
+    const projection = await args.resolveProjection?.();
     const response = await routeAndCall(
       [{ role: "user" as const, content: prompt }],
       systemPrompt,
@@ -277,6 +289,7 @@ export async function generateNormalizedPlan(args: {
         budgetClass: "quality_first",
         ...(args.modelTier ? { modelTier: args.modelTier } : {}),
         ...(args.buildId ? { buildId: args.buildId } : {}),
+        ...(projection ? { responseRehydration: projection } : {}),
         // Empty on the first attempt; carries the endpoints that already failed
         // to produce parseable JSON on later ones. If every endpoint is denied,
         // routing falls back rather than refusing — the platform must stay
@@ -284,6 +297,7 @@ export async function generateNormalizedPlan(args: {
         ...(denial ? { deniedProviders: denial } : {}),
       },
     );
+    args.onDispatched?.();
     planObj = parsePlanJson(response.content);
     if (!planObj) {
       await args.log(
@@ -366,6 +380,10 @@ async function dispatchPlanForApprovedBuildInner(params: {
 
   const log = (summary: string) =>
     logBuildActivity(buildId, "plan_dispatch", summary);
+  // BI-D95E97B1: once any generation reached a provider, a later pre-dispatch
+  // hold is not a whole-operation non-dispatch.
+  let providerReached = false;
+  const onDispatched = () => { providerReached = true; };
 
   try {
     // 1. Fetch build state.
@@ -479,6 +497,13 @@ async function dispatchPlanForApprovedBuildInner(params: {
       // Non-fatal — proceed without path verification
     }
 
+    // BI-D95E97B1: the Build's own Workroom record, with its canonical
+    // sensitivity ceiling, is the only source of a projection binding. Read
+    // fresh before every generation; a non-public, archived, ownerless or
+    // unreadable room adds none.
+    const { buildWorkroomProjection } = await import("@/lib/inference/server-bound-projection");
+    const resolveProjection = () => buildWorkroomProjection({ id: build.id, buildId });
+
     await log("Dispatching plan generation via portal inference");
 
     // 3-7. Generate the initial plan (helper handles parse-retry + validate + normalize).
@@ -491,6 +516,8 @@ async function dispatchPlanForApprovedBuildInner(params: {
       verifiedPaths,
       modelTier: planModelTier,
       sensitivity: planRouteSensitivity,
+      resolveProjection,
+      onDispatched,
       log,
     });
     if ("error" in gen) {
@@ -537,6 +564,8 @@ async function dispatchPlanForApprovedBuildInner(params: {
         priorReviewIssues: review.issues,
         modelTier: planModelTier,
         sensitivity: planRouteSensitivity,
+        resolveProjection,
+        onDispatched,
         log,
       });
       if ("error" in revised) {
@@ -623,6 +652,16 @@ async function dispatchPlanForApprovedBuildInner(params: {
       return { kind: "deferred-capacity", reason: deferral.message, durationMs: Date.now() - t0 };
     }
     const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
+    const { NoEligibleEndpointsError } = await import("@/lib/routing/inference-error");
+    if (!providerReached && err instanceof NoEligibleEndpointsError && err.providerDispatch === "not-started") {
+      const { readRoutingEligibility } = await import("@/lib/inference/routing-exclusion-buckets");
+      const eligibility = readRoutingEligibility(err.eligibility);
+      if (eligibility) {
+        // BI-D95E97B1: a proven pre-dispatch refusal is a held route; it spends no repair round.
+        try { await log(`Plan dispatch held before any provider call: ${msg}`); } catch (_) { /**/ }
+        return { kind: "routing-blocked", reason: msg, eligibility, durationMs: Date.now() - t0 };
+      }
+    }
     try { await log(`Plan dispatch failed: ${msg}`); } catch (_) { /**/ }
     return { kind: "dispatched-failure", error: msg, durationMs: Date.now() - t0 };
   }

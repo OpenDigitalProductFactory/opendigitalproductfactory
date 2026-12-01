@@ -1,6 +1,8 @@
 import type { InferenceDataScreenReceipt } from "@/lib/inference/data-screening/types";
 import { isDecisionVersionSnapshotStillFresh } from "@/lib/govern/data/policy-enforcement";
 import { isLocalProviderId } from "./provider-locality";
+import { isTokenizedProjectionAdapterAllowed, isTokenizedProjectionRouteEligible, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
+import { NoEligibleEndpointsError } from "./inference-error";
 import type { SensitivityLevel } from "./types";
 
 type GuardedDecision = {
@@ -14,6 +16,8 @@ type GuardedCandidate = {
   providerId: string;
   excluded: boolean;
   excludedReason?: string;
+  executionChannel?: string;
+  accountAuthMethod?: string;
 };
 
 export class UnsafeInferenceDispatchError extends Error {
@@ -107,6 +111,9 @@ export function isEligibleForScreenedDispatch(
     return false;
   }
 
+  // A tokenized projection may not reach a metered route on any attempt,
+  // including a fallback the ranker kept (BI-D95E97B1).
+  if (receipt.transformation === "tokenized" && !isTokenizedProjectionRouteEligible(candidate)) return false;
   return receipt.routeEffect !== "local-only" || isLocalProviderId(candidate.providerId);
 }
 
@@ -154,4 +161,46 @@ function sameDecisionVersions(
       isDecisionVersionSnapshotStillFresh(version, current)
     );
   });
+}
+
+/**
+ * BI-D95E97B1: the execution plan an attempt will actually use decides the
+ * transport. A tokenized projection never rides an HTTP adapter, even when a
+ * recipe or fallback plan would choose one for a subscription account.
+ */
+export function tokenizedAttemptRefusal(
+  decision: GuardedDecision,
+  providerId: string,
+  executionAdapter: string | { kind: string; authMode: string } | undefined,
+): string | null {
+  return decision.inferenceDataScreenReceipt?.transformation === "tokenized"
+    && !isTokenizedProjectionAdapterAllowed(providerId, executionAdapter)
+    ? TOKENIZED_PROJECTION_ROUTE_EXCLUSION : null;
+}
+
+/**
+ * BI-D95E97B1: when every chain entry was refused by the projection transport
+ * check, no provider call started; report the typed hold, not a provider failure.
+ */
+/** Attempt code recorded only by the pre-attempt transport guard; no provider error uses it. */
+export const PROJECTION_ROUTE_REFUSAL = "projection-route-refused-before-attempt";
+
+export function throwIfOnlyProjectionRefusals(
+  decision: GuardedDecision & { taskType: string },
+  attempts: ReadonlyArray<{ endpointId: string; error: string; code?: string }>,
+  chainLength: number,
+): void {
+  // Each guard refusal `continue`s before any adapter call and records exactly
+  // one attempt; any adapter invocation records a provider code instead.
+  if (chainLength === 0 || attempts.length !== chainLength
+    || !attempts.every((attempt) => attempt.code === PROJECTION_ROUTE_REFUSAL)) return;
+  // Bounded, content-free eligibility; every reader validates it again (readRoutingEligibility).
+  const screenReason = decision.inferenceDataScreenReceipt?.maskAttemptReason;
+  const error = new NoEligibleEndpointsError(decision.taskType, TOKENIZED_PROJECTION_ROUTE_EXCLUSION, chainLength, undefined, undefined, {
+    sensitivity: decision.sensitivity, residencyPolicy: "unknown", excludedCount: chainLength,
+    exclusions: [{ bucket: "projection-route", count: chainLength }], ...(screenReason ? { screenReason } : {}),
+  });
+  error.providerDispatch = "not-started";
+  error.chainDispatchFree = true;
+  throw error;
 }

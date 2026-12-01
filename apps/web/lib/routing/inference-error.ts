@@ -14,17 +14,21 @@ import {
 /** Content-free constraint families shared by routing failures and their projections. */
 export type RoutingExclusionBucket = "account-model-eligibility" | "connection-excluded"
   | "sensitivity-clearance" | "quality-floor" | "capability-floor" | "context-window"
-  | "output-capacity" | "residency" | "endpoint-status" | "model-class" | "other";
+  | "output-capacity" | "residency" | "projection-route" | "endpoint-status" | "model-class" | "other";
 export type RoutingEligibility = {
   sensitivity: string;
   residencyPolicy: string;
   excludedCount: number;
   exclusions: Array<{ bucket: RoutingExclusionBucket; count: number }>;
+  /** Bounded screen outcome explaining a local-only hold; never payload content (BI-D95E97B1). */
+  screenReason?: string;
 };
 
 /** A routing refusal is not proof of zero dispatch until the outer call attests it. */
 export class NoEligibleEndpointsError extends Error {
   providerDispatch: "not-started" | "unknown" = "unknown";
+  /** The fallback chain refused every entry before any provider call (BI-D95E97B1). */
+  chainDispatchFree?: true;
   constructor(
     public readonly taskType: string,
     public readonly reason: string,

@@ -18,6 +18,8 @@
 
 import type { RepositoryVisibility } from "@/lib/forge/managed-repository-access";
 import type { InferencePayloadSensitivity, SourceCodeProvenance } from "@/lib/inference/data-screening/types";
+import type { RehydrationRouteBinding } from "@/lib/govern/data/rehydration-token-vault";
+import { workroomProjectionBinding, type ProjectionRoomRecord } from "@/lib/inference/server-bound-projection";
 
 export type SemanticReviewRouteSensitivity = "development" | "internal" | "confidential" | "restricted";
 
@@ -34,7 +36,7 @@ export function semanticReviewRouteSensitivity(
   }
 }
 
-type RoomRow = { scopeClaims: unknown; backlogItemId: string | null; repositoryFullName: string | null };
+type RoomRow = { scopeClaims: unknown; backlogItemId: string | null; repositoryFullName: string | null } & ProjectionRoomRecord;
 export type SemanticReviewRoomDeps = {
   readRoom?: (capsuleId: string) => Promise<RoomRow | null>;
   ceiling?: (room: RoomRow) => Promise<string>;
@@ -66,6 +68,12 @@ export type SemanticReviewRoute = {
   sensitivity: SemanticReviewRouteSensitivity;
   workroomPayloadCeiling: InferencePayloadSensitivity;
   sourceCodeProvenance?: SourceCodeProvenance;
+  /**
+   * Server-derived binding that lets the screen tokenize protected values in
+   * the review request (BI-D95E97B1). Present only for a readable, unarchived,
+   * owned room with a public ceiling; never derived from request text.
+   */
+  projection?: RehydrationRouteBinding;
 };
 
 /** Internal review scaffolding is allowed even in a public room, but private evidence cannot promote its review. */
@@ -99,10 +107,12 @@ export async function resolveSemanticReviewRoute(
     // credentialed visibility lookup is unavailable. A private room or a
     // repository explicitly reported private never takes this branch.
     const visibility = published ? "public" : metadataVisibility;
+    const projection = workroomProjectionBinding({ ...room, capsuleId: room.capsuleId ?? capsuleId });
     return {
       sensitivity: semanticReviewRouteSensitivity(ceiling, visibility),
       workroomPayloadCeiling: "internal",
       sourceCodeProvenance: { repository, visibility, ...(published ? { publishedText: [serverRead.artifact] } : {}) },
+      ...(projection ? { projection } : {}),
     };
   } catch {
     return INTERNAL_SEMANTIC_REVIEW_ROUTE;
@@ -196,7 +206,8 @@ export async function repositoryVisibility(
 // Imported lazily so importing the dispatcher does not construct the database client.
 async function readRoom(capsuleId: string): Promise<RoomRow | null> {
   const { prisma } = await import("@dpf/db");
-  return prisma.workroom.findUnique({ where: { capsuleId }, select: { scopeClaims: true, backlogItemId: true, repositoryFullName: true } });
+  return prisma.workroom.findUnique({ where: { capsuleId }, select: { scopeClaims: true, backlogItemId: true, repositoryFullName: true,
+    capsuleId: true, archivedAt: true, requestedByPrincipalId: true, createdByPrincipalId: true } });
 }
 
 async function roomCeiling(room: RoomRow): Promise<string> {
