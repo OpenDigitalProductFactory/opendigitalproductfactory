@@ -75,6 +75,33 @@ describe("closed S5 policy version", () => {
   });
 });
 
+describe("closed E2 policy version", () => {
+  const exact = { ...policy, schemaVersion: 3, subjectItemId: "BI-A3D63948", maxAssessments: 1,
+    operatorEvidenceActivityIds: ["cmx2m70b905x60epkmqayfpqz"],
+    requirements: [{ gate: "spec-approval", maxAssessments: 1,
+      originalRequestDigest: "80aa6de75a96d506ce9929be59a5cd3fdb0582cccf3338af49baa34cfef6b46b" }],
+  };
+  const doc = (value: unknown) => document(value).replace("policy-v1", "policy-v3");
+  it("accepts the exact E2 policy in the immutable decoder and transactional validator", () => {
+    expect(parseReassessmentPolicy(doc(exact))).toEqual(exact);
+    expect(validReassessmentPolicyShape(exact)).toBe(true);
+  });
+  it.each([
+    { ...exact, subjectItemId: "BI-348CC53B" },
+    { ...exact, requirements: [{ ...exact.requirements[0], gate: "design-spec" }] },
+    { ...exact, requirements: [{ ...exact.requirements[0], originalRequestDigest: digest }] },
+    { ...exact, maxAssessments: 2 },
+    { ...exact, originalReplay: true },
+  ])("rejects substituted E2 authority", value => {
+    expect(parseReassessmentPolicy(doc(value))).toBeNull();
+    expect(validReassessmentPolicyShape(value)).toBe(false);
+  });
+  it("rejects mixed recognized versions and duplicate keys", () => {
+    expect(parseReassessmentPolicy(document(policy) + doc(exact))).toBeNull();
+    expect(parseReassessmentPolicy(doc(exact).replace('"schemaVersion":3', '"schemaVersion":2,"schemaVersion":3'))).toBeNull();
+  });
+});
+
 describe("server-issued present relation decoder", () => {
   it("retains the original and immutable approval identity", () => {
     expect(parsePresentReassessmentRelation(relation)).toEqual(relation);
