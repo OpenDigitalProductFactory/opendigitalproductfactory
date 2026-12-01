@@ -511,3 +511,55 @@ export async function rerunFailedWorkflowJobs(input: {
   if (response.status === 403 || response.status === 409 || response.status === 422) return "not-rerunnable";
   throw new Error(`GitHub rerun-failed-jobs HTTP ${response.status}`);
 }
+
+/** BI-616132D0: the no-write verification workflow, always taken from the default branch. */
+export const PR_HEAD_VERIFICATION_WORKFLOW = "pr-head-verification.yml";
+
+export type PrHeadVerificationDispatch = {
+  owner: string;
+  repo: string;
+  token: string;
+  /** Exact PR head the workflow checks out; it never runs the PR's own workflow files. */
+  headSha: string;
+  baseSha: string;
+  prNumber: number;
+  capsuleId: string;
+  /** Deterministic, carried into the run name so the run can be found and read back. */
+  requestId: string;
+  fetchImpl?: typeof fetch;
+};
+
+/**
+ * Dispatch the read-only verification workflow for one exact head. `accepted`
+ * means GitHub took the request; `refused` means it said no. Anything else
+ * throws: an uncertain dispatch is never retried by the caller.
+ */
+export async function dispatchPrHeadVerificationWorkflow(input: PrHeadVerificationDispatch): Promise<"accepted" | "refused"> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/actions/workflows/${PR_HEAD_VERIFICATION_WORKFLOW}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${input.token}`,
+        "Content-Type": "application/json",
+        "User-Agent": "dpf-github-pr-readiness",
+        "X-GitHub-Api-Version": GITHUB_API_VERSION,
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          head_sha: input.headSha,
+          base_sha: input.baseSha,
+          pr_number: String(input.prNumber),
+          workroom: input.capsuleId,
+          request_id: input.requestId,
+        },
+      }),
+    },
+  );
+  if (response.status === 204 || response.status === 200) return "accepted";
+  if (response.status === 403 || response.status === 404 || response.status === 422) return "refused";
+  throw new Error(`GitHub workflow dispatch HTTP ${response.status}`);
+}

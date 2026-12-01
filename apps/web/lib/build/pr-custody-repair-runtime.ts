@@ -169,7 +169,8 @@ export async function readRepairStartupProof(
           { commandKey: { startsWith: "turn:" } },
           { commandKey: { startsWith: "repair-dispatch:" } },
         ] },
-        { kind: "repair-dispatch-reserved", commandKey: headSha },
+        // A verification reservation (BI-616132D0) dispatches CI, not this runtime: it is not intervening runtime work.
+        { kind: "repair-dispatch-reserved", commandKey: headSha, NOT: { commandScopeKey: repairReservationKey(roomId, headSha, "verify").commandScopeKey } },
       ],
     },
     select: { id: true },
@@ -257,7 +258,8 @@ export function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefine
           || room.headSha !== headSha || room.updatedAt.getTime() !== expectedUpdatedAt.getTime()
           || !isEligiblePrCustodyRoom(room)) return "authority-changed";
         const runtimeStatus = readStoredRuntimeSession(room.workspaceState)?.status;
-        if (!reuseLive && runtimeStatus === "supervised") return false;
+        // A verification dispatches CI and opens no runtime session, so runtime state neither grants nor blocks it.
+        if (phase !== "verify" && !reuseLive && runtimeStatus === "supervised") return false;
         if (!room.pullRequestUrl || !room.pullRequestNumber) return false;
         const progress = await readRepairReservationProgress(tx, {
           roomId, headSha, phase, prNumber: room.pullRequestNumber, prUrl: room.pullRequestUrl,

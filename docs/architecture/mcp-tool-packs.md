@@ -183,10 +183,11 @@ on a driver without steering reports `capability-unavailable` and queues the
 input as the next turn.
 
 Its `verify-pr` action (BI-616132D0) takes the pull request's full `headSha`. It
-starts at most one no-write verification of a PR-custody room's exact head, as the
-authenticated caller. It is consequential like `start`. The decision belongs to
-the repair launch's verification mode (`apps/web/lib/build/pr-ci-verify.ts`; see
-the [build gate runbook](build-gate-runbook.md)), not to the handler.
+requests at most one no-write CI verification of a PR-custody room's exact head, as
+the authenticated caller. The work-capsules pack routes it to the repair launch's
+verification mode (`apps/web/lib/build/pr-ci-verify.ts`; see the
+[build gate runbook](build-gate-runbook.md)), so the runtime module never handles it.
+It is consequential like `start`.
 
 `claim_backlog_item_for_work` and `adopt_worktree` accept `baseSha`/`headSha` as a
 full SHA or a prefix of 7 or more hex characters (BI-DF34D948). The handlers expand a

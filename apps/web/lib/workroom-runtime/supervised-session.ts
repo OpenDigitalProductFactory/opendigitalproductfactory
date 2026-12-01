@@ -55,8 +55,6 @@ export type StoredRuntimeSession = {
    * puts the input back at the head of the queue instead of losing it.
    */
   inFlight?: QueuedInput | null;
-  /** BI-616132D0: a verification session. Outward requests are declined, never held; a re-attach keeps it. */
-  writes?: "none";
 };
 
 /** One turn's input; a room message carries the cursor the session reaches once the turn starts. */
@@ -115,7 +113,6 @@ export function readStoredRuntimeSession(workspaceState: unknown): StoredRuntime
     queuedInputs: readQueuedInputs(record["queuedInputs"]),
     activeTurnId: str("activeTurnId") ?? null,
     inFlight: readQueuedInputs([record["inFlight"]])[0] ?? null,
-    ...(record["writes"] === "none" ? { writes: "none" as const } : {}),
   };
 }
 
