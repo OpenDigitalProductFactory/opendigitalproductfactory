@@ -42,6 +42,18 @@ describe("organization join actions — session boundary", () => {
 });
 
 describe("issueOrganizationJoinFileAction", () => {
+  it("shows the member's authority hint and directs the operator to the portal, not the CA port", async () => {
+    const detail = "this installation joined the organization at https://192.0.2.10:9000/ — issue the join file there";
+    mockIssue.mockResolvedValueOnce({ issued: false, reason: "not-the-authority", detail });
+    const result = await issueOrganizationJoinFileAction({ intendedPeer: "192.0.2.20", environmentClass: "development" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "not_ready",
+      message: expect.stringMatching(/192\.0\.2\.10:9000.*open Connections on that machine's DPF portal/i),
+    });
+    expect(mockRevalidate).not.toHaveBeenCalled();
+  });
+
   it("mints through the portal with the request host as this authority's own address and returns the file once", async () => {
     const result = await issueOrganizationJoinFileAction({ intendedPeer: " 192.168.0.200 ", environmentClass: "development" });
     expect(result).toEqual({ ok: true, data: { fileName: "organization-join-192.168.0.200-abcd1234.dpfjoin", content: "DPF_ORGANIZATION_JOIN_V2\n", intendedPeer: "192.168.0.200", expiresAt: EXPIRES } });
