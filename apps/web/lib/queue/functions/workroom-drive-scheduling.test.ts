@@ -33,7 +33,7 @@ describe("dispatch identity across sequential stages", () => {
     const tx = {
       workroom: {
         updateMany: vi.fn(async () => ({ count: 1 })),
-        findUnique: vi.fn(async () => ({ workspaceState, objective: "Review evidence", capsuleId: "WC-TEST",
+        findUnique: vi.fn(async () => ({ workspaceState, scopeClaims: [] as unknown, objective: "Review evidence", capsuleId: "WC-TEST",
           backlogItemId: "BI-TEST", ...source, baseSha: "a".repeat(40), leaseHolderPrincipalId: "principal" })),
         update: vi.fn(async ({ data }) => { workspaceState = data.workspaceState; }),
       },
@@ -59,6 +59,24 @@ describe("dispatch identity across sequential stages", () => {
       readWorkspaceState: () => workspaceState,
       enqueue: (change: Partial<typeof input> = {}) => scheduleWorkroomAgentTask(db, { ...input, ...change }, () => now) };
   }
+
+  it("fences stale acceptance plans but allows the replacement on the next retry", async () => {
+    const h = harness();
+    const stage = { shapeKey: "acceptance-verification", shapeVersion: "1.1.0", stageKey: "verify", tools: [] };
+    const dispatchScope = h.input.dispatchScope!;
+    const read = h.tx.workroom.findUnique.getMockImplementation()!;
+    let verifier = h.input.agentId;
+    h.tx.workroom.findUnique.mockImplementation(async () => ({ ...await read(),
+      scopeClaims: [{ workShapeRoleBindings: { "acceptance-verifier": `agent:${verifier}` } }],
+    }));
+    expect(await h.enqueue({ stage })).toBe(true);
+    verifier = "replacement";
+    expect(await h.enqueue({ stage })).toBe(false);
+    expect(h.tasks.get(h.input.taskId)?.agentId).toBe(h.input.agentId);
+    expect(await h.enqueue({ stage, agentId: verifier, dispatchScope: { ...dispatchScope, iteration: 1 } })).toBe(true);
+    expect(h.tasks.get(h.input.taskId)?.agentId).toBe(verifier);
+    expect(h.tx.workroomActivity.create).toHaveBeenCalledTimes(2);
+  });
 
   function continuationComposition(shape = SEQUENTIAL_TWIN) {
     const h = harness();
