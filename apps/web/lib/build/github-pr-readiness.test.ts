@@ -368,7 +368,7 @@ describe("rerunFailedWorkflowJobs", () => {
 describe("dispatchPrHeadVerificationWorkflow (BI-616132D0)", () => {
   const head = "110ff5dc91cfa0ce79e7dc0a9ce6651e4be0df24";
   const request = { owner: "o", repo: "r", token: "t", headSha: head, baseSha: "395eaab5b99c81a360c91ef6f10f191d08124211",
-    prNumber: 7262, capsuleId: "WC-1", requestId: `verify:WC-1:${head}` };
+    prNumber: 7262, admission: "opaque-test-admission", requestId: "ab13a1da-c7e4-4ca2-9803-a20be3344368", expiresAt: Date.now() + 60_000 };
 
   it("dispatches the default-branch workflow for the exact head and maps GitHub's answer", async () => {
     const accepted = vi.fn().mockResolvedValue({ status: 204 });
@@ -377,11 +377,17 @@ describe("dispatchPrHeadVerificationWorkflow (BI-616132D0)", () => {
     expect(url).toBe("https://api.github.com/repos/o/r/actions/workflows/pull-request-head-verification.yml/dispatches");
     expect(init).toMatchObject({ method: "POST" });
     expect(JSON.parse(init.body)).toEqual({ ref: "main", inputs: {
-      head_sha: head, base_sha: request.baseSha, pr_number: "7262", workroom: "WC-1", request_id: request.requestId } });
+      head_sha: head, base_sha: request.baseSha, pr_number: "7262", admission: request.admission, request_id: request.requestId } });
     for (const status of [403, 404, 422]) {
       await expect(dispatchPrHeadVerificationWorkflow({ ...request, fetchImpl: vi.fn().mockResolvedValue({ status }) as never })).resolves.toBe("refused");
     }
     await expect(dispatchPrHeadVerificationWorkflow({ ...request, fetchImpl: vi.fn().mockResolvedValue({ status: 502 }) as never }))
       .rejects.toThrow("HTTP 502");
+  });
+
+  it("refuses an expired authorization at transport without sending a request", async () => {
+    const fetchImpl = vi.fn();
+    await expect(dispatchPrHeadVerificationWorkflow({ ...request, expiresAt: Date.now() - 1, fetchImpl })).resolves.toBe("expired");
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

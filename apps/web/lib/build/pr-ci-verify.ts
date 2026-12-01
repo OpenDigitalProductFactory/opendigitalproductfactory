@@ -1,41 +1,18 @@
-// apps/web/lib/build/pr-ci-verify.ts
-//
-// BI-616132D0: the verification mode of the PR CI repair launch. On
-// 2026-12-01 dependency PRs #7262 and #7282 sat red because the only governed
-// route was the repair dispatcher, which edits and pushes. This mode lets one
-// authenticated grantor diagnose one exact PR head exactly once, without that
-// runner's write path.
-//
-// WWMD DI-57A73554094D (superseding DI-623EEACF1986 after the independent
-// review of PR #7296 showed a coding-agent session cannot be made no-write):
-// keep the repair launch's fence and run the verification as GitHub Actions,
-// not as an agent session. The run is the workflow on the default branch
-// (.github/workflows/pull-request-head-verification.yml), which checks out the exact
-// head with a read-only token and reports which source policy guards fail on
-// the head but not on its base. No agent, thread, sandbox or room write
-// credential is involved, so there is nothing that could write.
-//
-// The fence reuses the repair launch's custody room identity, its room-locked
-// reservation (phase "verify", keyed by the head) and its evidence receipts:
-//   - path custody never starts it: only an authenticated grantor does, the
-//     custody owner or the room's sole admitted coordinator, whose standing
-//     must still resolve to the same active person, before the reservation
-//     and again after it, just before the dispatch;
-//   - the head must be the room's recorded head AND the head GitHub reports
-//     for the open pull request now; the room's authorization snapshot must
-//     be unchanged;
-//   - one reservation per head: a dispatched, refused or uncertain request is
-//     recorded once and never retried.
+// One governed, no-write dependency check on the exact PR head. The
+// protected-main workflow admits only signed, short-lived DPF reservations.
+import { randomUUID } from "node:crypto";
 import type { WorkCapsuleActor } from "@/lib/work-capsules/work-capsule-store-types";
 import type { ToolResult } from "@/lib/mcp-tool-types";
 
-import { isEligiblePrCustodyRoom, readPrCustodyRecord } from "./pr-custody-contract";
+import { isEligiblePrCustodyRoom, readPrCustodyRecord, repairDispatchDeadline } from "./pr-custody-contract";
 import { productionWorkroomRepairDeps, TERMINAL_ROOM_STATUSES, type WorkroomPrCiRepairDeps } from "./pr-custody-repair-runtime";
+
+import { prepareVerificationIssuer, type VerificationIssuer } from "./pr-verification-issuer";
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 export type PrVerificationDispatchResult =
-  | "dispatched"
+  | { outcome: "dispatched"; requestId: string }
   | "verification-not-granted"
   | "verification-stale-head"
   | "verification-authority-changed"
@@ -43,6 +20,7 @@ export type PrVerificationDispatchResult =
   | "verification-already-used"
   | "verification-in-flight"
   | "verification-uncertain"
+  | "verification-expired"
   | "unavailable";
 
 export type WorkroomPrVerificationInput = {
@@ -75,12 +53,9 @@ export type PrVerificationDeps =
     /** True when this room already recorded a dispatched verification of this head. */
     readDispatchReceipt(roomId: string, headSha: string): Promise<boolean>;
     observePullRequest(): Promise<PrVerificationObservation | null>;
-    dispatchWorkflow(input: { headSha: string; baseSha: string; prNumber: number; capsuleId: string; requestId: string }): Promise<"accepted" | "refused">;
+    prepareDispatch(repository: string): Promise<VerificationIssuer | null>;
+    now?(): Date;
   };
-
-export function verificationRequestId(capsuleId: string, headSha: string): string {
-  return `verify:${capsuleId}:${headSha.toLowerCase()}`;
-}
 
 /**
  * Start at most one no-write CI verification for one exact PR head. Every
@@ -94,91 +69,107 @@ export async function dispatchWorkroomPrVerification(
   const grantor = input.grantor;
   if (!grantor?.principalId) return "verification-not-granted";
 
-  const repository = `${input.owner}/${input.repo}`;
+  const repository = `${input.owner}/${input.repo}`.toLowerCase();
+  const matchesRoom = (room: Awaited<ReturnType<PrVerificationDeps["readRoomIdentity"]>>) =>
+    Boolean(room && !room.archivedAt && !TERMINAL_ROOM_STATUSES.has(room.status)
+      && isEligiblePrCustodyRoom(room) && room.pullRequestNumber === input.prNumber
+      && room.pullRequestUrl === input.prUrl && room.repositoryFullName?.toLowerCase() === repository
+      && room.headBranch === input.headBranch);
   const room = await deps.readRoomIdentity(input.capsuleId);
-  if (
-    !room
-    || room.archivedAt != null
-    || TERMINAL_ROOM_STATUSES.has(room.status)
-    || !isEligiblePrCustodyRoom(room)
-    || room.pullRequestNumber !== input.prNumber
-    || room.pullRequestUrl !== input.prUrl
-    || room.repositoryFullName?.toLowerCase() !== repository.toLowerCase()
-    || room.headBranch !== input.headBranch
-  ) {
-    return "unavailable";
-  }
+  if (!room || !matchesRoom(room)) return "unavailable";
   if (!FULL_SHA.test(input.headSha) || !room.headSha || room.headSha.toLowerCase() !== input.headSha.toLowerCase()) {
     return "verification-stale-head";
   }
   if (room.updatedAt.getTime() !== input.authorizedUpdatedAt.getTime()) return "verification-authority-changed";
 
-  const accountableOwnerPrincipalId = readPrCustodyRecord(room.workspaceState)?.accountableOwnerPrincipalId;
-  if (!accountableOwnerPrincipalId) return "unavailable";
-  // The grant is current only while the grantor's own standing resolves to the same person.
-  const grantStands = async () => {
-    if (grantor.principalId !== accountableOwnerPrincipalId
+  const ownerOf = (snapshot: typeof room) => readPrCustodyRecord(snapshot.workspaceState)?.accountableOwnerPrincipalId;
+  const owner = ownerOf(room);
+  if (!owner) return "unavailable";
+  const grantStands = async (accountableOwner: string) => {
+    if (grantor.principalId !== accountableOwner
       && grantor.principalId !== (await deps.findAdmittedCoordinator?.(room.id) ?? null)) return false;
     const actor = await deps.resolveActor(grantor.principalId!);
     return Boolean(actor && actor.userId === grantor.userId);
   };
-  if (!await grantStands()) return "verification-grant-refused";
+  if (!await grantStands(owner)) return "verification-grant-refused";
 
   const headSha = room.headSha.toLowerCase();
   if (await deps.readDispatchReceipt(room.id, headSha)) return "verification-already-used";
+  const observe = async () => {
+    const observed = await deps.observePullRequest().catch(() => null);
+    return observed?.state === "OPEN" && !observed.merged && observed.number === input.prNumber
+      && observed.url === input.prUrl && FULL_SHA.test(observed.baseSha ?? "") ? observed : null;
+  };
+  const before = await observe();
+  if (!before) return "unavailable";
+  if (before.headSha.toLowerCase() !== headSha) return "verification-stale-head";
+  const baseSha = before.baseSha!.toLowerCase();
 
-  // The room's record is not proof of the pull request's head: read it now.
-  const observed = await deps.observePullRequest().catch(() => null);
-  if (!observed || observed.state !== "OPEN" || observed.merged
-    || observed.number !== input.prNumber || observed.url !== input.prUrl) return "unavailable";
-  if (observed.headSha.toLowerCase() !== headSha) return "verification-stale-head";
-  const baseSha = observed.baseSha?.toLowerCase() ?? "";
-  if (!FULL_SHA.test(baseSha)) return "unavailable";
-
+  // Resolve signing and the separate Actions credential before spending the one
+  // reservation. Use a clock sample taken before the reservation write: this
+  // deadline can only be earlier than the persisted reservation's deadline.
+  const dispatch = await deps.prepareDispatch(repository).catch(() => null);
+  if (!dispatch) return "unavailable";
+  const now = deps.now ?? (() => new Date());
+  const expiresAt = +repairDispatchDeadline(now());
   const claim = await deps.claimDispatch?.(room.id, headSha, "verify", false, input.authorizedUpdatedAt);
   if (claim === "authority-changed") return "verification-authority-changed";
   if (claim === "in-flight") return "verification-in-flight";
   if (claim !== true) return "verification-already-used";
 
-  const requestId = verificationRequestId(input.capsuleId, headSha);
+  const requestId = randomUUID();
   const record = (summary: string, payload: Record<string, unknown>) => deps.recordActivity({
     roomId: room.id,
     summary,
     payload: { prNumber: input.prNumber, prUrl: input.prUrl, headSha, baseSha, phase: "verify", requestId,
       grantorPrincipalId: grantor.principalId, ...payload },
   });
-  // The reservation is spent from here on: a lapsed grant stops it, and it is not retried.
-  if (!await grantStands()) {
-    await record(`[verify-not-dispatched head=${headSha}] the grantor's standing lapsed before dispatch.`, { error: "grant-lapsed" });
-    return "verification-grant-refused";
+  const stop = async (outcome: Exclude<PrVerificationDispatchResult, object>, reason: string) => {
+    await record(`[verify-not-dispatched head=${headSha}] ${reason}.`, { error: reason });
+    return outcome;
+  };
+
+  // The reservation is spent. Re-read the PR and custody independently; an
+  // unknown or changed observation stops this attempt and can never reopen it.
+  const after = await observe();
+  if (!after) return stop("unavailable", "pr-unavailable");
+  if (after.headSha.toLowerCase() !== headSha || after.baseSha?.toLowerCase() !== baseSha) {
+    return stop("verification-stale-head", "pr-source-changed");
   }
-  let outcome: "accepted" | "refused" | "uncertain";
-  let detail: string | null = null;
+  const current = await deps.readRoomIdentity(input.capsuleId).catch(() => null);
+  if (!current || current.id !== room.id || !matchesRoom(current) || current.headSha?.toLowerCase() !== headSha
+      || current.updatedAt.getTime() !== input.authorizedUpdatedAt.getTime()) {
+    return stop("verification-authority-changed", "room-snapshot-changed");
+  }
+  const currentOwner = ownerOf(current);
+  if (!currentOwner || currentOwner !== owner || !await grantStands(currentOwner).catch(() => false)) {
+    return stop("verification-grant-refused", "grant-lapsed");
+  }
+  if (+now() >= expiresAt) return stop("verification-expired", "reservation-expired");
+
+  let outcome: "accepted" | "refused" | "expired";
   try {
-    outcome = await deps.dispatchWorkflow({ headSha, baseSha, prNumber: input.prNumber, capsuleId: input.capsuleId, requestId });
-  } catch (error) {
-    outcome = "uncertain";
-    detail = error instanceof Error ? error.message : "dispatch failed";
+    outcome = await dispatch({ repository, headSha, baseSha, prNumber: input.prNumber, requestId, expiresAt });
+  } catch {
+    // Never persist a transport error body, credential or admission packet.
+    return stop("verification-uncertain", "dispatch-uncertain");
   }
-  if (outcome !== "accepted") {
-    await record(`[verify-not-dispatched head=${headSha}] verification of PR #${input.prNumber} ${outcome === "refused" ? "was refused by GitHub" : "has an uncertain outcome and is not retried"}.`,
-      { error: outcome === "refused" ? "dispatch-refused" : "dispatch-uncertain", detail });
-    return outcome === "refused" ? "unavailable" : "verification-uncertain";
-  }
+  if (outcome === "expired") return stop("verification-expired", "reservation-expired");
+  if (outcome === "refused") return stop("unavailable", "dispatch-refused");
   await record(`[verify-dispatched head=${headSha}] one no-write CI verification of PR #${input.prNumber} requested (${requestId}).`, {});
-  return "dispatched";
+  return { outcome: "dispatched", requestId };
 }
 
 /** Production wiring: the repair launch's room deps plus the reconciler's GitHub reads and Actions transport. */
 export function productionVerificationDeps(target: { owner: string; repo: string; prNumber: number }): PrVerificationDeps {
   const room = productionWorkroomRepairDeps(undefined);
   const db = async () => (await import("@dpf/db")).prisma;
-  const token = async () => {
+  // Request-local read credential. Never passed to the dispatch transport.
+  let readCredential: Promise<string | null> | undefined;
+  const token = () => readCredential ??= (async () => {
     const { resolveGithubToken } = await import("@/lib/contributor-change-lanes/github-rest-reader");
-    const value = await resolveGithubToken((await db()) as unknown as Parameters<typeof resolveGithubToken>[0]);
-    if (!value) throw new Error("GitHub credential unavailable");
-    return value;
-  };
+    return resolveGithubToken((await db()) as unknown as Parameters<typeof resolveGithubToken>[0]);
+  })();
   return {
     readRoomIdentity: room.readRoomIdentity,
     resolveActor: room.resolveActor,
@@ -195,11 +186,11 @@ export function productionVerificationDeps(target: { owner: string; repo: string
     },
     async observePullRequest() {
       const { observeGithubPullRequest } = await import("./github-pr-readiness");
-      return observeGithubPullRequest({ owner: target.owner, repo: target.repo, prNumber: target.prNumber, token: await token() });
+      const readToken = await token();
+      return readToken ? observeGithubPullRequest({ owner: target.owner, repo: target.repo, prNumber: target.prNumber, token: readToken }) : null;
     },
-    async dispatchWorkflow(input) {
-      const { dispatchPrHeadVerificationWorkflow } = await import("./github-pr-readiness");
-      return dispatchPrHeadVerificationWorkflow({ owner: target.owner, repo: target.repo, token: await token(), ...input });
+    async prepareDispatch(repository) {
+      return prepareVerificationIssuer(repository, process.env, await token());
     },
   };
 }
@@ -230,7 +221,10 @@ export async function verifyPullRequestTool(params: Record<string, unknown>, use
     capsuleId, owner, repo, prNumber: room.pullRequestNumber, prUrl: room.pullRequestUrl,
     headBranch: room.headBranch, headSha, authorizedUpdatedAt: room.updatedAt, grantor,
   });
-  return outcome === "dispatched"
-    ? { success: true, message: `One no-write CI verification of PR #${room.pullRequestNumber} at ${headSha} was requested for ${capsuleId}. Its run is named with ${verificationRequestId(capsuleId, headSha)}.`, data: { outcome, headSha } }
-    : { success: false, error: outcome, message: `No verification started for PR #${room.pullRequestNumber} at ${headSha}: ${outcome}.`, data: { outcome, headSha } };
+  return typeof outcome === "object"
+    ? { success: true, message: `One no-write CI verification of PR #${room.pullRequestNumber} at ${headSha} was requested. Find the run named with ${outcome.requestId}.`,
+      data: { ...outcome, headSha } }
+    : { success: false, error: outcome, message: outcome === "verification-uncertain"
+      ? `The dispatch outcome for PR #${room.pullRequestNumber} at ${headSha} is unknown. This reservation will not be retried.`
+      : `No verification started for PR #${room.pullRequestNumber} at ${headSha}: ${outcome}.`, data: { outcome, headSha } };
 }

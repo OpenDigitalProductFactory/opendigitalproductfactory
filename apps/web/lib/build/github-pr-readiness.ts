@@ -523,8 +523,9 @@ export type PrHeadVerificationDispatch = {
   headSha: string;
   baseSha: string;
   prNumber: number;
-  capsuleId: string;
-  /** Deterministic, carried into the run name so the run can be found and read back. */
+  admission: string;
+  expiresAt: number;
+  /** Opaque correlation identity, not a Workroom identifier. */
   requestId: string;
   fetchImpl?: typeof fetch;
 };
@@ -534,12 +535,16 @@ export type PrHeadVerificationDispatch = {
  * means GitHub took the request; `refused` means it said no. Anything else
  * throws: an uncertain dispatch is never retried by the caller.
  */
-export async function dispatchPrHeadVerificationWorkflow(input: PrHeadVerificationDispatch): Promise<"accepted" | "refused"> {
+export async function dispatchPrHeadVerificationWorkflow(input: PrHeadVerificationDispatch): Promise<"accepted" | "refused" | "expired"> {
   const fetchImpl = input.fetchImpl ?? fetch;
+  const remaining = input.expiresAt - Date.now();
+  if (!Number.isSafeInteger(remaining) || remaining <= 0) return "expired";
   const response = await fetchImpl(
     `https://api.github.com/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/actions/workflows/${PR_HEAD_VERIFICATION_WORKFLOW}/dispatches`,
     {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(Math.min(remaining, 30_000)),
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${input.token}`,
@@ -553,13 +558,13 @@ export async function dispatchPrHeadVerificationWorkflow(input: PrHeadVerificati
           head_sha: input.headSha,
           base_sha: input.baseSha,
           pr_number: String(input.prNumber),
-          workroom: input.capsuleId,
+          admission: input.admission,
           request_id: input.requestId,
         },
       }),
     },
   );
   if (response.status === 204 || response.status === 200) return "accepted";
-  if (response.status === 403 || response.status === 404 || response.status === 422) return "refused";
+  if (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 422) return "refused";
   throw new Error(`GitHub workflow dispatch HTTP ${response.status}`);
 }

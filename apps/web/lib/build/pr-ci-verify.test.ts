@@ -11,7 +11,7 @@ vi.mock("@/lib/work-capsules/handler-actor", () => ({ workCapsuleActor: async (u
 
 import { PR_CI_REPAIR_TOOL } from "./pr-ci-repair-markers";
 import type { WorkroomPrRepairRoomIdentity } from "./pr-custody-repair-runtime";
-import { dispatchWorkroomPrVerification, verificationRequestId, verifyPullRequestTool,
+import { dispatchWorkroomPrVerification, verifyPullRequestTool,
   type PrVerificationDeps, type WorkroomPrVerificationInput } from "./pr-ci-verify";
 
 const HEAD = "110ff5dc91cfa0ce79e7dc0a9ce6651e4be0df24";
@@ -34,7 +34,10 @@ function custodyRoom(overrides: Partial<WorkroomPrRepairRoomIdentity> = {}): Wor
   };
 }
 
-function deps(overrides: Partial<PrVerificationDeps> = {}): PrVerificationDeps {
+type VerifyTestDeps = PrVerificationDeps & { dispatchWorkflow: NonNullable<Awaited<ReturnType<PrVerificationDeps["prepareDispatch"]>>> };
+const REQUEST_ID = "ab13a1da-c7e4-4ca2-9803-a20be3344368";
+function deps(overrides: Partial<VerifyTestDeps> = {}): VerifyTestDeps {
+  const dispatchWorkflow = overrides.dispatchWorkflow ?? vi.fn().mockResolvedValue("accepted");
   return {
     readRoomIdentity: vi.fn().mockResolvedValue(custodyRoom()),
     resolveActor: vi.fn(async (principalId: string) =>
@@ -44,7 +47,8 @@ function deps(overrides: Partial<PrVerificationDeps> = {}): PrVerificationDeps {
     recordActivity: vi.fn().mockResolvedValue("act-1"),
     readDispatchReceipt: vi.fn().mockResolvedValue(false),
     observePullRequest: vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE }),
-    dispatchWorkflow: vi.fn().mockResolvedValue("accepted"),
+    dispatchWorkflow,
+    prepareDispatch: vi.fn().mockResolvedValue(dispatchWorkflow),
     ...overrides,
   };
 }
@@ -54,7 +58,7 @@ function input(overrides: Partial<WorkroomPrVerificationInput> = {}): WorkroomPr
     headBranch: "dependabot/npm_and_yarn/minor-and-patch", headSha: HEAD, authorizedUpdatedAt: SNAPSHOT, grantor: OWNER, ...overrides };
 }
 
-function expectNoStart(d: PrVerificationDeps) {
+function expectNoStart(d: VerifyTestDeps) {
   expect(d.claimDispatch).not.toHaveBeenCalled();
   expect(d.dispatchWorkflow).not.toHaveBeenCalled();
 }
@@ -62,12 +66,13 @@ function expectNoStart(d: PrVerificationDeps) {
 describe("BI-616132D0: one governed no-write verification of a dependency PR", () => {
   it("dispatches exactly one CI verification of the exact head against its base, after reserving it", async () => {
     const d = deps();
-    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("dispatched");
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toMatchObject({ outcome: "dispatched" });
     expect(d.claimDispatch).toHaveBeenCalledTimes(1);
     expect(d.claimDispatch).toHaveBeenCalledWith("room-7262", HEAD, "verify", false, SNAPSHOT);
     expect(d.dispatchWorkflow).toHaveBeenCalledTimes(1);
-    expect(d.dispatchWorkflow).toHaveBeenCalledWith({ headSha: HEAD, baseSha: BASE, prNumber: 7262, capsuleId: "WC-PR7262",
-      requestId: `verify:WC-PR7262:${HEAD}` });
+    expect(d.dispatchWorkflow).toHaveBeenCalledWith({ repository: "o/r", headSha: HEAD, baseSha: BASE, prNumber: 7262,
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/), expiresAt: expect.any(Number) });
+    expect(vi.mocked(d.prepareDispatch).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(d.claimDispatch!).mock.invocationCallOrder[0]!);
     expect(vi.mocked(d.claimDispatch!).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(d.dispatchWorkflow).mock.invocationCallOrder[0]!);
     expect(d.recordActivity).toHaveBeenCalledWith(expect.objectContaining({
       roomId: "room-7262",
@@ -146,7 +151,7 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
       findAdmittedCoordinator: vi.fn().mockResolvedValue("prin-coord"),
       resolveActor: vi.fn(async (principalId: string) => ({ userId: principalId === "prin-coord" ? "u-coord" : "u-owner", agentId: PR_CI_REPAIR_TOOL, principalId })),
     });
-    await expect(dispatchWorkroomPrVerification(input({ grantor: coordinator }), d)).resolves.toBe("dispatched");
+    await expect(dispatchWorkroomPrVerification(input({ grantor: coordinator }), d)).resolves.toMatchObject({ outcome: "dispatched" });
     expect(d.dispatchWorkflow).toHaveBeenCalledTimes(1);
   });
 
@@ -166,7 +171,7 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
     let reserved = false;
     const shared = deps({ claimDispatch: vi.fn(async () => (reserved ? false : (reserved = true))) });
     const results = await Promise.all([dispatchWorkroomPrVerification(input(), shared), dispatchWorkroomPrVerification(input(), shared)]);
-    expect(results.sort()).toEqual(["dispatched", "verification-already-used"]);
+    expect(results.map((r) => typeof r === "object" ? r.outcome : r).sort()).toEqual(["dispatched", "verification-already-used"]);
     expect(shared.dispatchWorkflow).toHaveBeenCalledTimes(1);
   });
 
@@ -181,13 +186,53 @@ describe("BI-616132D0: one governed no-write verification of a dependency PR", (
     await expect(dispatchWorkroomPrVerification(input(), uncertain)).resolves.toBe("verification-uncertain");
     expect(uncertain.dispatchWorkflow).toHaveBeenCalledTimes(1);
     expect(uncertain.recordActivity).toHaveBeenCalledWith(expect.objectContaining({
-      payload: expect.objectContaining({ error: "dispatch-uncertain", detail: "GitHub workflow dispatch HTTP 502" }),
+      payload: expect.not.objectContaining({ detail: expect.anything() }),
     }));
   });
 
-  it("names the request after the room and the head", () => {
-    expect(verificationRequestId("WC-PR7262", HEAD.toUpperCase())).toBe(`verify:WC-PR7262:${HEAD}`);
+  it("re-observes the head and base after reserving before any Actions start", async () => {
+    const observe = vi.fn().mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE });
+    observe.mockResolvedValueOnce({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: HEAD, baseSha: BASE });
+    const d = deps({ observePullRequest: observe, claimDispatch: vi.fn(async () => {
+      observe.mockResolvedValue({ state: "OPEN", merged: false, number: 7262, url: PR_URL, headSha: "d".repeat(40), baseSha: BASE });
+      return true as const;
+    }) });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-stale-head");
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(d.dispatchWorkflow).not.toHaveBeenCalled();
   });
+
+  it("denies dispatch when custody changes during the reservation", async () => {
+    const freshRoom = custodyRoom();
+    const readRoomIdentity = vi.fn().mockResolvedValue(freshRoom);
+    const d = deps({ readRoomIdentity, claimDispatch: vi.fn(async () => {
+      const state = freshRoom.workspaceState as { prCustody: Record<string, unknown> };
+      readRoomIdentity.mockResolvedValue(custodyRoom({ workspaceState: {
+        ...state, prCustody: { ...state.prCustody, accountableOwnerPrincipalId: "replacement" },
+      } }));
+      return true as const;
+    }) });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-grant-refused");
+    expect(d.dispatchWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("requires a dedicated issuer before reserving", async () => {
+    const d = Object.assign(deps(), { prepareDispatch: vi.fn().mockResolvedValue(null) });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("unavailable");
+    expect(d.prepareDispatch).toHaveBeenCalledTimes(1);
+    expectNoStart(d);
+  });
+
+  it("does not dispatch once its reservation window has expired", async () => {
+    const clock = vi.fn().mockReturnValue(new Date(0));
+    const d = Object.assign(deps({ claimDispatch: vi.fn(async () => {
+      clock.mockReturnValue(new Date(300_000));
+      return true as const;
+    }) }), { now: clock });
+    await expect(dispatchWorkroomPrVerification(input(), d)).resolves.toBe("verification-expired");
+    expect(d.dispatchWorkflow).not.toHaveBeenCalled();
+  });
+
 });
 
 describe("drive_workroom_runtime verify-pr (BI-616132D0)", () => {
@@ -195,18 +240,18 @@ describe("drive_workroom_runtime verify-pr (BI-616132D0)", () => {
 
   it("asks the verification mode for one exact head, with the authenticated caller as grantor", async () => {
     db.workroom.findUnique.mockResolvedValue(prRoom);
-    const dispatch = vi.fn(async () => "dispatched" as const);
+    const dispatch = vi.fn(async () => ({ outcome: "dispatched", requestId: REQUEST_ID }) as const);
     const result = await verifyPullRequestTool({ capsuleId: "WC-1", action: "verify-pr", headSha: HEAD, principalId: "spoofed", grantor: "spoofed" }, "u1", undefined, dispatch);
     expect(dispatch).toHaveBeenCalledWith({
       capsuleId: "WC-1", owner: "o", repo: "r", prNumber: 7262, prUrl: PR_URL,
       headBranch: "dependabot/x", headSha: HEAD, authorizedUpdatedAt: SNAPSHOT,
       grantor: { userId: "u1", agentId: null, principalId: "prn-u1" },
     });
-    expect(result).toMatchObject({ success: true, data: { outcome: "dispatched", headSha: HEAD } });
+    expect(result).toMatchObject({ success: true, data: { outcome: "dispatched", requestId: REQUEST_ID, headSha: HEAD } });
   });
 
   it("refuses a partial head and a room without a pull request before any dispatch", async () => {
-    const dispatch = vi.fn(async () => "dispatched" as const);
+    const dispatch = vi.fn(async () => ({ outcome: "dispatched", requestId: REQUEST_ID }) as const);
     await expect(verifyPullRequestTool({ capsuleId: "WC-1", headSha: "110ff5dc" }, "u1", undefined, dispatch))
       .resolves.toMatchObject({ error: "invalid_input" });
     db.workroom.findUnique.mockResolvedValue({ ...prRoom, pullRequestNumber: null });

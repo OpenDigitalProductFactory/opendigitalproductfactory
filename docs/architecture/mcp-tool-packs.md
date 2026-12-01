@@ -187,7 +187,9 @@ requests at most one no-write CI verification of a PR-custody room's exact head,
 the authenticated caller. The work-capsules pack routes it to the repair launch's
 verification mode (`apps/web/lib/build/pr-ci-verify.ts`; see the
 [build gate runbook](build-gate-runbook.md)), so the runtime module never handles it.
-It is consequential like `start`.
+It is consequential like `start`. A successful request returns an opaque
+run identifier, not a passing verdict. If dispatch is uncertain, do not retry
+that head.
 
 `claim_backlog_item_for_work` and `adopt_worktree` accept `baseSha`/`headSha` as a
 full SHA or a prefix of 7 or more hex characters (BI-DF34D948). The handlers expand a

@@ -1,11 +1,5 @@
-# BI-616132D0 — one no-write verification of a pull request's exact head.
-#
-# Dispatched only by DPF's verification mode of the PR CI repair launch
-# (apps/web/lib/build/pr-ci-verify.ts), once per head, by an authenticated
-# custody owner or room coordinator (WWMD DI-57A73554094D). It always runs this
-# file from the default branch, checks out the requested commit with a
-# read-only token, and reports which source policy guards fail on the head but
-# not on its base. It writes nothing back: no commit, push, comment or check.
+# The protected default branch owns the verifier. The candidate contributes
+# dependency data only. Never use a candidate action, executable or cache.
 name: PR head verification
 run-name: "PR head verification ${{ inputs.request_id }}"
 
@@ -13,126 +7,113 @@ on:
   workflow_dispatch:
     inputs:
       head_sha:
-        description: Exact pull request head commit (40 hex)
+        description: Exact pull request head commit
         required: true
         type: string
       base_sha:
-        description: The pull request's base commit (40 hex)
+        description: Exact pull request base commit
         required: true
         type: string
       pr_number:
         description: Pull request number
         required: true
         type: string
-      workroom:
-        description: DPF Workroom that requested it
-        required: true
-        type: string
       request_id:
-        description: DPF request id (verify:<workroom>:<head>)
+        description: Opaque DPF reservation receipt
+        required: true
+        type: string
+      admission:
+        description: Signed short-lived DPF admission
         required: true
         type: string
 
-permissions:
-  contents: read
-
-concurrency:
-  group: pull-request-head-verification-${{ inputs.head_sha }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
-  verify:
-    name: Verify PR head (source policy guards)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  admit:
+    name: Admit authorized DPF dispatch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
-      - name: Validate request
+      - name: Require the protected main branch and its configured dispatch identity
         env:
-          HEAD_SHA: ${{ inputs.head_sha }}
-          BASE_SHA: ${{ inputs.base_sha }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          REQUEST_ID: ${{ inputs.request_id }}
+          EXPECTED_ACTOR: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
         run: |
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "head_sha must be 40 lowercase hex"; exit 2; }
-          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "base_sha must be 40 lowercase hex"; exit 2; }
-          [[ "$PR_NUMBER" =~ ^[0-9]{1,8}$ ]] || { echo "pr_number must be a number"; exit 2; }
-          [[ "$REQUEST_ID" == "verify:"*":$HEAD_SHA" ]] || { echo "request_id must name the head"; exit 2; }
-      - name: Check out the exact head
-        uses: actions/checkout@v7
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test -n "$EXPECTED_ACTOR" && test "$GITHUB_ACTOR_ID" = "$EXPECTED_ACTOR"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify the signed exact-source admission
+        env:
+          VERIFY_DISPATCH_ACTOR_ID: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
+          VERIFY_PUBLIC_KEY: ${{ vars.DPF_PR_VERIFY_PUBLIC_KEY }}
+        run: node scripts/pr-head-verification.mjs admit
+
+  verify:
+    name: Verify dependency data without writes
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERIFY_IMAGE: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: trusted/.node-version
+          package-manager-cache: false
+      - name: Recheck the admission before fetching any candidate source
+        env:
+          VERIFY_DISPATCH_ACTOR_ID: ${{ vars.DPF_PR_VERIFY_DISPATCH_ACTOR_ID }}
+          VERIFY_PUBLIC_KEY: ${{ vars.DPF_PR_VERIFY_PUBLIC_KEY }}
+        run: node trusted/scripts/pr-head-verification.mjs admit
+      - name: Acquire exact candidate Git objects
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ inputs.head_sha }}
-          fetch-depth: 0
           persist-credentials: false
-          path: head
-      - name: Check out the base
-        uses: actions/checkout@v7
+          path: candidate
+      - name: Acquire exact base Git objects
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ inputs.base_sha }}
-          fetch-depth: 0
           persist-credentials: false
-          path: base
-      - name: Confirm the checked-out commits
+          path: baseline
+      - name: Prepare bounded source snapshots and the pinned runtime
         env:
-          HEAD_SHA: ${{ inputs.head_sha }}
-          BASE_SHA: ${{ inputs.base_sha }}
+          VERIFY_HEAD: ${{ inputs.head_sha }}
+          VERIFY_BASE: ${{ inputs.base_sha }}
         run: |
-          [ "$(git -C head rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "head checkout is not the requested commit"; exit 2; }
-          [ "$(git -C base rev-parse HEAD)" = "$BASE_SHA" ] || { echo "base checkout is not the requested commit"; exit 2; }
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: head/.node-version
-      - name: Run source policy guards on the head
-        working-directory: head
-        continue-on-error: true
+          node trusted/scripts/pr-head-verification.mjs snapshot candidate "$VERIFY_HEAD" "$RUNNER_TEMP/verify-head"
+          node trusted/scripts/pr-head-verification.mjs snapshot baseline "$VERIFY_BASE" "$RUNNER_TEMP/verify-base"
+          docker pull "$VERIFY_IMAGE"
+      - name: Run trusted dependency guards in separate offline read-only containers
         run: |
-          corepack enable && corepack prepare pnpm@10.33.2 --activate
-          pnpm install --frozen-lockfile --ignore-scripts --filter @dpf/repo-guard-runtime
-          node scripts/ci-policy-guards.mjs --profile source --results "$RUNNER_TEMP/head.json"
-      - name: Run source policy guards on the base
-        working-directory: base
-        continue-on-error: true
-        run: |
-          corepack enable && corepack prepare pnpm@10.33.2 --activate
-          pnpm install --frozen-lockfile --ignore-scripts --filter @dpf/repo-guard-runtime
-          node scripts/ci-policy-guards.mjs --profile source --results "$RUNNER_TEMP/base.json"
-      - name: Compare head with base
-        env:
-          HEAD_SHA: ${{ inputs.head_sha }}
-          BASE_SHA: ${{ inputs.base_sha }}
-          REQUEST_ID: ${{ inputs.request_id }}
-        run: |
-          node - <<'NODE'
-          const fs = require("node:fs");
-          const read = (name) => { try { return JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/${name}.json`, "utf8")); } catch { return null; } };
-          const head = read("head"), base = read("base");
-          const failed = (r) => new Set((r?.results ?? []).filter((g) => g.status === "failed").map((g) => g.name));
-          const headFailed = failed(head), baseFailed = failed(base);
-          const introduced = [...headFailed].filter((n) => !baseFailed.has(n)).sort();
-          const preexisting = [...headFailed].filter((n) => baseFailed.has(n)).sort();
-          const fixed = [...baseFailed].filter((n) => !headFailed.has(n)).sort();
-          const verdict = { requestId: process.env.REQUEST_ID, headSha: process.env.HEAD_SHA, baseSha: process.env.BASE_SHA,
-            headRan: Boolean(head), baseRan: Boolean(base), introduced, preexisting, fixed };
-          fs.writeFileSync(`${process.env.RUNNER_TEMP}/verdict.json`, JSON.stringify(verdict, null, 2) + "\n");
-          const list = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- none");
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-            `## PR head verification ${process.env.REQUEST_ID}`,
-            `Head ${process.env.HEAD_SHA} against base ${process.env.BASE_SHA}.`,
-            `### Fail on the head only (introduced by the PR)`, list(introduced),
-            `### Fail on both (already on the base)`, list(preexisting),
-            `### Fail on the base only (fixed by the PR)`, list(fixed), "",
-          ].join("\n\n"));
-          if (!head || !base) { console.error("a guard run produced no results"); process.exit(1); }
-          if (introduced.length) process.exit(1);
-          NODE
-      - name: Upload verification results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: pull-request-head-verification-${{ inputs.head_sha }}
-          path: |
-            ${{ runner.temp }}/head.json
-            ${{ runner.temp }}/base.json
-            ${{ runner.temp }}/verdict.json
-          if-no-files-found: warn
-          retention-days: 30
+          for side in head base; do
+            docker run --rm --pull never --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --pids-limit 64 \
+              --memory 768m --cpus 2 --entrypoint /usr/local/bin/node \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/trusted/scripts,target=/trusted/scripts,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/trusted/.node-version,target=/trusted/.node-version,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/verify-$side,target=/snapshot,readonly" \
+              "$VERIFY_IMAGE" /trusted/scripts/pr-head-verification.mjs diagnose /snapshot /trusted/.node-version > "$RUNNER_TEMP/verify-$side.json"
+          done
+      - name: Compare complete dependency guard reports
+        run: node trusted/scripts/pr-head-verification.mjs compare "$RUNNER_TEMP/verify-head.json" "$RUNNER_TEMP/verify-base.json"
