@@ -2,6 +2,8 @@ import type { Prisma, PrismaClient } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
 import { readWorkroomStageTaskConfig, withWorkroomStageTaskConfig } from "@/lib/scheduling/workroom-stage-task-config";
 import { buildDispatchCheckpoint, readDispatchCheckpoint } from "@/lib/work-management/workroom-drive-checkpoint";
+import { ACCEPTANCE_VERIFICATION_SHAPE_KEY, ACCEPTANCE_VERIFIER_ROLE } from "@/lib/work-management/acceptance-verification-shape";
+import { readWorkShapeRoleBindings } from "@/lib/work-management/workroom-shape-claim";
 import { TERMINAL_WORKROOM_STATUSES } from "@/lib/work-management/standing-room-nesting";
 import { WORKROOM_DRIVE_CRON } from "@/lib/work-management/workroom-drive-constants";
 import type { WorkroomDriveEffects } from "./workroom-drive";
@@ -34,9 +36,12 @@ export async function scheduleWorkroomAgentTask(
     if (owned.count !== 1) return false;
     const room = await tx.workroom.findUnique({ where: { id: input.lease.roomId }, select: {
       workspaceState: true, objective: true, capsuleId: true, backlogItemId: true, repositoryFullName: true,
-      baseSha: true, headSha: true, leaseHolderPrincipalId: true,
+      baseSha: true, headSha: true, leaseHolderPrincipalId: true, scopeClaims: true,
     } });
     if (!room) return false;
+    // A sweep may have rebound this room after Drive planned from its old snapshot.
+    if (input.stage.shapeKey === ACCEPTANCE_VERIFICATION_SHAPE_KEY
+      && readWorkShapeRoleBindings(room.scopeClaims)[ACCEPTANCE_VERIFIER_ROLE] !== `agent:${input.agentId}`) return false;
     // The brief was read before the lease-fenced transaction. A changed room
     // source needs reconciliation, not dispatch using that stale instruction.
     if (input.source !== undefined && (input.source.repositoryFullName !== (room.repositoryFullName ?? null)

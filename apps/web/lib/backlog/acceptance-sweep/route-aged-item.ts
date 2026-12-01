@@ -51,15 +51,16 @@ import {
 } from "@/lib/work-management/acceptance-verification-shape";
 import { buildWorkShapeClaim, buildWorkShapeRoleBindingsClaim, readWorkShapeRoleBindings } from "@/lib/work-management/workroom-shape-claim";
 
+import type { RebindAcceptanceVerifier } from "./rebind-stale-verifier";
 import type { PacketIssueOutcome } from "./issue-objective-mapping-packet";
 import { EXECUTION_EVIDENCE_WRITER } from "./execution-evidence-owner";
 import { ACCEPTANCE_FAMILY_ROLES, type OwedAcceptance, type OwedAcceptanceRequirement } from "./owed-acceptance";
-import { ACCEPTANCE_ROOM_SOURCE, acceptanceRoomCapsuleId, acceptanceRoomKey } from "./acceptance-room-identity";
+import { ACCEPTANCE_ROOM_SOURCE, acceptanceRoomCapsuleId, acceptanceRoomKey, ROOM_VERIFIER_REASON } from "./acceptance-room-identity";
 import { parseIssuedObjectiveMappingPacket } from "./steward-objective-mapping-authority";
 
 export { acceptanceRoomCapsuleId, acceptanceRoomKey };
 
-export const ROUTE_OUTCOMES = ["routed", "already-routed", "routed-unresolved", "unroutable", "deferred"] as const;
+export const ROUTE_OUTCOMES = ["routed", "rebound", "already-routed", "routed-unresolved", "unroutable", "deferred"] as const;
 export type RouteOutcomeKind = (typeof ROUTE_OUTCOMES)[number];
 
 export type AgedRouteCandidate = {
@@ -100,7 +101,7 @@ type RoomRow = { capsuleId: string; archivedAt: Date | null; workspaceState: unk
  * BI-1D5FCEBE: of `tools`, the ones `agentId` cannot call. The verify stage's
  * scheduled run is refused before dispatch without its evidence writer
  * (scheduled-required-procedural-tool.ts), so a verifier missing one is never
- * bound, and a room already bound to one is reported, not left to fail.
+ * bound. An existing room can be rebound to the current eligible verifier.
  */
 export type VerifierWriterGap = (agentId: string, tools: readonly string[]) => Promise<string[]>;
 
@@ -135,7 +136,6 @@ export type AcceptanceRouteDb = {
 export const NO_INSTALL_OPERATOR = "no-install-operator";
 
 const ROOM_OWNER_REASON = "Accountable for the platform's automatic work: owns the acceptance steward room the daily sweep opened for this item.";
-const ROOM_VERIFIER_REASON = "Named by the acceptance sweep as the coworker who verifies this item and records its acceptance evidence.";
 
 /**
  * The governed tool that records one owed acceptance-family requirement, or
@@ -337,6 +337,7 @@ export async function routeAgedItems(input: {
   issuePacket?: IssueObjectiveMappingPacket;
   /** BI-1D5FCEBE: which writers a verifier lacks. Without it no verifier is checked. */
   verifierWriterGap?: VerifierWriterGap;
+  rebindVerifier?: RebindAcceptanceVerifier;
 }): Promise<RouteOutcome[]> {
   const { db, now } = input;
   const ordered = [...input.candidates]
@@ -383,8 +384,21 @@ export async function routeAgedItems(input: {
     const boundAgentId = existing && !existing.archivedAt ? boundVerifier(existing.scopeClaims) : null;
     const boundGap = boundAgentId ? await missingWriters(boundAgentId, candidate.projection) : null;
     if (existing && boundAgentId && boundGap) {
-      // The drive can never dispatch this room: report it with the missing writer.
-      outcomes.push({ ...base, capsuleId: existing.capsuleId, ownerAgentId: boundAgentId, outcome: "routed-unresolved", reason: boundGap, objectiveMapping: null });
+      const owner = candidate.projection.owner;
+      const eligible = owner && owner.agentId !== boundAgentId
+        && !(candidate.projection.excludedAgentIds ?? []).includes(owner.agentId)
+        && !await missingWriters(owner.agentId, candidate.projection);
+      const rebind = eligible && input.rebindVerifier ? await input.rebindVerifier({
+        itemId: candidate.itemId, fromAgentId: boundAgentId, toAgentId: owner.agentId,
+        objective: buildAcceptanceRoomObjective(candidate), requiredWriters: verifierWriters(candidate.projection),
+      }) : null;
+      if (rebind === "rebound" && owner) {
+        outcomes.push({ ...base, capsuleId: existing.capsuleId, ownerAgentId: owner.agentId,
+          outcome: "rebound", objectiveMapping: await issue(candidate, true) });
+      } else {
+        outcomes.push({ ...base, capsuleId: existing.capsuleId, ownerAgentId: boundAgentId,
+          outcome: "routed-unresolved", reason: rebind ?? boundGap, objectiveMapping: null });
+      }
       continue;
     }
     if (existing) {

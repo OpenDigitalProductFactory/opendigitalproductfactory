@@ -13,3 +13,5 @@ export function acceptanceRoomCapsuleId(itemId: string): string {
 
 /** The Workroom source every acceptance steward room is created with. */
 export const ACCEPTANCE_ROOM_SOURCE = "scheduled-steward";
+
+export const ROOM_VERIFIER_REASON = "Named by the acceptance sweep as the coworker who verifies this item and records its acceptance evidence.";
