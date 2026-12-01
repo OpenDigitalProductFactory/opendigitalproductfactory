@@ -1,3 +1,7 @@
+---
+status: active
+---
+
 # Customer submit-result contract (BI-F20763F5)
 
 **Status:** implemented
@@ -76,6 +80,8 @@ brand/nav from `s/[slug]/layout.tsx` and shows:
 - **what happens next** (ordered, brand-personalised steps),
 - **correction/cancel/contact** (reply-to-email framing + `mailto:`/`tel:` when
   the storefront has configured contact channels), and a branded return link.
+
+For booking receipts (BI-EFFF7BCA), the `booking/confirmed` path remains compatible with existing links, but the heading and instructions reflect the persisted booking status for that storefront and issued reference. Only `confirmed` gives arrival instructions. Pending guests wait for confirmation, cancelled bookings do not offer a visit, and bookings needing a new time direct the guest to the venue. An unfamiliar status never implies confirmation. Reloading the same reference reads the latest status and uses the venue's operating timezone. A reference from another storefront or an unknown reference still gives no result. This read changes neither capacity nor who can confirm a booking.
 
 `InquiryForm` now navigates to `inquiry/received`. The old `/checkout` page is
 retained only as a **back-compat redirect** that forwards any submit path still
