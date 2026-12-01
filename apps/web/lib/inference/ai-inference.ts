@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { systemPromptWithInvestmentGuidance } from "./investment-guidance-prompt";
 import { createResponseProducer, type ResponseProducer } from "../routing/response-producer";
 // apps/web/lib/ai-inference.ts
 // Shared inference module — plain server-only module (NOT "use server").
@@ -261,6 +262,8 @@ export async function callProvider(
     skillId?: string | null;
     agentMessageId?: string | null;
     buildId?: string | null;
+    /** The payload is a tokenized projection (BI-D95E97B1): no post-screen additions. */
+    projected?: boolean;
   },
 ): Promise<InferenceResult> {
   currentInferenceSignal()?.throwIfAborted();
@@ -472,7 +475,7 @@ export async function callProvider(
         readLocalThinkingBudgetEvidence: getLocalThinkingBudgetEvidence,
         fetchImpl: finite ? reassessmentNativeMessagesFetch(effectivePlan, tools) : reassessmentFetch(actualFetch, effectivePlan, tools),
         messages,
-        systemPrompt: investmentGuidance ? `${systemPrompt}\n\n${investmentGuidance}` : systemPrompt,
+        systemPrompt: systemPromptWithInvestmentGuidance(systemPrompt, investmentGuidance, attribution),
         tools,
         previousResponseId,
         mcpSession,

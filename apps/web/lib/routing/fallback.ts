@@ -358,7 +358,7 @@ export async function callWithFallbackChain(
           : !entry.providerConnectionId || entry.providerConnectionId === `provider-default-${entry.providerId}`)
           ? previousResponseId : undefined,
         mcpSession,
-        { traceId, agentId, agentMessageId, buildId, threadId },
+        { traceId, agentId, agentMessageId, buildId, threadId, projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
       ));
 
       // EP-INF-004: Record successful request for rate tracking

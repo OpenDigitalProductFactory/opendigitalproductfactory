@@ -167,6 +167,8 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     // The plan the adapter receives is a CLI transport, not an HTTP adapter.
     const attemptPlan = mocks.callProvider.mock.calls[0]![5] as { executionAdapter?: unknown } | undefined;
     expect(attemptPlan?.executionAdapter).toBe("claude-cli");
+    // No post-screen additions ride a projection.
+    expect(mocks.callProvider.mock.calls[0]![8]).toMatchObject({ projected: true });
     const sent = wire();
     expect(sent).not.toContain(PROTECTED);
     expect(sent).toContain("export const answer = 42;");

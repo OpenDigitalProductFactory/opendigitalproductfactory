@@ -203,7 +203,7 @@ export function explainExclusion(
         remediation: "Verify an eligible model within the required data boundary.", href: "/platform/ai/providers" };
     case "projection-route":
       return { message: `${bucketed.count} of ${bucketed.total} endpoints are not subscription routes, and this work may leave the installation only as a protected projection on a subscription you already hold.`,
-        remediation: "Connect or re-authenticate a subscription CLI account, or let the work run on a local model. Paid API routes are never used for protected projections.",
+        remediation: "Connect or re-authenticate a subscription CLI account (Claude Code or Codex). Paid API, HTTP-adapter and unverified local routes are never used for protected projections.",
         href: "/platform/ai/providers" };
     case "model-class":
       return {

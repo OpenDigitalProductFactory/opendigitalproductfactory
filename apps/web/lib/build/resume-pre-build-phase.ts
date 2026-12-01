@@ -931,19 +931,33 @@ export async function resumePreBuildPhase(params: {
               buildPlan: build.buildPlan,
             });
             if (regeneration.due) {
-              const { dispatchPlanForApprovedBuild } = await import("@/lib/build/plan-on-approval");
-              const regenerated = await dispatchPlanForApprovedBuild({ buildId, userId, forceRegenerate: true });
-              // BI-D95E97B1: the one-shot is spent only by an operation that may have
-              // reached a provider. A proven whole-operation hold writes nothing, so
-              // nothing has to be released (and no release can fail silently).
-              if (regenerated.kind === "routing-blocked") {
-                return { kind: "skipped", phase, reason: `plan regeneration held before any provider call: ${regenerated.reason}` };
-              }
-              await prisma.buildActivity.create({ data: {
+              // BI-D95E97B1: claim the one-shot BEFORE dispatch; the earliest claim wins
+              // a concurrent resume. Release it only on a proven whole-operation
+              // non-dispatch; any other outcome, including an uncertain one, keeps it.
+              const claim = await prisma.buildActivity.create({ data: {
                 buildId,
                 tool: PLAN_TRACEABILITY_REGENERATION_TOOL,
-                summary: "Regenerated the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
+                summary: "Regenerating the plan so each task names the acceptance criteria it satisfies; the plan gates for this build's shape require that trace.",
               } });
+              const winner = await prisma.buildActivity.findFirst({
+                where: { buildId, tool: PLAN_TRACEABILITY_REGENERATION_TOOL },
+                orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true },
+              });
+              if (winner?.id !== claim.id) {
+                await prisma.buildActivity.delete({ where: { id: claim.id } }).catch(() => undefined);
+                return { kind: "skipped", phase, reason: "another resume already holds the one plan-traceability regeneration" };
+              }
+              const { dispatchPlanForApprovedBuild } = await import("@/lib/build/plan-on-approval");
+              const regenerated = await dispatchPlanForApprovedBuild({ buildId, userId, forceRegenerate: true });
+              if (regenerated.kind === "routing-blocked") {
+                const released = await prisma.buildActivity.delete({ where: { id: claim.id } }).then(() => true, (error: unknown) => {
+                  console.error("[resume-pre-build-phase] could not release the plan-traceability claim after a proven hold:", { buildId }, error);
+                  return false;
+                });
+                return { kind: "skipped", phase, reason: released
+                  ? `plan regeneration held before any provider call: ${regenerated.reason}`
+                  : `plan regeneration held before any provider call, and its one-shot claim could not be released (it stays spent until an operator removes activity ${claim.id}): ${regenerated.reason}` };
+              }
               return { kind: "resumed", phase, via: "dispatchPlanForApprovedBuild:traceability", detail: regenerated.kind };
             }
             return { kind: "skipped", phase, reason: `plan → build ${outcome.kind}: ${outcome.reason}` };

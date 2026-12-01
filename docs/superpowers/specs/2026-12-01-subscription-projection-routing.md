@@ -119,8 +119,10 @@ refuses every entry (recorded by a guard-only attempt code, never inferred
 from error text), no provider call started, and the chain raises the same
 typed `projection-route` refusal marked not dispatched. A plan operation that
 reached a provider on any earlier attempt or round is never reported as a
-whole-operation hold, and the one-shot traceability regeneration is recorded
-only after an operation that may have dispatched. Restricted and residency floors are unchanged; with the platform local-only
+whole-operation hold. The one-shot traceability regeneration is claimed
+before dispatch (the earliest claim wins a concurrent resume), released only
+on a proven whole-operation hold, kept on any other outcome, and a claim that
+cannot be released is reported rather than dropped silently. Restricted and residency floors are unchanged; with the platform local-only
 switch on, a projected request is held (cloud is excluded by residency, local
 cannot carry a projection).
 
@@ -152,12 +154,11 @@ otherwise turn a request that used to be refused into a remote dispatch.
 Work that cannot leave keeps its existing untokenized local-only path, whose
 reliance on provider id is a pre-existing residency gap tracked separately.
 
-Plan calls for a Build carry the owner's fixed funding guidance line, which
-the provider adapter appends after screening for every routed plan attempt
-today. It is the same text regardless of payload, and it already leaves the
-installation on every plan that was not clamped to local; this change does
-not add a new class of data to it. Screening adapter-time additions is a
-separate repair.
+Plan calls for a Build normally carry the owner's funding guidance (scope,
+investment split and planning window), which the provider adapter appends
+after screening. A tokenized projection must carry only what the screen
+authorized, so a projected attempt omits that guidance; the investment
+snapshot used for telemetry is unchanged.
 
 ### Unchanged
 
