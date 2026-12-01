@@ -232,3 +232,32 @@ describe("isolated verification provisioning", () => {
     expect(mocks.db.platformConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: {} } }));
   });
 });
+
+describe("private case DEV account", () => {
+  it("sets provenance on creation, scopes exchange and retires the same identity", async () => {
+    const { preparePrivateCaseIdentity, validatePrivateCaseIdentity } = await import("./automation-fixture");
+    const first = await prepareFixture(request, actor, "http://portal:3000");
+    const account = { id: "synthetic-account", accountId: "synthetic", sourceSystem: "dpf-private-case-fixture", sourceId: first.runId, status: "prospect" };
+    const contact = { id: "synthetic-contact", accountId: account.id, isActive: true, account };
+    mocks.db.customerAccount = { create: vi.fn().mockResolvedValue(account), updateMany: vi.fn().mockResolvedValue({count: 1}) };
+    mocks.db.customerContact = { create: vi.fn().mockResolvedValue(contact), findFirst: vi.fn().mockResolvedValue(contact), updateMany: vi.fn().mockResolvedValue({count: 1}) };
+    mocks.environment.mockResolvedValueOnce({ environmentClass: "production" });
+    await expect(preparePrivateCaseIdentity(first.runId, actor, "http://portal:3000")).rejects.toThrow();
+    expect(mocks.db.customerAccount.create).not.toHaveBeenCalled();
+    const identity = await preparePrivateCaseIdentity(first.runId, actor, "http://portal:3000");
+    expect(mocks.db.customerAccount.create).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({sourceSystem: account.sourceSystem, sourceId: first.runId, status: "prospect"})}));
+    const { getWorkspaceRetainMetrics } = await import("../crm/retain-data");
+    mocks.db.customerAccount.findMany = vi.fn(async ({ where }: { where: { status: { in: string[] } } }) => where.status.in.includes(account.status) ? [account] : []);
+    mocks.db.subscription = { findMany: vi.fn().mockResolvedValue([]) };
+    mocks.db.recurringSchedule = { findMany: vi.fn().mockResolvedValue([]) };
+    mocks.db.activity = { groupBy: vi.fn().mockResolvedValue([]) };
+    const retain = await getWorkspaceRetainMetrics();
+    expect(retain.healthCounts).toEqual({ healthy: 0, watch: 0, "at-risk": 0 });
+    expect(retain.churnRiskOutreachCount).toBe(0);
+    await expect(validatePrivateCaseIdentity(first.runId, actor, "http://portal:3000", "foreign")).rejects.toThrow();
+    await expect(validatePrivateCaseIdentity(first.runId, actor, "http://portal:3000", contact.id)).resolves.toEqual(identity);
+    await retireFixtureRun(first.runId, actor);
+    expect(mocks.db.customerAccount.updateMany).toHaveBeenCalledWith({where: {id: account.id, sourceSystem: account.sourceSystem, sourceId: first.runId}, data: {status: "archived"}});
+    await expect(validatePrivateCaseIdentity(first.runId, actor, "http://portal:3000", contact.id)).rejects.toThrow();
+  });
+});

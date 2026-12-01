@@ -144,6 +144,73 @@ export async function prepareFixture(request: FixtureRequest, actor: FixtureActo
   }, { timeout: 30_000 });
 }
 
+const PRIVATE_CASE_SOURCE = "dpf-private-case-fixture";
+
+function privateCaseIdentity(result: unknown) {
+  if (!isRecord(result) || !("privateCaseIdentity" in result)) return null;
+  const value = result.privateCaseIdentity;
+  if (!isRecord(value) || typeof value.contactId !== "string" || typeof value.accountId !== "string") {
+    throw new Error("Incomplete private case fixture binding.");
+  }
+  return { accountId: value.accountId, contactId: value.contactId };
+}
+
+async function ownedPrivateCaseRun(db: Prisma.TransactionClient, runId: string, actor: FixtureActor, baseUrl: string) {
+  const env = await loadEnvironmentClassResolution({ readConfig: async key =>
+    (await db.platformConfig.findUnique({ where: { key } }))?.value ?? null });
+  if (env.environmentClass !== "development") throw new Error("Customer fixture requires local DEV admission.");
+  await lockFixtureRun(db, runId);
+  const run = await db.runtimeVerification.findUnique({ where: { verificationId: runId } });
+  if (!run?.workCapsuleId || run.kind !== RUN_KIND || run.status !== "running" || isFixtureRetired(run.result)) {
+    throw new Error("Private case fixture run is unavailable.");
+  }
+  const owner = readAuthority(run.result);
+  if (actor.userId !== owner.userId || actor.agentId !== owner.agentId || actor.taskRunId !== owner.taskRunId) {
+    throw new Error("Private case fixture belongs to another verifier.");
+  }
+  await requireActor(actor, run.workCapsuleId, db);
+  const room = await db.workroom.findUniqueOrThrow({ where: { id: run.workCapsuleId } });
+  fixtureLifetime(new Date(), await requireLease(owner.leaseId, room, baseUrl, db), new Date(owner.expiresAt));
+  return run;
+}
+
+// Internal identity stage. The portal must also bind the assigned case before issuing a link.
+export async function preparePrivateCaseIdentity(runId: string, actor: FixtureActor, baseUrl: string) {
+  return prisma.$transaction(async db => {
+    const run = await ownedPrivateCaseRun(db, runId, actor, baseUrl);
+    const existing = privateCaseIdentity(run.result);
+    if (existing) return existing;
+    const account = await db.customerAccount.create({ data: {
+      accountId: `FIX-${randomUUID()}`, name: "Private case verification", status: "prospect",
+      sourceSystem: PRIVATE_CASE_SOURCE, sourceId: runId,
+    } });
+    const contact = await db.customerContact.create({ data: {
+      accountId: account.id, email: `verification-${randomUUID()}@example.invalid`,
+      doNotContact: true, preferredNotificationChannel: "none",
+    } });
+    const identity = { accountId: account.id, contactId: contact.id };
+    await db.runtimeVerification.update({ where: { id: run.id, updatedAt: run.updatedAt,
+      result: { equals: run.result as Prisma.InputJsonValue } }, data: {
+      result: { ...(run.result as Prisma.JsonObject), privateCaseIdentity: identity },
+    } });
+    return identity;
+  });
+}
+
+export async function validatePrivateCaseIdentity(runId: string, actor: FixtureActor, baseUrl: string, contactId: string) {
+  return prisma.$transaction(async db => {
+    const run = await ownedPrivateCaseRun(db, runId, actor, baseUrl);
+    const identity = privateCaseIdentity(run.result);
+    if (!identity || identity.contactId !== contactId) throw new Error("Wrong private case fixture contact.");
+    const current = await db.customerContact.findFirst({ where: {
+      id: contactId, accountId: identity.accountId, isActive: true, mergedIntoId: null,
+      account: { sourceSystem: PRIVATE_CASE_SOURCE, sourceId: runId, status: "prospect", mergedIntoId: null },
+    }, select: { id: true } });
+    if (!current) throw new Error("Private case fixture contact is unavailable.");
+    return identity;
+  });
+}
+
 export async function validateFixtureExchange(userId: string, binding: { runId: string; profile: string; slot: number; requestedBy: string }, baseUrl: string) {
   return prisma.$transaction(async db => {
     await requireFixtureEnvironment(db);
@@ -200,6 +267,14 @@ export async function retireFixtureRun(runId: string, actor?: FixtureActor) {
     await db.oAuthRefreshToken.updateMany({ where: { userId: { in: ids }, revokedAt: null }, data: { revokedAt: now } });
     await db.user.updateMany({ where: { id: { in: ids }, automationVerificationId: run.id }, data: { isActive: false } });
     await db.principal.updateMany({ where: { id: { in: principalIds } }, data: { status: "inactive" } });
+    const privateIdentity = privateCaseIdentity(run.result);
+    if (privateIdentity) {
+      const accountWhere = { id: privateIdentity.accountId, sourceSystem: PRIVATE_CASE_SOURCE, sourceId: runId };
+      const contact = await db.customerContact.updateMany({ where: { id: privateIdentity.contactId,
+        accountId: privateIdentity.accountId, account: accountWhere }, data: { isActive: false } });
+      const account = await db.customerAccount.updateMany({ where: accountWhere, data: { status: "archived" } });
+      if (contact.count !== 1 || account.count !== 1) throw new Error("Private case fixture retirement binding changed.");
+    }
     await audit(db, owner, runId, run.workCapsuleId, null, "cleanup-complete");
     // Cleanup is not a UX verdict. Keep real outcomes and use the existing
     // result for lifecycle idempotence. A concurrent verifier changes updatedAt
