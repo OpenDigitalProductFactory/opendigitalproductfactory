@@ -191,12 +191,15 @@ async function prepareRoute(
       allowedProviders: screen.routeContext.allowedProviders,
       deniedProviders: screen.routeContext.deniedProviders,
       residencyPolicy: screen.routeContext.residencyPolicy,
-      // EP-MODEL-TIER-ROUTING: a "local"-tier call forces local_only (keep
-      // small/simple work on-box) even when the global switch is off; "robust"
-      // leaves routing free to prefer a frontier endpoint. The global local-only
-      // switch still wins for every call (the sovereign master toggle).
+      // Residency comes from the screen, the task requirement and the explicit
+      // platform local-only switch (the sovereign master toggle). `modelTier`
+      // is a cost/quality preference only and never sets local_only here; see
+      // buildInitialRouteContext (BI-8B4359DE, BI-D95E97B1).
     },
   });
+  // A tokenized projection may ride only the installation's subscription CLI
+  // or local routes, on the first attempt and on every fallback (BI-D95E97B1).
+  if (screen.receipt.transformation === "tokenized") contract.tokenizedProjection = true;
 
   const requestedBudgetClass = contract.budgetClass;
   if (prep?.nativeRuntime) contract = { ...contract, budgetClass: spendAwareBudgetClass(contract.budgetClass, prep.nativeRuntime.budgetStatus) };
@@ -214,7 +217,8 @@ async function prepareRoute(
       taskType,
       "No active endpoint manifests found. Configure at least one AI provider with a profiled model.",
       0,
-      undefined, options?.agentId, routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, 0, []),
+      undefined, options?.agentId, routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, 0, [],
+        screen.receipt.maskAttemptReason),
     );
   }
 
@@ -348,7 +352,9 @@ export async function routeAndCall(
   } catch (error) {
     // A preceding reconciliation attempt may already have called a provider.
     if (error instanceof NoEligibleEndpointsError || error instanceof WorkroomPayloadBoundaryError) {
-      error.providerDispatch = !reconciled && !dispatchStarted ? "not-started" : "unknown";
+      error.providerDispatch = !reconciled
+        && (!dispatchStarted || (error instanceof NoEligibleEndpointsError && error.chainDispatchFree === true))
+        ? "not-started" : "unknown";
     }
     throw error;
   }
@@ -412,7 +418,8 @@ async function routeAndCallAttempt(
   const persistFailedDecision = () => persistFailedRouteDecision(decision, options);
   const noEligible = (reason: string, missingCapability?: string) => new NoEligibleEndpointsError(
     taskType, reason, decision.excludedCount, missingCapability, options?.agentId,
-    routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, decision.excludedCount, decision.excludedReasons));
+    routingEligibilitySummary(contract.sensitivity, contract.residencyPolicy, decision.excludedCount, decision.excludedReasons,
+      decision.inferenceDataScreenReceipt?.maskAttemptReason));
 
   // EP-AGENT-CAP-002: Agent capability floor — hard block, no graceful degradation.
   // Only throw if the routing evidence shows the capability floor was the ACTUAL cause
@@ -483,6 +490,15 @@ async function routeAndCallAttempt(
     // Local-only inference: fail LOUDLY and specifically rather than letting the
     // generic "no eligible endpoints" mask the real cause (cloud is disabled and
     // no local model qualified for this task's tier/capability/context).
+    if (contract.residencyPolicy === "local_only" && contract.tokenizedProjection) {
+      // BI-D95E97B1: a protected projection never runs on a local-labelled
+      // endpoint, so adding a local model cannot clear this hold.
+      throw noEligible(
+        `Task '${taskType}' carries a protected projection, which may leave only on a subscription CLI account, ` +
+        `and local-only inference is ON, so it is held before any provider call. ` +
+        `It runs once local-only inference is turned off in Admin > AI > Providers & Routing with a signed-in subscription CLI (Claude Code or Codex) connected.`,
+      );
+    }
     if (contract.residencyPolicy === "local_only") {
       const screenedBlockReason = screenedLocalOnlyBlockReason(decision, taskType);
       throw noEligible(

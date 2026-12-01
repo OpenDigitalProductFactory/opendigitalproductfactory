@@ -4107,6 +4107,18 @@
         "sources"
       ]
     },
+    "docs/founder-kernel/wiki/principles/capability-preference-never-sets-residency.md": {
+      "publicHref": "/founder-kernel/wiki/principles/capability-preference-never-sets-residency/",
+      "portalHref": null,
+      "publishedPublic": true,
+      "publishedPortal": false,
+      "anchors": [
+        "rule",
+        "why",
+        "how-to-apply",
+        "status"
+      ]
+    },
     "docs/founder-kernel/wiki/principles/check-tool-signals-first.md": {
       "publicHref": "/founder-kernel/wiki/principles/check-tool-signals-first/",
       "portalHref": null,
