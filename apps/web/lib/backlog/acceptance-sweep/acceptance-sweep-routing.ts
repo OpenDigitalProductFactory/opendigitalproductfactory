@@ -95,6 +95,7 @@ export function ownsFailedCheck(projection: OwedAcceptance): boolean {
 
 const COUNTER = {
   routed: "routed",
+  rebound: "routed",
   "already-routed": "alreadyRouted",
   "routed-unresolved": "routedUnresolved",
   unroutable: "unroutable",

@@ -32,6 +32,7 @@ import type { InPlatformOwnerDb } from "./in-platform-owners";
 import type { AgedSweepCandidate } from "./acceptance-sweep-routing";
 import type { DeliveryActorDb } from "./delivery-actors";
 import { issueAcceptanceObjectiveMappingPacket, type IssuePacketDb } from "./issue-objective-mapping-packet";
+import { rebindStaleAcceptanceVerifier, type RebindVerifierDb } from "./rebind-stale-verifier";
 import { routeAgedItems, type AcceptanceRouteDb, type RouteOutcome } from "./route-aged-item";
 import {
   COMPLETION_TRANSITION_TOOL,
@@ -147,7 +148,7 @@ type RouteTextDb = {
 
 type SweepDb = RoomDb & AcceptancePoolAgeDb & AcceptanceSweepPageDb & OwedSnapshotDb & InPlatformOwnerDb
   & AcceptanceSweepCloseDb & PlatformConfigDb & AcceptanceRouteDb & AccountableOwnerDb & RouteTextDb & IssuePacketDb
-  & DeliveryActorDb & TerminalTransitionClient;
+  & DeliveryActorDb & TerminalTransitionClient & RebindVerifierDb;
 
 /**
  * Give this run's aged, non-closable items a steward room each (BI-C1781121).
@@ -158,7 +159,7 @@ type SweepDb = RoomDb & AcceptancePoolAgeDb & AcceptanceSweepPageDb & OwedSnapsh
  * objective-mapping packet (BI-099A0BA3, issue-objective-mapping-packet.ts).
  */
 export async function routeAgedSweepCandidates(
-  db: AcceptanceRouteDb & AccountableOwnerDb & RouteTextDb & IssuePacketDb,
+  db: AcceptanceRouteDb & AccountableOwnerDb & RouteTextDb & IssuePacketDb & RebindVerifierDb,
   now: Date,
   candidates: readonly AgedSweepCandidate[],
   limit: number,
@@ -183,6 +184,7 @@ export async function routeAgedSweepCandidates(
     resolveOwnerUserId: async () => (await resolveWorkOwner(db, {})).userId,
     issuePacket: (args) => issueAcceptanceObjectiveMappingPacket({ db, now, ...args }),
     verifierWriterGap: storedGrantWriterGap,
+    rebindVerifier: (input) => rebindStaleAcceptanceVerifier(db, input),
   });
 }
 
