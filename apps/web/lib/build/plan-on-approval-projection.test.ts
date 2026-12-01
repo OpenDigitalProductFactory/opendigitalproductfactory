@@ -20,12 +20,23 @@ describe("plan generation projection (BI-D95E97B1)", () => {
   it("forwards the Workroom binding as the route's projection and omits it when absent", async () => {
     const projection = workroomProjectionBinding(ROOM)!;
     await generateNormalizedPlan({ buildId: "FB-1", title: "t", designDoc: {}, biTitle: null, biBody: null,
-      verifiedPaths: [], projection, log: async () => {} });
+      verifiedPaths: [], resolveProjection: async () => projection, log: async () => {} });
     expect(routeAndCall.mock.calls[0]?.[3]).toMatchObject({ responseRehydration: projection });
     routeAndCall.mockClear();
     await generateNormalizedPlan({ buildId: "FB-1", title: "t", designDoc: {}, biTitle: null, biBody: null,
       verifiedPaths: [], log: async () => {} });
     expect(routeAndCall.mock.calls[0]?.[3]).not.toHaveProperty("responseRehydration");
+  });
+
+  it("re-reads the binding before every routed attempt, including the JSON retry", async () => {
+    const projection = workroomProjectionBinding(ROOM)!;
+    const resolveProjection = vi.fn().mockResolvedValueOnce(projection).mockResolvedValueOnce(undefined);
+    routeAndCall.mockResolvedValueOnce({ content: "not json", providerId: "anthropic-sub" });
+    await generateNormalizedPlan({ buildId: "FB-1", title: "t", designDoc: {}, biTitle: null, biBody: null,
+      verifiedPaths: [], resolveProjection, log: async () => {} });
+    expect(resolveProjection).toHaveBeenCalledTimes(2);
+    expect(routeAndCall.mock.calls[0]?.[3]).toMatchObject({ responseRehydration: projection });
+    expect(routeAndCall.mock.calls[1]?.[3]).not.toHaveProperty("responseRehydration");
   });
 
   it("derives no binding from an archived, ownerless or missing room", () => {
@@ -38,7 +49,7 @@ describe("plan generation projection (BI-D95E97B1)", () => {
   it("lets a plan request with a protected contact leave only as a tokenized projection", async () => {
     await generateNormalizedPlan({ buildId: "FB-1", title: "t", designDoc: {}, biTitle: "Synthetic",
       biBody: "Ask planner.synthetic@example.test before changing the export.", verifiedPaths: [],
-      projection: workroomProjectionBinding(ROOM), log: async () => {} });
+      resolveProjection: async () => workroomProjectionBinding(ROOM), log: async () => {} });
     const [messages, systemPrompt, , options] = routeAndCall.mock.calls[0]!;
     const screen = (responseRehydration?: unknown) => createRoutedInferenceScreen({ messages, systemPrompt,
       taskType: "build-plan", routeContext: { sensitivity: "development" }, ...(responseRehydration ? { responseRehydration } : {}) } as never);

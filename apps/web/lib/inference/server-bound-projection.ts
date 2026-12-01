@@ -40,29 +40,30 @@ export function workroomProjectionBinding(
 }
 
 type BuildRoomRecord = ProjectionRoomRecord & {
+  featureBuildId: string | null;
   scopeClaims: unknown;
   backlogItemId: string | null;
   repositoryFullName: string | null;
 };
 export type BuildWorkroomProjectionDeps = {
-  readRoom?: (featureBuildId: string) => Promise<BuildRoomRecord | null>;
+  readRoom?: (buildId: string) => Promise<BuildRoomRecord | null>;
   ceiling?: (room: BuildRoomRecord) => Promise<string>;
 };
 
 /**
- * Projection for a Build's own Workroom, read fresh on every call. Only a room
- * whose canonical sensitivity ceiling is public may project; a confidential,
- * restricted, internal or unreadable room adds no binding, so the screen keeps
- * its existing refusal. Read again before each generation so a changed room
- * cannot reuse an earlier answer.
+ * Projection for a Build's canonical Build Studio Workroom (idempotency key
+ * `build-studio:<buildId>`), read fresh on every call. The room must still
+ * point at this Build; only a room whose canonical sensitivity ceiling is
+ * public may project. A confidential, restricted, internal, mismatched or
+ * unreadable room adds no binding, so the screen keeps its existing refusal.
  */
 export async function buildWorkroomProjection(
-  featureBuildId: string,
+  build: { id: string; buildId: string },
   deps: BuildWorkroomProjectionDeps = {},
 ): Promise<RehydrationRouteBinding | undefined> {
   try {
-    const room = await (deps.readRoom ?? readBuildRoom)(featureBuildId);
-    if (!room) return undefined;
+    const room = await (deps.readRoom ?? readBuildRoom)(build.buildId);
+    if (!room || room.featureBuildId !== build.id) return undefined;
     const ceiling = await (deps.ceiling ?? roomCeiling)(room);
     return ceiling === "public" ? workroomProjectionBinding(room) : undefined;
   } catch {
@@ -71,13 +72,12 @@ export async function buildWorkroomProjection(
 }
 
 // Imported lazily so this module stays free of the database client.
-async function readBuildRoom(featureBuildId: string): Promise<BuildRoomRecord | null> {
+async function readBuildRoom(buildId: string): Promise<BuildRoomRecord | null> {
   const { prisma } = await import("@dpf/db");
-  return prisma.workroom.findFirst({
-    where: { featureBuildId, archivedAt: null },
-    orderBy: { createdAt: "desc" },
+  return prisma.workroom.findUnique({
+    where: { idempotencyKey: `build-studio:${buildId}` },
     select: { capsuleId: true, archivedAt: true, requestedByPrincipalId: true, createdByPrincipalId: true,
-      scopeClaims: true, backlogItemId: true, repositoryFullName: true },
+      featureBuildId: true, scopeClaims: true, backlogItemId: true, repositoryFullName: true },
   });
 }
 

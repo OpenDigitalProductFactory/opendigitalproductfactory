@@ -62,7 +62,7 @@ vi.mock("@/lib/routing/provider-capacity/snapshots", () => ({ loadProviderCapaci
 
 import { makeEndpoint } from "@/lib/routing/__fixtures__/pipeline-v2-fixtures";
 import { accountExecutionVersion } from "@/lib/routing/provider-account-candidates";
-import { InferenceError } from "@/lib/routing/inference-error";
+import { InferenceError, NoEligibleEndpointsError } from "@/lib/routing/inference-error";
 import type { EndpointManifest } from "@/lib/routing/types";
 import { dispatchRoutedSemanticReview } from "./routed-semantic-review";
 import { resolveSemanticReviewRoute, type ServerReadReviewArtifact } from "./semantic-review-source-sensitivity";
@@ -166,7 +166,7 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     expect(mocks.callProvider.mock.calls[0]![0]).toBe("anthropic-sub");
     // The plan the adapter receives is a CLI transport, not an HTTP adapter.
     const attemptPlan = mocks.callProvider.mock.calls[0]![5] as { executionAdapter?: unknown } | undefined;
-    expect(attemptPlan?.executionAdapter ?? "claude-cli").toBe("claude-cli");
+    expect(attemptPlan?.executionAdapter).toBe("claude-cli");
     const sent = wire();
     expect(sent).not.toContain(PROTECTED);
     expect(sent).toContain("export const answer = 42;");
@@ -210,9 +210,13 @@ describe("production-path review on a subscription CLI route (BI-D95E97B1)", () 
     expect(captured).not.toBeNull();
     const [decision, messages, systemPrompt, tools, plan, ...rest] = captured!;
     expect(decision.inferenceDataScreenReceipt?.transformation).toBe("tokenized");
-    await expect(fallback.callWithFallbackChain(decision, messages, systemPrompt, tools,
-      { ...(plan ?? {}), executionAdapter: "chat" } as never, ...rest)).rejects.toThrow(/requires a subscription CLI route/);
+    const refusal = await fallback.callWithFallbackChain(decision, messages, systemPrompt, tools,
+      { ...(plan ?? {}), executionAdapter: "chat" } as never, ...rest).catch((error: unknown) => error);
     expect(mocks.callProvider).not.toHaveBeenCalled();
+    // A typed, proven-not-dispatched hold, not a provider failure.
+    expect(refusal).toBeInstanceOf(NoEligibleEndpointsError);
+    expect(refusal).toMatchObject({ providerDispatch: "not-started", chainDispatchFree: true,
+      eligibility: { exclusions: [{ bucket: "projection-route", count: 1 }] } });
   });
 
   it("AC-3: a failed subscription attempt does not fall back to a direct-API account", async () => {

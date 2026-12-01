@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   routeAndCall: vi.fn(),
   featureBuildFindUnique: vi.fn(),
-  workroomFindFirst: vi.fn(),
+  workroomFindUnique: vi.fn(),
   ceiling: vi.fn(),
   activity: vi.fn(),
 }));
@@ -14,7 +14,7 @@ vi.mock("@dpf/db", () => ({
   prisma: {
     featureBuild: { findUnique: mocks.featureBuildFindUnique },
     backlogItem: { findUnique: vi.fn(async () => ({ title: "Synthetic", body: "Ask planner.synthetic@example.test.", effortSize: "small" })) },
-    workroom: { findFirst: mocks.workroomFindFirst },
+    workroom: { findUnique: mocks.workroomFindUnique },
     buildActivity: { create: mocks.activity },
   },
 }));
@@ -30,7 +30,7 @@ import { dispatchPlanForApprovedBuild } from "./plan-on-approval";
 import { NoEligibleEndpointsError } from "@/lib/routing/inference-error";
 import { routingEligibilitySummary } from "@/lib/inference/routing-exclusion-buckets";
 
-const ROOM = { capsuleId: "WC-SYNTHETIC", archivedAt: null, requestedByPrincipalId: "PRN-SYNTHETIC", createdByPrincipalId: null,
+const ROOM = { capsuleId: "WC-SYNTHETIC", archivedAt: null, featureBuildId: "fb-internal", requestedByPrincipalId: "PRN-SYNTHETIC", createdByPrincipalId: null,
   scopeClaims: [], backlogItemId: "BI-SYNTHETIC", repositoryFullName: "synthetic-org/synthetic-repo" };
 
 function held() {
@@ -45,7 +45,7 @@ beforeEach(() => {
   mocks.activity.mockResolvedValue({});
   mocks.featureBuildFindUnique.mockResolvedValue({ id: "fb-internal", phase: "plan", title: "Synthetic build", description: "Synthetic",
     buildPlan: null, designDoc: { proposedApproach: "Synthetic approach" }, kind: "feature", originatingBacklogItemId: "bi-internal" });
-  mocks.workroomFindFirst.mockResolvedValue(ROOM);
+  mocks.workroomFindUnique.mockResolvedValue(ROOM);
   mocks.routeAndCall.mockRejectedValue(held());
 });
 
@@ -53,7 +53,7 @@ describe("plan entry projection and typed hold (BI-D95E97B1)", () => {
   it("binds a public Build Workroom read from the server and returns a typed routing hold", async () => {
     mocks.ceiling.mockResolvedValue("public");
     const outcome = await dispatchPlanForApprovedBuild({ buildId: "FB-SYNTHETIC", userId: "user-synthetic" });
-    expect(mocks.workroomFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { featureBuildId: "fb-internal", archivedAt: null } }));
+    expect(mocks.workroomFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "build-studio:FB-SYNTHETIC" } }));
     expect(mocks.routeAndCall.mock.calls[0]?.[3]).toMatchObject({ responseRehydration: {
       subject: { kind: "team", id: "WC-SYNTHETIC" }, pathPrefixes: ["messages[0].content"] } });
     expect(outcome).toMatchObject({ kind: "routing-blocked",
@@ -67,9 +67,19 @@ describe("plan entry projection and typed hold (BI-D95E97B1)", () => {
   });
 
   it("adds no binding when the Build has no readable room", async () => {
-    mocks.workroomFindFirst.mockResolvedValue(null);
+    mocks.workroomFindUnique.mockResolvedValue(null);
     await dispatchPlanForApprovedBuild({ buildId: "FB-SYNTHETIC", userId: "user-synthetic" });
     expect(mocks.ceiling).not.toHaveBeenCalled();
+    expect(mocks.routeAndCall.mock.calls[0]?.[3]).not.toHaveProperty("responseRehydration");
+  });
+
+  it.each([
+    ["a room now pointing at another Build", { ...ROOM, featureBuildId: "fb-other" }],
+    ["an archived room", { ...ROOM, archivedAt: new Date(0) }],
+  ])("adds no binding for %s", async (_label, room) => {
+    mocks.ceiling.mockResolvedValue("public");
+    mocks.workroomFindUnique.mockResolvedValue(room);
+    await dispatchPlanForApprovedBuild({ buildId: "FB-SYNTHETIC", userId: "user-synthetic" });
     expect(mocks.routeAndCall.mock.calls[0]?.[3]).not.toHaveProperty("responseRehydration");
   });
 

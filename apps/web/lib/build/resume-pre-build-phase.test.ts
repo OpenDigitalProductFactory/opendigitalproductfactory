@@ -14,6 +14,7 @@ const autoResolveDecomposeMock = vi.fn();
 const buildActivityFindManyMock = vi.fn();
 const backlogItemActivityFindFirstMock = vi.fn();
 const buildActivityCreateMock = vi.fn();
+const buildActivityDeleteMock = vi.fn();
 const decideRegenerationMock = vi.fn();
 vi.mock("@/lib/build/plan-traceability-regeneration", () => ({
   PLAN_TRACEABILITY_REGENERATION_TOOL: "plan-coverage:regenerated",
@@ -27,6 +28,7 @@ vi.mock("@dpf/db", () => ({
     buildActivity: {
       findMany: (...args: unknown[]) => buildActivityFindManyMock(...args),
       create: (...args: unknown[]) => buildActivityCreateMock(...args),
+      delete: (...args: unknown[]) => buildActivityDeleteMock(...args),
     },
     backlogItemActivity: { findFirst: (...args: unknown[]) => backlogItemActivityFindFirstMock(...args) },
     // abandonStrandedPreBuild wraps its work in a $transaction; run the callback
@@ -180,6 +182,31 @@ describe("resumePreBuildPhase (BI-9257CF19)", () => {
     expect(buildActivityCreateMock).toHaveBeenCalledWith({ data: expect.objectContaining({ buildId: "FB-TRACE", tool: "plan-coverage:regenerated" }) });
     expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-TRACE", userId: "uT", forceRegenerate: true });
     expect(out).toMatchObject({ kind: "resumed", via: "dispatchPlanForApprovedBuild:traceability" });
+  });
+
+  it("does not spend the one traceability regeneration on a typed routing hold (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({
+      designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "pass" },
+      originatingBacklogItemId: "item-row",
+    });
+    performPlanToBuildTransitionMock.mockResolvedValue({ kind: "gate-blocked", reason: "plan lanes" });
+    decideRegenerationMock.mockResolvedValue({ due: true });
+    buildActivityCreateMock.mockResolvedValue({ id: "marker-1" });
+    buildActivityDeleteMock.mockReset().mockResolvedValue({});
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-TRACE-HOLD", phase: "plan", userId: "uT" });
+    expect(buildActivityDeleteMock).toHaveBeenCalledWith({ where: { id: "marker-1" } });
+    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("held before any provider call") });
+  });
+
+  it("reports a held plan repair as held (BI-D95E97B1)", async () => {
+    findUniqueMock.mockResolvedValue({ designDoc: { x: 1 }, buildPlan: { tasks: [{ title: "t" }] }, planReview: { decision: "fail" } });
+    dispatchPlanMock.mockResolvedValueOnce({ kind: "routing-blocked", reason: "synthetic hold",
+      eligibility: { sensitivity: "development", residencyPolicy: "local_only", excludedCount: 1, exclusions: [] }, durationMs: 1 });
+    const out = await resumePreBuildPhase({ buildId: "FB-REPAIR-HOLD", phase: "plan", userId: "uR" });
+    expect(dispatchPlanMock).toHaveBeenCalledWith({ buildId: "FB-REPAIR-HOLD", userId: "uR", forceRegenerate: true });
+    expect(out).toMatchObject({ kind: "skipped", reason: expect.stringContaining("held before any provider call") });
   });
 
   it("keeps the plan when regeneration cannot move the build", async () => {

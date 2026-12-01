@@ -234,10 +234,11 @@ export async function generateNormalizedPlan(args: {
   /** FeatureBuild this generation belongs to — threaded into AdapterRunTelemetry
    *  so completeBuildPhaseRun can meter the plan phase (BI-0A6B8B38). */
   buildId?: string;
-  /** Server-derived projection binding from the Build's own Workroom record
-   *  (BI-D95E97B1). Lets the screen tokenize protected values for a
-   *  subscription route; plan output is never restored. Absent = unchanged. */
-  projection?: import("@/lib/govern/data/rehydration-token-vault").RehydrationRouteBinding;
+  /** Reads the server-derived projection binding from the Build's canonical
+   *  Workroom before EVERY routed attempt (BI-D95E97B1). Lets the screen
+   *  tokenize protected values for a subscription route; plan output is never
+   *  restored. Absent, or resolving to undefined, leaves routing unchanged. */
+  resolveProjection?: () => Promise<import("@/lib/govern/data/rehydration-token-vault").RehydrationRouteBinding | undefined>;
   log: (summary: string) => Promise<void>;
 }): Promise<{ plan: { fileStructure?: unknown[]; tasks?: unknown[] } } | { error: string }> {
   const { routeAndCall } = await import("@/lib/inference/routed-inference");
@@ -274,6 +275,7 @@ export async function generateNormalizedPlan(args: {
       attempt === 1
         ? "You are a senior software engineer creating a precise, actionable implementation plan. Respond with ONLY valid JSON."
         : "Your previous response was not valid JSON — it was likely truncated mid-array or wrapped in prose. Respond with ONLY the COMPLETE, valid JSON object (both the fileStructure and tasks arrays fully closed). No prose, no markdown fences.";
+    const projection = await args.resolveProjection?.();
     const response = await routeAndCall(
       [{ role: "user" as const, content: prompt }],
       systemPrompt,
@@ -283,7 +285,7 @@ export async function generateNormalizedPlan(args: {
         budgetClass: "quality_first",
         ...(args.modelTier ? { modelTier: args.modelTier } : {}),
         ...(args.buildId ? { buildId: args.buildId } : {}),
-        ...(args.projection ? { responseRehydration: args.projection } : {}),
+        ...(projection ? { responseRehydration: projection } : {}),
         // Empty on the first attempt; carries the endpoints that already failed
         // to produce parseable JSON on later ones. If every endpoint is denied,
         // routing falls back rather than refusing — the platform must stay
@@ -491,10 +493,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
     // fresh before every generation; a non-public, archived, ownerless or
     // unreadable room adds none.
     const { buildWorkroomProjection } = await import("@/lib/inference/server-bound-projection");
-    const planProjection = async () => {
-      const projection = await buildWorkroomProjection(build.id);
-      return projection ? { projection } : {};
-    };
+    const resolveProjection = () => buildWorkroomProjection({ id: build.id, buildId });
 
     await log("Dispatching plan generation via portal inference");
 
@@ -508,7 +507,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
       verifiedPaths,
       modelTier: planModelTier,
       sensitivity: planRouteSensitivity,
-      ...(await planProjection()),
+      resolveProjection,
       log,
     });
     if ("error" in gen) {
@@ -555,7 +554,7 @@ async function dispatchPlanForApprovedBuildInner(params: {
         priorReviewIssues: review.issues,
         modelTier: planModelTier,
         sensitivity: planRouteSensitivity,
-        ...(await planProjection()),
+        resolveProjection,
         log,
       });
       if ("error" in revised) {

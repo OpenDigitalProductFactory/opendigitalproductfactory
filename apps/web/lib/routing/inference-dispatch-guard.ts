@@ -2,6 +2,8 @@ import type { InferenceDataScreenReceipt } from "@/lib/inference/data-screening/
 import { isDecisionVersionSnapshotStillFresh } from "@/lib/govern/data/policy-enforcement";
 import { isLocalProviderId } from "./provider-locality";
 import { isTokenizedProjectionAdapterAllowed, isTokenizedProjectionRouteEligible, TOKENIZED_PROJECTION_ROUTE_EXCLUSION } from "./tokenized-projection-route";
+import { NoEligibleEndpointsError } from "./inference-error";
+import { routingEligibilitySummary } from "@/lib/inference/routing-exclusion-buckets";
 import type { SensitivityLevel } from "./types";
 
 type GuardedDecision = {
@@ -175,4 +177,23 @@ export function tokenizedAttemptRefusal(
   return decision.inferenceDataScreenReceipt?.transformation === "tokenized"
     && !isTokenizedProjectionAdapterAllowed(providerId, executionAdapter)
     ? TOKENIZED_PROJECTION_ROUTE_EXCLUSION : null;
+}
+
+/**
+ * BI-D95E97B1: when every chain entry was refused by the projection transport
+ * check, no provider call started; report the typed hold, not a provider failure.
+ */
+export function throwIfOnlyProjectionRefusals(
+  decision: GuardedDecision & { taskType: string },
+  attempts: ReadonlyArray<{ endpointId: string; error: string }>,
+  chainLength: number,
+): void {
+  if (chainLength === 0 || attempts.length !== chainLength
+    || !attempts.every((attempt) => attempt.error === TOKENIZED_PROJECTION_ROUTE_EXCLUSION)) return;
+  const error = new NoEligibleEndpointsError(decision.taskType, TOKENIZED_PROJECTION_ROUTE_EXCLUSION, chainLength, undefined, undefined,
+    routingEligibilitySummary(decision.sensitivity, "unknown", chainLength,
+      attempts.map((attempt) => `${attempt.endpointId}: ${attempt.error}`), decision.inferenceDataScreenReceipt?.maskAttemptReason));
+  error.providerDispatch = "not-started";
+  error.chainDispatchFree = true;
+  throw error;
 }

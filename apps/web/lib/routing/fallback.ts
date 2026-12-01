@@ -44,7 +44,7 @@ import {
 } from "@/lib/inference/provider-reconciliation";
 import {
   assertInferenceDispatchScreen,
-  isEligibleForScreenedDispatch, tokenizedAttemptRefusal,
+  isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals,
   requiresInferenceDispatchScreen,
 } from "./inference-dispatch-guard";
 import {
@@ -766,7 +766,7 @@ export async function callWithFallbackChain(
   if (changedAccounts.length > 0) throw changedAccounts.at(-1)!;
 
   if (capacityDeferrals.length === chain.length) throw capacityDeferrals.at(-1)!;
-  if (allowanceRefusals.length === chain.length) throw allowanceRefusals.at(-1)!;
+  if (allowanceRefusals.length === chain.length) throw allowanceRefusals.at(-1)!; throwIfOnlyProjectionRefusals(decision, attempts, chain.length);
 
   if (reconciledProviders.size > 0) {
     throw new ProviderReconciliationRequiredError(reconciledProviders, attempts);

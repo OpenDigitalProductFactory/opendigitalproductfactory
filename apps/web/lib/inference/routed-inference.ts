@@ -352,7 +352,9 @@ export async function routeAndCall(
   } catch (error) {
     // A preceding reconciliation attempt may already have called a provider.
     if (error instanceof NoEligibleEndpointsError || error instanceof WorkroomPayloadBoundaryError) {
-      error.providerDispatch = !reconciled && !dispatchStarted ? "not-started" : "unknown";
+      error.providerDispatch = !reconciled
+        && (!dispatchStarted || (error instanceof NoEligibleEndpointsError && error.chainDispatchFree === true))
+        ? "not-started" : "unknown";
     }
     throw error;
   }

@@ -27,6 +27,8 @@ export type RoutingEligibility = {
 /** A routing refusal is not proof of zero dispatch until the outer call attests it. */
 export class NoEligibleEndpointsError extends Error {
   providerDispatch: "not-started" | "unknown" = "unknown";
+  /** The fallback chain refused every entry before any provider call (BI-D95E97B1). */
+  chainDispatchFree?: true;
   constructor(
     public readonly taskType: string,
     public readonly reason: string,
