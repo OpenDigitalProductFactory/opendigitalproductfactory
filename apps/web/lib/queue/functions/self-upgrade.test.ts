@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   resolvePromoterArtifact: vi.fn(),
   runPromoterReadiness: vi.fn(),
   getCooldownUntil: vi.fn().mockResolvedValue(null),
+  claimConfirmedDeadlineRetry: vi.fn().mockResolvedValue(false),
   recordCooldown: vi.fn().mockResolvedValue(undefined),
   clearCooldown: vi.fn().mockResolvedValue(undefined),
   evaluateHostMemoryGuard: vi.fn().mockResolvedValue({ defer: false }),
@@ -148,6 +149,7 @@ vi.mock("@/lib/self-upgrade/promoter", async (importOriginal) => ({
 
 vi.mock("@/lib/self-upgrade/cooldown", () => ({
   getCooldownUntil: mocks.getCooldownUntil,
+  claimConfirmedDeadlineRetry: mocks.claimConfirmedDeadlineRetry,
   recordCooldown: mocks.recordCooldown,
   clearCooldown: mocks.clearCooldown,
   isInCooldown: (until: Date | null, now: Date) =>
@@ -1279,16 +1281,11 @@ describe("skip-before-drain guards", () => {
   });
 });
 
-// ── Cooldown backoff (this fix) ─────────────────────────────────────────────
-// After a deferred/failed drain, the next attempt must wait — otherwise the
-// portal re-drains within seconds and refuses work in a tight loop.
 describe("cooldown backoff", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getSelfUpgradeConfig.mockResolvedValue(ENABLED_CONFIG);
     mocks.isUpgradeWindowOpen.mockReturnValue(true);
-    // clearAllMocks resets call history but NOT implementations — re-assert the
-    // gate defaults so a prior describe's flipped value can't leak in.
     mocks.isCheckIntervalElapsed.mockReturnValue(true);
     mocks.isPromoterAvailable.mockResolvedValue(true);
     mocks.getCooldownUntil.mockResolvedValue(null);
@@ -1317,11 +1314,13 @@ describe("cooldown backoff", () => {
     expect(mocks.startQuiescence).not.toHaveBeenCalled();
   });
 
-  it("skips a manual event-triggered run too while cooling down (loop-stopper)", async () => {
+  it.each([false, true])("checks durable retry authority during an active cooldown (%s)", async (confirmed) => {
     mocks.getCooldownUntil.mockResolvedValue(new Date(Date.now() + 20 * 60 * 1000));
-    const result = await runSelfUpgrade({ triggeredBy: "manual:autonomous" }); // scheduled unset
-    expect(result).toMatchObject({ skipped: true, reason: "cooldown" });
-    expect(mocks.startQuiescence).not.toHaveBeenCalled();
+    mocks.claimConfirmedDeadlineRetry.mockResolvedValueOnce(confirmed);
+    const result = await runSelfUpgrade({ runId: "SUR-COOL", triggeredBy: "manual:operator" });
+    expect(mocks.claimConfirmedDeadlineRetry).toHaveBeenCalledWith("SUR-COOL", expect.any(Date));
+    if (confirmed) expect(mocks.recordCheckedAt).toHaveBeenCalled();
+    else expect(result).toMatchObject({ skipped: true, reason: "cooldown" });
   });
 
   it("force bypasses an active cooldown (operator override)", async () => {

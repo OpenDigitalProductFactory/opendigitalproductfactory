@@ -30,6 +30,7 @@ import {
   getLatestSucceededRun,
 } from "@/lib/self-upgrade/run-store";
 import {
+  claimConfirmedDeadlineRetry,
   getCooldownUntil,
   isInCooldown,
   recordCooldown,
@@ -142,15 +143,12 @@ export async function beginSelfUpgrade(params: SelfUpgradeRunEventData): Promise
 
   if (!config.enabled && !params.dryRun) return await skipAttempt("disabled");
 
-  // Cooldown backoff. After a deferred or failed drain we set a cooldown so the
-  // NEXT attempt — from ANY trigger (scheduled cron, manual `ops/self-upgrade.run`
-  // event, autonomous deploy) — waits instead of re-draining the portal within
-  // minutes. This is what breaks the live draining↔normal cycle that refuses
-  // every MCP/UX action ~5 of every 6 minutes. Operator force / dry-run bypass
-  // it (the operator is asking now).
+  // Back off after a deferred or failed drain. Only the owner of a durable,
+  // newly confirmed deadline correction can spend the single retry exception.
   if (!params.dryRun && !params.force) {
     const cooldownUntil = await getCooldownUntil();
-    if (isInCooldown(cooldownUntil, now)) {
+    if (isInCooldown(cooldownUntil, now)
+      && (params.scheduled || !ownedRunId || !await claimConfirmedDeadlineRetry(ownedRunId, now))) {
       const cooldownIso = cooldownUntil?.toISOString() ?? null;
       return await skipAttempt(
         "cooldown",
