@@ -23,7 +23,7 @@ import { getDeployedSha, isFeatureBuildDeployed } from "@/lib/self-upgrade/compl
 import { classifyBuildFailure, formatClassifiedExcerpt } from "@/lib/self-upgrade/build-failure-classifier";
 import { completeRun, failRun, getRun, recordMigrationHandoffLaunchStamp, recordPromoterReadiness, recordRunRecoveryPoint, recordReassessmentCompatibility, type SelfUpgradeRunRow } from "@/lib/self-upgrade/run-store";
 import { resumedSwapAlreadyLanded } from "@/lib/self-upgrade/landed-swap-identity";
-import { clearCooldown, recordCooldown } from "@/lib/self-upgrade/cooldown";
+import { clearCooldown, PRE_SWAP_DEADLINE_REASON, recordCooldown } from "@/lib/self-upgrade/cooldown";
 import { emitUpgradeEvent } from "@/lib/self-upgrade/notifications";
 import {
   createSelfUpgradeRecoveryPoint,
@@ -103,9 +103,6 @@ export async function finishSelfUpgrade(ctx: SelfUpgradeSwapContext): Promise<Re
     await emitUpgradeEvent({ type: "upgrade.succeeded", runId });
     return { ok: true, status: "succeeded", runId, quiescenceRunId, reason: "already-deployed" };
   }
-  // Cooldowns start when the failure happens, not when the attempt began an
-  // hour ago (the drain may have waited that long).
-  const now = new Date();
   let preflightFailure: SelfUpgradeRunRow | undefined;
   const recordPreflightFailure: typeof failRun = async (...args) => {
     preflightFailure = await failRun(...args);
@@ -113,10 +110,17 @@ export async function finishSelfUpgrade(ctx: SelfUpgradeSwapContext): Promise<Re
   };
   // Preflight records the failure; this owner publishes only the winning outcome.
   const emitFailure = async () => {};
-  const finishFailure = async (error: string, details: Record<string, unknown>) => {
-    const recorded = preflightFailure ?? await failRun(runId, error);
+  const finishFailure = async (error: string, details: Record<string, unknown>, preSwapDeadline = false) => {
+    const recorded = preflightFailure ?? await (preSwapDeadline
+      ? failRun(runId, error, PRE_SWAP_DEADLINE_REASON)
+      : failRun(runId, error));
     if (recorded?.status && recorded.status !== "failed") return finalized(recorded);
-    await recordCooldown(now, cooldownMinutes);
+    const now = new Date();
+    if (quiescenceRunId && preSwapDeadline && recorded.reason === PRE_SWAP_DEADLINE_REASON) {
+      await recordCooldown(now, cooldownMinutes, { runId, quiescenceRunId });
+    } else {
+      await recordCooldown(now, cooldownMinutes);
+    }
     await emitUpgradeEvent({ type: "upgrade.failed", runId, payload: { reason: error } });
     if (quiescenceRunId) await failQuiescenceSwap(quiescenceRunId, error);
     return { ok: false, status: "failed", runId, quiescenceRunId, ...details };
@@ -128,9 +132,10 @@ export async function finishSelfUpgrade(ctx: SelfUpgradeSwapContext): Promise<Re
   }
   const { runtimeTransitionSecret, hostIdentity } = signingContext;
 
-  const admissionFailure = (reason: string) => finishFailure(
+  const admissionFailure = (reason: string, preSwapDeadline = false) => finishFailure(
     "admission-reopened-before-swap: " + reason,
     { reason: "admission-reopened-before-swap", excerpt: reason },
+    preSwapDeadline,
   );
   const checkAdmission = quiescenceRunId ? async () => {
     const guard = await guardAdmissionClosedForSwap(quiescenceRunId, { selfUpgradeRunId: runId });
@@ -225,7 +230,7 @@ export async function finishSelfUpgrade(ctx: SelfUpgradeSwapContext): Promise<Re
     if (quiescenceRunId) {
       const fence = { selfUpgradeRunId: runId, minimumRemainingMs: resolvePromoterTimeoutMs(promoterParams) };
       const start = await guardAdmissionClosedForSwap(quiescenceRunId, fence);
-      if (!start.ok) return admissionFailure(start.error);
+      if (!start.ok) return admissionFailure(start.error, !dryRun && !ctx.force && start.deadlineInsufficient === true);
       await signalSwapStarting(quiescenceRunId);
       const dispatch = await guardAdmissionClosedForSwap(quiescenceRunId, fence);
       if (!dispatch.ok) return admissionFailure(dispatch.error);

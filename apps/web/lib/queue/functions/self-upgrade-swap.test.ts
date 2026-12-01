@@ -4,6 +4,7 @@
 // backup, re-bound the handoff, hit the drain guard and failed the run).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { err, ok, type ActionResult } from "@/lib/shared/action-result";
+import { PRE_SWAP_DEADLINE_REASON } from "@/lib/self-upgrade/cooldown";
 
 const mocks = vi.hoisted(() => ({
   getRun: vi.fn(),
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   failQuiescenceSwap: vi.fn(),
   signalSwapStarting: vi.fn(),
   signalSwapComplete: vi.fn(),
-  guardAdmissionClosedForSwap: vi.fn(async (): Promise<ActionResult<{ deadline: Date }>> => ok({ deadline: new Date(Date.now() + 60_000) })),
+  guardAdmissionClosedForSwap: vi.fn(async (): Promise<ActionResult<{ deadline: Date }> & { deadlineInsufficient?: true }> => ok({ deadline: new Date(Date.now() + 60_000) })),
   runPromoter: vi.fn(),
   getDeployedSha: vi.fn(),
   readQuiescenceOutcome: vi.fn(),
@@ -48,7 +49,11 @@ vi.mock("@/lib/self-upgrade/preflight", () => ({
 }));
 vi.mock("@/lib/self-upgrade/completion", () => ({ isFeatureBuildDeployed: vi.fn(), getDeployedSha: mocks.getDeployedSha }));
 vi.mock("@/lib/self-upgrade/build-failure-classifier", () => ({ classifyBuildFailure: vi.fn(), formatClassifiedExcerpt: vi.fn() }));
-vi.mock("@/lib/self-upgrade/cooldown", () => ({ recordCooldown: mocks.recordCooldown, clearCooldown: mocks.clearCooldown }));
+vi.mock("@/lib/self-upgrade/cooldown", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/self-upgrade/cooldown")>()),
+  recordCooldown: mocks.recordCooldown,
+  clearCooldown: mocks.clearCooldown,
+}));
 vi.mock("@/lib/self-upgrade/notifications", () => ({ emitUpgradeEvent: mocks.emitUpgradeEvent }));
 vi.mock("@/lib/self-upgrade/recovery-point", () => ({
   createSelfUpgradeRecoveryPoint: mocks.createSelfUpgradeRecoveryPoint,
@@ -198,12 +203,34 @@ describe("finishSelfUpgrade on a retried step (BI-0E216B0E)", () => {
     mocks.failRun.mockResolvedValue({ status: "failed", runId: ctx.runId });
     const spawn = vi.fn();
     mocks.runPromoter.mockImplementationOnce(async (_params, assertAdmission) => {
-      mocks.guardAdmissionClosedForSwap.mockResolvedValue(err("the confirmed maintenance window has expired"));
+      mocks.guardAdmissionClosedForSwap.mockResolvedValue({ ...err("the confirmed maintenance window has expired"), deadlineInsufficient: true });
       await assertAdmission();
       spawn();
     });
     expect(await finishSelfUpgrade(ctx)).toMatchObject({ ok: false, reason: "admission-reopened-before-swap", excerpt: expect.stringContaining("expired") });
     expect(spawn).not.toHaveBeenCalled();
+    expect(mocks.recordCooldown).toHaveBeenCalledExactlyOnceWith(expect.any(Date), ctx.cooldownMinutes);
+  });
+
+  it("marks only a short deadline before the swap starts as a recoverable predecessor", async () => {
+    mocks.getRun.mockResolvedValue({ status: "running", runId: ctx.runId, currentSha: "old" });
+    mocks.getDeployedSha.mockResolvedValue("old");
+    mocks.loadInstallStateSigningContext.mockResolvedValue({ ok: true, runtimeTransitionSecret: "s", hostIdentity: {} });
+    mocks.createSelfUpgradeRecoveryPoint.mockResolvedValue({ status: "ok" });
+    mocks.refreshMigrationHandoffAfterDrain.mockResolvedValue({ ok: true, data: { refreshed: false } });
+    const live = ok({ deadline: new Date(Date.now() + 60_000) });
+    mocks.guardAdmissionClosedForSwap
+      .mockResolvedValueOnce(live).mockResolvedValueOnce(live)
+      .mockResolvedValueOnce({ ...err("the confirmed maintenance window has insufficient time"), deadlineInsufficient: true });
+    mocks.failRun.mockResolvedValue({ status: "failed", runId: ctx.runId, reason: PRE_SWAP_DEADLINE_REASON });
+
+    expect(await finishSelfUpgrade(ctx)).toMatchObject({ ok: false, status: "failed" });
+    expect(mocks.failRun).toHaveBeenCalledExactlyOnceWith(ctx.runId, expect.stringContaining("insufficient time"), PRE_SWAP_DEADLINE_REASON);
+    expect(mocks.recordCooldown).toHaveBeenCalledExactlyOnceWith(expect.any(Date), ctx.cooldownMinutes, {
+      runId: ctx.runId, quiescenceRunId: ctx.quiescenceRunId,
+    });
+    expect(mocks.signalSwapStarting).not.toHaveBeenCalled();
+    expect(mocks.runPromoter).not.toHaveBeenCalled();
   });
 });
 

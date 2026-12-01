@@ -41,7 +41,7 @@ export async function reassertDrainingLevel(runId: string): Promise<boolean> {
 export async function guardAdmissionClosedForSwap(
   runId: string,
   opts: { selfUpgradeRunId: string; minimumRemainingMs?: number },
-): Promise<ActionResult<{ deadline: Date }>> {
+): Promise<ActionResult<{ deadline: Date }> & { deadlineInsufficient?: true }> {
   // An ended or operator-aborted drain is never swapped, and admission is not
   // re-closed for it (the abort already reopened it).
   const control = await readDrainControl(runId);
@@ -53,6 +53,9 @@ export async function guardAdmissionClosedForSwap(
   const current = await getQuiescenceConfig();
   if (current.level !== "draining" || current.runId !== runId) return err("the upgrade no longer owns closed admission");
   const deadline = control.readyToSwapDeadlineAt;
-  if (!deadline || remainingReadyToSwapMs(deadline) <= (opts.minimumRemainingMs ?? 0)) return err("the confirmed maintenance window has expired or has insufficient time");
+  if (!deadline) return err("the confirmed maintenance window has expired or has insufficient time");
+  if (remainingReadyToSwapMs(deadline) <= (opts.minimumRemainingMs ?? 0)) {
+    return { ...err("the confirmed maintenance window has expired or has insufficient time"), deadlineInsufficient: true };
+  }
   return ok({ deadline });
 }
