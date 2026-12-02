@@ -36,7 +36,9 @@ import { fileURLToPath } from "node:url";
 import { generatePlatformSbom } from "./generate-platform-sbom.mjs";
 import { LOCKFILE_ROOTS } from "./lockfile-roots.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const snapshot = process.env.DPF_PR_VERIFY_SNAPSHOT;
+const ROOT = snapshot ? resolve(snapshot) : resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const policyFailure = snapshot ? 3 : 1;
 const BASELINE_PATH = join(ROOT, "sbom", "baseline.json");
 
 /** Budgeted totals. Each is a count where lower is better. */
@@ -130,7 +132,13 @@ function main() {
   const t = analysis.totals;
   const currentDivergent = analysis.firstPartyDivergent.map((d) => d.name).sort();
   const baseline = loadBaseline();
+  if (snapshot && (!Array.isArray(baseline?.firstPartyDivergent)
+      || ![baseline?.budgets, ...LOCKFILE_ROOTS.filter((root) => root.dir !== ".").map((root) => baseline?.roots?.[root.id]?.budgets)]
+        .every((budgets) => BUDGETED_TOTALS.every((key) => Number.isSafeInteger(budgets?.[key]) && budgets[key] >= 0)))) {
+    throw new Error("snapshot is missing dependency budget data");
+  }
 
+  if (snapshot && (update || raiseReason)) throw new Error("snapshot is read-only");
   if (update || raiseReason) {
     const budgets = nextBudgets(t, baseline?.budgets, { raise: Boolean(raiseReason) });
     const lastBudgetRaise = raiseReason ? { reason: raiseReason, budgets } : baseline?.lastBudgetRaise;
@@ -267,7 +275,7 @@ function main() {
     failed = true;
   }
 
-  if (failed) process.exit(1);
+  if (failed) process.exit(policyFailure);
 
   if (under.length) {
     process.stdout.write(
