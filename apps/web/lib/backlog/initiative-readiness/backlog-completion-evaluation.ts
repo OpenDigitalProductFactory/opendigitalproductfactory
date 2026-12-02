@@ -48,6 +48,9 @@ import type { InitiativeReadinessDecision, InitiativeTransitionObject } from "./
 import { resolveAggregateCompletion, type AggregateCompletionDb } from "./aggregate-completion";
 import type { CurrentDesignEvidence } from "./judged-design-artifact";
 import type { prepareCurrentDesignObservation } from "./canonical-artifact-discovery";
+import { readinessRequirement } from "./readiness-guidance";
+import { isTrackedDefect, resolveDefectPrevention, type resolveLandedPrevention, type VerifiedDefectPrevention } from "../defect-prevention";
+import type { TerminalActor } from "./terminal-transition-repository";
 
 /** The shape an operational close is gated as (BI-B22E50BC). */
 const OPERATIONAL_CLOSE_WORK_SHAPE = "delivery-small@1.0.0";
@@ -57,6 +60,7 @@ export type BacklogCompletionItem = {
   itemId: string;
   status: string;
   workType: string | null;
+  defectTracked?: boolean;
   type: string | null;
   source: string | null;
   title?: string | null;
@@ -77,7 +81,7 @@ export type BacklogCompletionItem = {
 
 /** The item columns the evaluation reads; both callers select exactly these. */
 export const BACKLOG_COMPLETION_ITEM_SELECT = {
-  id: true, itemId: true, status: true, workType: true, type: true, source: true, title: true, body: true,
+  id: true, itemId: true, status: true, workType: true, defectTracked: true, type: true, source: true, title: true, body: true,
   scopeKind: true, archetypeCategories: true, archetypeIds: true, lifecycleTags: true, organizationId: true,
   epicId: true, claimedAt: true, createdAt: true, digitalProductId: true,
   activeBuild: { select: { kind: true, verificationOut: true, uxVerificationStatus: true } },
@@ -111,6 +115,7 @@ export type ResolveHasDesignSpec = (args: { itemId: string }) => Promise<boolean
 const defaultResolveHasDesignSpec: ResolveHasDesignSpec = async () => true;
 
 export type BacklogCompletionDependencies = {
+  resolvePreventionPr?: typeof resolveLandedPrevention;
   prepareCurrentDesign?: typeof prepareCurrentDesignObservation;
   resolveCompletionEvidence?: typeof resolveCompletionEvidence;
   reconcileObjectives?: typeof reconcileInitiativeObjectives;
@@ -121,6 +126,7 @@ export type BacklogCompletionDependencies = {
 };
 
 export type BacklogCompletionEvaluation = {
+  prevention?: VerifiedDefectPrevention | null;
   /** Server-only submitted inputs; persisted by the authorized terminal writer. */
   completionInputContext?: CompletionInputContext | null;
   governed: boolean;
@@ -317,6 +323,9 @@ export async function evaluateBacklogItemCompletion(args: {
   item: BacklogCompletionItem;
   /** Explicit caller input; reads may resolve the latest bound input when absent. */
   rawManifest: unknown;
+  /** Validated edits that will commit with the same terminal update. */
+  pendingEdits?: Record<string, unknown>;
+  closingActor?: TerminalActor;
   /** Only read projections may reuse recorded inputs; a new submission stands alone. */
   reuseRecordedInput?: boolean;
   transitionObject: InitiativeTransitionObject;
@@ -455,6 +464,22 @@ export async function evaluateBacklogItemCompletion(args: {
   // failing-to-passing test, recorded as manual/ux evidence — "no spec, no
   // plan, no reconciliation receipt".
   const boundShape = readinessShapeFromWorkShape(gatedWorkShape);
+  const preventionRequired = isTrackedDefect(item) || args.pendingEdits?.workType === "bug"
+    || args.pendingEdits?.source === "functional-test-failure" || boundShape === "break-fix"
+    || activities.some((activity) => activity.kind === "break_fix_declared");
+  const pendingString = (key: string, fallback: string | null) => {
+    const value = args.pendingEdits?.[key];
+    return typeof value === "string" || value === null ? value : fallback;
+  };
+  const prevention = preventionRequired ? await resolveDefectPrevention({
+    db: db as unknown as Parameters<typeof resolveDefectPrevention>[0]["db"],
+    item: { ...item,
+      body: pendingString("body", item.body ?? null),
+      scopeKind: pendingString("scopeKind", item.scopeKind),
+      organizationId: pendingString("organizationId", item.organizationId) },
+    ...(deps.resolvePreventionPr ? { resolvePr: deps.resolvePreventionPr } : {}),
+    ...(args.closingActor ? { closingActor: args.closingActor } : {}),
+  }) : null;
   const smallShapeAcceptance = (boundShape === "small" || boundShape === "break-fix")
     && completion.kind === "evaluated"
     && completion.verdict.allowed
@@ -553,10 +578,18 @@ export async function evaluateBacklogItemCompletion(args: {
     objectiveReconciliation: reconciliation.state === "pass" || smallShapeAcceptance
       ? "pass" : reconciliation.state === "fail" ? "fail" : "missing",
   } });
+  const deliveryDecision = deployment ? projectDeploymentClosure(projected.decision, deployment) : projected.decision;
   return {
     completionInputContext,
-    governed: projected.governed,
-    decision: deployment ? projectDeploymentClosure(projected.decision, deployment) : projected.decision,
+    governed: projected.governed || preventionRequired,
+    decision: preventionRequired && !prevention ? {
+      ...deliveryDecision,
+      verdict: deliveryDecision.verdict === "allowed" ? "input-required" : deliveryDecision.verdict,
+      unmet: [...deliveryDecision.unmet, readinessRequirement({
+        code: "PREVENTION_EVIDENCE_REQUIRED", state: "missing", accountableRole: "delivery-coordinator",
+      })],
+    } : deliveryDecision,
+    prevention,
     independentAcceptanceDecision: independent.decision,
     reconciliation,
     delivery,

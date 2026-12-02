@@ -14,7 +14,7 @@ export async function captureDecisionInteraction(input: DecisionGateCaptureDraft
   buildId: string;
 }): Promise<BuildCaptureResult> {
   const userId = await requireBuildCaptureUser();
-  const result = await captureBuildDecisionAs(userId, input);
+  const result = await captureBuildDecisionAs(userId, input, "user-session");
   revalidatePath("/build");
   return result;
 }

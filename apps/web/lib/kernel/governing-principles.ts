@@ -51,6 +51,7 @@ export const READINESS_GOVERNING_PRINCIPLE: Record<ReadinessCode, string | null>
   POST_IMPLEMENTATION_REVIEW_REQUIRED: GATES_PROPORTIONAL_TO_SHAPE,
   // "Work is not complete until all four checks pass".
   DELIVERY_EVIDENCE_REQUIRED: "principles/build-gate-mandatory",
+  PREVENTION_EVIDENCE_REQUIRED: GATES_PROPORTIONAL_TO_SHAPE,
   // "Every commit carries a Signed-off-by: trailer".
   ARTIFACT_AUTHOR_REQUIRED: "principles/dco-sign-off-required",
   // "Claim one before you work" — the claim must match the room it names.

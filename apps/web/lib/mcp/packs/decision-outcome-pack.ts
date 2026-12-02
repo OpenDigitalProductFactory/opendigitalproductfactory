@@ -26,6 +26,7 @@ const definitions: RegisteredToolDefinition[] = [
       "Report what you actually did with a kernel recommendation, so the decision can be scored against reality. Call it AFTER acting on a `principle_decide` result, using the `interactionId` from that call's `data.ledger`. "
       + "Pass `chosenOptionId` = the option you went with. Passing the recommended option records agreement; passing a different one records an OVERRIDE, which is the single most valuable row in this corpus because it is a labelled correction the kernel can learn from — so do not soften it. "
       + "Pass `chosenOptionId: null` to record explicitly that the decision was left unresolved (the work was dropped, superseded, or overtaken). Unresolved is a recorded state; an absent report is not, and is never read as agreement. "
+      + "For an organization defect prevention exception routed to independent review, a different authenticated principal may record the scoped no-prevention option. This does not create an agreement sample. "
       + "`rationale` should say WHY, especially for an override: what the kernel's scoring missed. "
       + "Refusals are informative, not errors to retry: 'no-recommendation' (the kernel abstained, so there is nothing to agree with), 'already-resolved' (an outcome is recorded; record an amendment as its own decision rather than overwriting a correction), 'option-not-offered' (that option was never scored). "
       + "WRITE-ONCE: call it once per decision, after you have acted. It appends an outcome; it cannot change what the kernel decided, and it will refuse rather than overwrite an outcome already on the row.",
@@ -91,6 +92,7 @@ function summarize(result: {
   agreement: boolean | null;
   interactionId: string;
 }): string {
+  if (result.disposition === "independent-review") return `Recorded independent defect exception review on ${result.interactionId}.`;
   if (result.disposition === "unresolved") {
     return `Recorded ${result.interactionId} as unresolved. It is counted as reported-and-undecided, and stays out of any agreement denominator rather than being read as disagreement.`;
   }
@@ -101,6 +103,8 @@ function summarize(result: {
 
 async function recordDecisionOutcomeHandler(
   params: Record<string, unknown>,
+  userId: string,
+  context?: { agentId?: string },
 ): Promise<ToolResult> {
   const interactionId = String(params["interactionId"] ?? "").trim();
   if (!interactionId) {
@@ -129,6 +133,11 @@ async function recordDecisionOutcomeHandler(
 
   const { prisma } = await import("@dpf/db");
   const { recordDecisionOutcome } = await import("@/lib/decision/decision-outcome-store");
+  const { resolveGateDecisionAgentId } = await import("@/lib/decision/decision-shadow-ledger-bridge");
+  const agentId = context?.agentId ? await resolveGateDecisionAgentId(prisma, context.agentId) : null;
+  const recorder = context?.agentId
+    ? (agentId ? { kind: "agent" as const, id: agentId } : null)
+    : (userId ? { kind: "human" as const, id: userId } : null);
 
   const result = await recordDecisionOutcome({
     db: prisma as never,
@@ -136,6 +145,7 @@ async function recordDecisionOutcomeHandler(
     chosenOptionId,
     resolvedBy: resolvedByRaw,
     rationale: String(params["rationale"] ?? "").trim(),
+    ...(recorder ? { recorder } : {}),
   });
 
   if (!result.recorded) {
@@ -184,7 +194,7 @@ export const decisionOutcomePack: ToolPack = {
   packId: "decision-outcome",
   definitions,
   handlers: {
-    record_decision_outcome: (params) => recordDecisionOutcomeHandler(params),
+    record_decision_outcome: (params, userId, context) => recordDecisionOutcomeHandler(params, userId, context),
     report_decision_trust_state: (params) => reportDecisionTrustStateHandler(params),
   },
   grants: {

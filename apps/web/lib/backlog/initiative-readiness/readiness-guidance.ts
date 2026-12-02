@@ -177,6 +177,8 @@ const GENERIC_REMEDIES: Record<ReadinessCode, string | null> = {
     "The claim did not match the workroom's recorded identity. The reasons above name which fields differ: a stale branch or head re-syncs with adopt_worktree(headBranch, headSha), an expired lease renews with heartbeat_workroom, and a terminal or foreign-held room needs a new claim.",
   DELIVERY_EVIDENCE_REQUIRED:
     "Record delivery evidence with record_execution_evidence, then cite those activity IDs in completionEvidence.evidenceActivityIds.",
+  PREVENTION_EVIDENCE_REQUIRED:
+    "Add a Prevention section to this item with a linked hardening backlog item, a merged prevention PR, or a recorded no-prevention decision and its reason.",
   ACCEPTANCE_EVIDENCE_REQUIRED:
     "Record acceptance evidence against the objective baseline before closing the item.",
   OBJECTIVE_RECONCILIATION_REQUIRED:

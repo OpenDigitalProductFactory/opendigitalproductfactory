@@ -55,7 +55,7 @@ describe("independent body acceptance survives source-author archival", () => {
 function fixture(itemOverrides: Record<string, unknown> = {}) {
   const item = {
     id: "row-1", itemId: "BI-1", status: "awaiting-acceptance", workType: "bug",
-    type: "product", source: "automated-detection", title: "A merged fix", body: null,
+    type: "product", source: "automated-detection", title: "A merged fix", body: "## Prevention\n\nBacklog: BI-HARDEN",
     scopeKind: "platform", archetypeCategories: [], archetypeIds: [], organizationId: "org-1", epicId: null,
     claimedAt: new Date("2026-10-05T07:00:00.000Z"), createdAt: new Date("2026-10-05T06:00:00.000Z"),
     digitalProductId: null, activeBuild: null, productObjectiveWork: [],
@@ -66,10 +66,14 @@ function fixture(itemOverrides: Record<string, unknown> = {}) {
     $queryRawUnsafe: vi.fn(async () => []),
     backlogItem: {
       findFirst: vi.fn(async () => item),
-      findUnique: vi.fn(async () => item),
+      findUnique: vi.fn(async (query?: { where: { itemId?: string } }) =>
+        query?.where.itemId === "BI-HARDEN"
+          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", workType: "feature", body: "Prevents BI-1" }
+          : item),
       updateMany,
     },
     backlogItemActivity: {
+      findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
       create: vi.fn(async (args: unknown) => args),
     },

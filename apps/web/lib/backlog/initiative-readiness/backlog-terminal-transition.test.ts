@@ -44,10 +44,14 @@ function fakeDb(casCount = 1, workType = "feature", itemOverrides: Record<string
     $queryRawUnsafe: vi.fn(async () => []),
     backlogItem: {
       findFirst: vi.fn(async () => item),
-      findUnique: vi.fn(async () => item),
+      findUnique: vi.fn(async (query?: { where: { itemId?: string } }) =>
+        query?.where.itemId === "BI-HARDEN"
+          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", workType: "feature", body: "Prevents BI-1" }
+          : item),
       updateMany,
     },
     backlogItemActivity: {
+      findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
       create: vi.fn(async (args: unknown) => { creates.push(args); return args; }),
     },
@@ -257,7 +261,8 @@ describe("completeBacklogItemTransition", () => {
   });
 
   it("BI-05F8860A: a small-shape item is accepted by cited manual evidence, without objective reconciliation", async () => {
-    const fake = fakeDb(1, "bug", {}, [{ workShape: "delivery-small@1.0.0", recordedAt: "2026-09-07T00:43:51.594Z" }]);
+    const fake = fakeDb(1, "bug", { body: "## Prevention\n\nBacklog: BI-HARDEN" },
+      [{ workShape: "delivery-small@1.0.0", recordedAt: "2026-09-07T00:43:51.594Z" }]);
     const seen: Array<{ completion: { acceptanceEvidence: string; objectiveReconciliation: string; evidenceRefs: Record<string, string[]> } }> = [];
     await completeBacklogItemTransition({
       db: fake.db,

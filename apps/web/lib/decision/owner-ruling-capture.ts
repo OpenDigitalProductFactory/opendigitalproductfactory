@@ -35,6 +35,10 @@ import {
 } from "@/lib/wiki/org-decision-capture";
 import { syncWikiPageLinks } from "@/lib/wiki/page-links";
 import type { DecisionGateCaptureDraft } from "@/lib/decision-perspective/capture-types";
+import { isPlatformAutomationPersona } from "@/lib/govern/automation-persona-identity";
+import { resolveActiveHumanPrincipalRecordIdForUser } from "@/lib/identity/principal-linking";
+import { isRecord } from "@/lib/shared/coerce";
+import { isDefectPreventionQuestion, NO_DEFECT_PREVENTION } from "./decision-outcome";
 import { questionHash, verifyReviewDisclosure, type DisclosureRefusal } from "./review-disclosure";
 
 export type CaptureOrgDecisionResult =
@@ -74,6 +78,49 @@ function captureId(prefix: "ESC" | "DEF"): string {
 
 type CaptureType = "escalation" | "deferral";
 
+/** Only the portal actions pass this after their authenticated session check.
+ * The coworker tool retains ordinary capture, with no direct-owner evidence. */
+type CaptureSource = "user-session";
+
+async function directPreventionOwner(
+  db: Prisma.TransactionClient,
+  input: {
+    userId: string;
+    source: CaptureSource | undefined;
+    row: Pick<Prisma.DecisionInteractionGetPayload<object>, "question" | "gateKey" | "profileId" | "outcomePayload">;
+    chosenOptionId: string | null;
+  },
+): Promise<string | undefined> {
+  const { userId, source, row, chosenOptionId } = input;
+  if (source !== "user-session" || chosenOptionId !== NO_DEFECT_PREVENTION
+    || !isDefectPreventionQuestion(row.question)) return;
+
+  const user = await db.user.findUnique({ where: { id: userId }, select: {
+    isActive: true, email: true, automationVerificationId: true, automationProfile: true,
+    automationSlot: true, automationExpiresAt: true,
+  } });
+  if (!user?.isActive || !user.email?.trim() || isPlatformAutomationPersona(user.email)
+    || user.automationVerificationId != null || user.automationProfile != null
+    || user.automationSlot != null || user.automationExpiresAt != null) return;
+  const principalId = await resolveActiveHumanPrincipalRecordIdForUser(userId, db);
+  if (!principalId) return;
+
+  if (row.gateKey === "org-business") {
+    const organizationId = isRecord(row.outcomePayload) ? row.outcomePayload.decisionOrganizationId : null;
+    if (typeof organizationId !== "string" || !organizationId) return;
+    const org = await db.organization.findUnique({
+      where: { id: organizationId }, select: { topAccountablePrincipalId: true },
+    });
+    return org?.topAccountablePrincipalId === principalId ? principalId : undefined;
+  }
+  if (row.gateKey === "kernel-consult" || row.gateKey === "build-studio") {
+    const profile = await db.decisionPerspectiveProfile.findUnique({
+      where: { profileId: row.profileId }, select: { ownerPrincipalId: true, ownerOrganizationId: true },
+    });
+    if (profile?.ownerOrganizationId === null && profile.ownerPrincipalId === principalId) return principalId;
+  }
+}
+
 export type BuildCaptureResult = {
   status: "captured" | "already-captured";
   captureType: CaptureType;
@@ -98,6 +145,7 @@ function trimmed(value: string | null | undefined): string {
 export async function captureOrgDecisionOutcomeAs(
   userId: string,
   input: OrgDecisionCaptureInput,
+  source?: CaptureSource,
 ): Promise<CaptureOrgDecisionResult> {
   const v = validateOrgDecisionCapture(input);
   if (!v.ok) {
@@ -205,6 +253,8 @@ export async function captureOrgDecisionOutcomeAs(
   let closedCount = 0;
   try {
     await prisma.$transaction(async (tx) => {
+      const directOwnerPrincipalId = captureOutcome === "escalate"
+        ? await directPreventionOwner(tx, { userId, source, row, chosenOptionId: v.chosenOptionId }) : undefined;
       // BI-713DF34D: the write carries the whole open-for-owner rule and the
       // payload this answer was based on, so a row answered, withdrawn or moved
       // out of the owner's queue since it was read changes nothing. The count
@@ -215,6 +265,7 @@ export async function captureOrgDecisionOutcomeAs(
           chosenOptionId: v.chosenOptionId,
           humanOutcome: {
             ...ownerOutcome,
+            ...(directOwnerPrincipalId ? { directOwnerPrincipalId } : {}),
             type: captureOutcome === "escalate" ? "escalation" : "deferral",
             chosenOptionId: v.chosenOptionId,
           },
@@ -227,6 +278,7 @@ export async function captureOrgDecisionOutcomeAs(
             escalationId: captureId("ESC"),
             interactionId: row.id,
             resolverUserId: userId,
+            ...(directOwnerPrincipalId ? { resolverPrincipalId: directOwnerPrincipalId } : {}),
             prompt: row.question,
             answer: v.answer,
             criteria: [],
@@ -354,6 +406,7 @@ export async function captureOrgDecisionOutcomeAs(
 export async function captureBuildDecisionAs(
   userId: string,
   input: DecisionGateCaptureDraft & { buildId: string },
+  source?: CaptureSource,
 ): Promise<BuildCaptureResult> {
   const answer = trimmed(input.answer);
   if (!answer) {
@@ -432,12 +485,14 @@ export async function captureBuildDecisionAs(
       const objectionsResolved = splitLines(input.objectionsResolvedText);
       const rationale = trimmed(input.rationale) || answer;
       const escalationId = captureId("ESC");
+      const directOwnerPrincipalId = await directPreventionOwner(tx, { userId, source, row, chosenOptionId });
 
       await tx.escalationCapture.create({
         data: {
           escalationId,
           interactionId: row.id,
           resolverUserId: userId,
+          ...(directOwnerPrincipalId ? { resolverPrincipalId: directOwnerPrincipalId } : {}),
           prompt: row.question,
           answer,
           criteria,
@@ -459,6 +514,7 @@ export async function captureBuildDecisionAs(
             objectionsResolved,
             candidateMaterial: input.candidateMaterial === true,
             resolverUserId: userId,
+            ...(directOwnerPrincipalId ? { directOwnerPrincipalId } : {}),
             capturedAt,
             clearsGate: true,
             chosenOptionId,

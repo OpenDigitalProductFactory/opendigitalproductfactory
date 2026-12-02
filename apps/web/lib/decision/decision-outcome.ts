@@ -165,13 +165,25 @@ export type RecordedResolution = {
   agreement: boolean | null;
   rationale: string;
   resolvedAt: string;
+  recorder?: DecisionOutcomeRecorder;
 };
+
+/** Server-attributed identity of the recorder, distinct from a reported role. */
+export type DecisionOutcomeRecorder = { kind: "agent" | "human"; id: string };
+
+export const NO_DEFECT_PREVENTION = "no-prevention-possible";
+export const DEFECT_PREVENTION_REVIEW = "defect-prevention-independent-review";
+
+export function isDefectPreventionQuestion(value: unknown): boolean {
+  return typeof value === "string" && /^Prevention exception for BI-[A-Z0-9]+(?:-[A-Z0-9]+)*: [^\r\n]+$/.test(value);
+}
 
 export function buildRecordedResolution(input: {
   plan: ResolutionPlan;
   recommendedOptionId: string;
   rationale: string;
   now: Date;
+  recorder?: DecisionOutcomeRecorder;
 }): RecordedResolution {
   return {
     type: "kernel-consult-resolution",
@@ -182,6 +194,7 @@ export function buildRecordedResolution(input: {
     agreement: input.plan.agreement,
     rationale: input.rationale,
     resolvedAt: input.now.toISOString(),
+    ...(input.recorder ? { recorder: input.recorder } : {}),
   };
 }
 
