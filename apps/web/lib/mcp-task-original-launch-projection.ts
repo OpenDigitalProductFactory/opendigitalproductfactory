@@ -6,7 +6,7 @@ import type { InitiativeReviewBinding } from "./mcp-task-review-contract";
 import { capturedTaskArtifactId } from "./shared/captured-effect-store";
 import { isRecord } from "./shared/coerce";
 import { hasExecutionUncertainty } from "./shared/execution-uncertainty";
-import { captureTaskExecutionFence, sameTaskExecutionFence } from "./shared/task-execution-fence";
+import { captureTaskExecutionFence, hasTaskExecutionDispatchClaim, sameTaskExecutionFence } from "./shared/task-execution-fence";
 
 export const ORIGINAL_NATIVE_LAUNCH_KIND = "native-review-launch-v1";
 export const ORIGINAL_NATIVE_LAUNCH_TAKE = ORIGINAL_PROOF_INVENTORY_LIMIT + 1;
@@ -47,7 +47,7 @@ export async function observeOriginalNativeLaunches(binding: LaunchBinding, read
     const fingerprints: unknown[] = [];
 
     for (const row of rows) {
-      if (!executionFence?.dispatchClaim || binding.dispatchAttempt === null || !Number.isFinite(binding.attemptStart)
+      if (!hasTaskExecutionDispatchClaim(executionFence) || binding.dispatchAttempt === null || !Number.isFinite(binding.attemptStart)
         || !isRecord(row) || row.taskRunId !== binding.taskRowId || row.name !== ORIGINAL_NATIVE_LAUNCH_KIND
         || typeof row.id !== "string" || !row.id || row.id.length > 300 || rowIds.has(row.id)
         || typeof row.producerAgentId !== "string" || resolveCanonicalAgentId(row.producerAgentId) !== resolveCanonicalAgentId(binding.agentId)

@@ -6,7 +6,7 @@ import { resolveCanonicalAgentId } from "@dpf/db/agent-identity";
 import type { InitiativeReviewBinding } from "../mcp-task-review-contract";
 import { appendCapturedTaskArtifact } from "../shared/captured-effect-store";
 import { isRecord } from "../shared/coerce";
-import { parseTaskExecutionFence, sameTaskExecutionFence, taskExecutionEligible, type TaskExecutionFence } from "../shared/task-execution-fence";
+import { hasTaskExecutionDispatchClaim, parseTaskExecutionFence, sameTaskExecutionFence, taskExecutionEligible, type TaskExecutionFence } from "../shared/task-execution-fence";
 import type { AdapterRequest } from "./adapter-types";
 import { inspectSharedNativeReviewSandbox } from "./native-review-container.server";
 
@@ -50,7 +50,7 @@ export async function captureSharedNativeReviewLaunch(request: LaunchRequest, ad
   const { input } = current;
   const session = request.mcpSession;
   const fence = parseTaskExecutionFence(input.executionFence);
-  if (current.ended || !fence?.requestDigest || !fence.dispatchClaim || session?.taskRunId !== input.taskRunId
+  if (current.ended || !fence?.requestDigest || !hasTaskExecutionDispatchClaim(fence) || session?.taskRunId !== input.taskRunId
     || session.userId !== input.userId || !sameAgent(session.agentId, input.agentId) || !sameTaskExecutionFence(session.taskExecutionFence, fence)) {
     throw new Error("native-review-launch-context-mismatch");
   }

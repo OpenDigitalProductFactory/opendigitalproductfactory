@@ -90,6 +90,35 @@ describe("native review launch provenance (not a closure record)", () => {
     expect(fx.lock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { ...fence, dispatchClaim: null },
+    { ...fence, requestDigest: null },
+    { ...fence, schemaVersion: 2 },
+  ])("refuses an incomplete or malformed scoped fence before inspecting: %j", async rawFence => {
+    await expect(withNativeReviewLaunchCapture({ ...scope, executionFence: rawFence as typeof fence },
+      () => capture({ ...request, mcpSession: { ...request.mcpSession, taskExecutionFence: rawFence as typeof fence } }),
+    )).rejects.toThrow("native-review-launch-context-mismatch");
+    expect(fx.inspect).not.toHaveBeenCalled();
+    expect(fx.create).not.toHaveBeenCalled();
+  });
+
+  it("retains no artifact if the generation advances before the locked read", async () => {
+    const inspection = deferred<{ containerId: string; imageDigest: string }>();
+    fx.inspect.mockReturnValueOnce(inspection.promise);
+    await withNativeReviewLaunchCapture(scope, async () => {
+      const pending = capture();
+      expect(fx.inspect).toHaveBeenCalledOnce();
+      expect(fx.lock).not.toHaveBeenCalled();
+      fx.find.mockResolvedValueOnce({ ...row,
+        progressPayload: { dispatch: { state: "claimed", claimedAt: "2026-10-18T01:00:01.000Z", attempt: 2 } },
+      });
+      inspection.resolve({ containerId, imageDigest });
+      await expect(pending).rejects.toThrow("native-review-launch-displaced");
+      expect(fx.lock).toHaveBeenCalledOnce();
+      expect(fx.create).not.toHaveBeenCalled();
+    });
+  });
+
   it("refuses late capture from a descendant of a closed launch capture scope", async () => {
     const { promise, resolve } = deferred<void>();
     const { late } = await withNativeReviewLaunchCapture(scope, async () => ({

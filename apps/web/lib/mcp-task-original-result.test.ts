@@ -73,16 +73,19 @@ beforeEach(() => {
 const launchKind = "native-review-launch-v1";
 const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const sourceDigest = hash(parsed.initiativeReviewBinding!.artifactRef);
-function launch(ordinal = 1) {
-  const executionFence = { schemaVersion: 1, reservation: null, dispatchClaim: start.toISOString(), authorityDigest: null, requestDigest: digest };
+const nextReservation = "2026-10-18T00:59:20.000Z";
+const nextDispatch = "2026-10-18T00:59:25.000Z";
+function launch(ordinal = 1, generation = 1) {
+  const executionFence = { schemaVersion: 1, reservation: generation === 2 ? nextReservation : null,
+    dispatchClaim: generation === 2 ? nextDispatch : start.toISOString(), authorityDigest: null, requestDigest: digest };
   const manifestDigest = hash({ sourceDigest, executionFence });
   return {
     id: "capture-" + ordinal, taskRunId: row.id, name: launchKind, producerAgentId: row.currentAgentId, producerNodeId: null,
-    createdAt: new Date("2026-10-18T00:59:15Z"),
+    createdAt: new Date(generation === 2 ? "2026-10-18T00:59:30Z" : "2026-10-18T00:59:15Z"),
     artifactId: capturedTaskArtifactId({ namespace: "native-review", taskRunId, manifestDigest, kind: launchKind, key: ordinal }),
     metadata: { schemaVersion: 1, manifestDigest },
     parts: [{ type: launchKind, mimeType: "application/json", data: {
-      schemaVersion: 1, kind: launchKind, phase: "reserved-before-preparation", ordinal, dispatchAttempt: 1, executionFence, sourceDigest,
+      schemaVersion: 1, kind: launchKind, phase: "reserved-before-preparation", ordinal, dispatchAttempt: generation, executionFence, sourceDigest,
       routeDigest: "d".repeat(64), adapter: "claude-cli", runtime: {
         kind: "shared-docker-exec", closureQualified: false, containerId: "e".repeat(64), imageDigest: "sha256:" + "f".repeat(64),
       }, providerUsage: "unknown", providerCost: "unknown", refreshEffects: "unknown",
@@ -91,6 +94,43 @@ function launch(ordinal = 1) {
 }
 
 describe("original native qualification readback", () => {
+  const resumed = { ...row, progressPayload: { ...row.progressPayload, resumeReservedAt: nextReservation,
+    terminalWriterWait: { ...row.progressPayload.terminalWriterWait, attempt: 2 },
+    dispatch: { ...row.progressPayload.dispatch, attempt: 2, eventId: `mcp-task-run:${taskRunId}:execute:2`, claimedAt: nextDispatch } } };
+  it("shows a matching resumed generation while preserving the canceled hold", async () => {
+    db.task.mockResolvedValue({ ...resumed, status: "canceled" });
+    db.launches.mockResolvedValue([launch(2, 2)]);
+    expect(await readOriginalReviewResult(input)).toMatchObject({ classification: "unknown", replayAllowed: false,
+      nativeQualification: { status: "unqualified", reason: "shared-docker-exec", launchCount: 1, canceled: true,
+        waitReason: "execution-uncertain", settlement: "unknown" } });
+  });
+
+  it("withholds mixed evidence containing a valid earlier generation even if the current row also exists", async () => {
+    db.task.mockResolvedValue(resumed);
+    db.launches.mockResolvedValue([launch(), launch(2, 2)]);
+    expect(await readOriginalReviewResult(input)).toMatchObject({ classification: "unknown",
+      nativeQualification: { status: "unknown", reason: "capture-binding-mismatch", settlement: "unknown" } });
+  });
+
+  it.each(["earlier", "malformed"])("refuses a %s embedded fence even when every other field matches the resumed generation", async kind => {
+    db.task.mockResolvedValue(resumed);
+    const entry = launch(2, 2);
+    const originalFence = launch().parts[0]!.data.executionFence;
+    entry.parts[0]!.data.executionFence = kind === "earlier" ? originalFence : { ...originalFence, schemaVersion: 2 };
+    db.launches.mockResolvedValue([entry]);
+    expect(await readOriginalReviewResult(input)).toMatchObject({
+      nativeQualification: { status: "unknown", reason: "capture-binding-mismatch", settlement: "unknown" },
+    });
+  });
+
+  it("withholds launch evidence when the persisted generation races the snapshot", async () => {
+    db.task.mockResolvedValueOnce(row).mockResolvedValueOnce(resumed);
+    db.launches.mockResolvedValue([launch()]);
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({ classification: "unknown", reason: "original-snapshot-changed", replayAllowed: false });
+    expect(result).not.toHaveProperty("nativeQualification");
+  });
+
   it.each(["input-required", "canceled"])("shows shared reservations as unqualified and preserves the %s execution hold", async status => {
     db.task.mockResolvedValue({ ...structuredClone(row), status });
     db.launches.mockResolvedValue([launch(), launch(2)]);
