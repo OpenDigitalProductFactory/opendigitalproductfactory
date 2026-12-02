@@ -26,18 +26,21 @@ export function parseExactUpgradeConfirmation(params: Record<string, unknown>) {
   return { kind: "exact", confirmation: { targetBinding, confirmedReadyToSwapMaxMs } } as const;
 }
 
-// The signed release is a selection, not authority. Use the effective class
-// backed by this installation's installer, and re-read the caller's own
-// persisted grant. A process/portal declaration alone cannot appoint an agent.
-async function checkExactUpgradeAuthority(agentId?: string) {
-  if (!agentId) return err("self-upgrade-grant-required");
+// A process/portal declaration alone cannot appoint an agent. Share the
+// installer-backed eligibility check between approval preflight and admission.
+export async function exactUpgradeInstallationIsEligible(): Promise<boolean> {
   const environment = await loadEnvironmentClassResolution({
     readConfig: async (key) => (await prisma.platformConfig.findUnique({ where: { key } }))?.value ?? null,
   });
-  if ((environment.environmentClass !== "development" && environment.environmentClass !== "test")
-    || environment.environmentClass !== environment.installerStateValue) {
-    return err("human-override-required");
-  }
+  return (environment.environmentClass === "development" || environment.environmentClass === "test")
+    && environment.environmentClass === environment.installerStateValue;
+}
+
+// The signed release is a selection, not authority. Re-read both the install
+// class and the caller's persisted grant at admission.
+async function checkExactUpgradeAuthority(agentId?: string) {
+  if (!agentId) return err("self-upgrade-grant-required");
+  if (!await exactUpgradeInstallationIsEligible()) return err("human-override-required");
   const grants = await getAgentToolGrantsAsync(agentId);
   return isToolAllowedByGrants("request_self_upgrade", grants)
     ? ok(null)

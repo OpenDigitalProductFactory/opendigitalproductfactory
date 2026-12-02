@@ -3,6 +3,7 @@ import type { ToolResult } from "@/lib/mcp-tool-types";
 import { can } from "@/lib/permissions";
 import { getAgentToolGrantsAsync, isToolAllowedByGrants } from "@/lib/tak/agent-grants";
 import { readSelfUpgradeAdmission } from "./request";
+import { exactUpgradeInstallationIsEligible, parseExactUpgradeConfirmation } from "./exact-confirmation";
 import type { CoworkerApprovalBinding } from "@/lib/govern/authority/coworker-authority-decision";
 import { hasCurrentAuthorityApproval } from "@/lib/coworker/authority-approval-envelope";
 
@@ -10,8 +11,22 @@ import { hasCurrentAuthorityApproval } from "@/lib/coworker/authority-approval-e
 export async function preflightUnadmittedUpgrade(
   execution: GovernedExecuteArgs,
   binding: CoworkerApprovalBinding,
+  { observeRoutineQueue = true } = {},
 ): Promise<ToolResult | null> {
-  if (execution.toolName !== "request_self_upgrade"
+  if (execution.toolName !== "request_self_upgrade") return null;
+  if (parseExactUpgradeConfirmation(execution.rawParams).kind !== "routine") {
+    // A human envelope cannot make an ineligible installation eligible. This
+    // check applies even to platform-completed approval flows and does not
+    // resolve a release, observe the queue, or grant authority.
+    if (await exactUpgradeInstallationIsEligible()) return null;
+    return {
+      success: false,
+      error: "human-override-required",
+      message: "Only a human operator can confirm this release from /ops/self-upgrade on this installation. No approval request was created.",
+    };
+  }
+
+  if (!observeRoutineQueue
     || Object.keys(execution.rawParams).some(key => key !== "reason")
     || (execution.rawParams.reason !== undefined && typeof execution.rawParams.reason !== "string")
     || !execution.context?.agentId

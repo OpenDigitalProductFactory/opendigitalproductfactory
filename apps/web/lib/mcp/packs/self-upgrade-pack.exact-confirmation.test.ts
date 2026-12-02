@@ -84,7 +84,7 @@ describe("MCP exact release confirmation", () => {
     expect(await refine(confirmation)).toMatchObject({ consequence: null });
     expect(await request(confirmation)).toMatchObject({ success: true, data: { status: "queued" } });
     expect(ports.admit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      target, triggeredBy: "mcp:test-upgrade-agent", requestedForce: false, dryRun: false, confirmedReadyToSwapMaxMs: limit,
+      target, triggeredBy: "mcp:test-upgrade-agent", requestedForce: false, dryRun: false, routine: false, confirmedReadyToSwapMaxMs: limit,
     }));
     const admission = ports.admit.mock.calls[0]![0];
     expect(resolveConfirmedUpgradeWindow(admission.confirmedReadyToSwapMaxMs) - captureMs).toBeGreaterThanOrEqual(requiredSwapMs);
@@ -133,6 +133,30 @@ describe("MCP exact release confirmation", () => {
   ])("refuses %s without downgrading to routine admission", async (error, params) => {
     expect(await refine(params())).toMatchObject({ consequence: "irreversible" });
     expect(await request(params())).toMatchObject({ success: false, error });
+    expect(ports.admit).not.toHaveBeenCalled();
+    expect(ports.defer).not.toHaveBeenCalled();
+  });
+
+  function expiredConfirmation() {
+    return {
+      ...confirm(),
+      targetBinding: createSelfUpgradeTargetBinding(target, { now: new Date(Date.now() - 60_000), ttlMs: 1_000 }),
+    };
+  }
+
+  it("honors an authentic expired binding only against the same freshly discovered release", async () => {
+    expect(await request(expiredConfirmation())).toMatchObject({ success: true, data: { status: "queued" } });
+    expect(ports.target).toHaveBeenCalledOnce();
+    expect(ports.admit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, routine: false, confirmedReadyToSwapMaxMs: limit }));
+  });
+
+  it.each([
+    ["target-changed", { ...target, targetTag: "v2026.12.03" }],
+    ["target-changed", { ...target, targetSha: "b".repeat(40) }],
+    ["target-unavailable", null],
+  ])("refuses an expired binding when current discovery reports %s", async (error, current) => {
+    ports.target.mockResolvedValue(current);
+    expect(await request(expiredConfirmation())).toMatchObject({ success: false, error });
     expect(ports.admit).not.toHaveBeenCalled();
     expect(ports.defer).not.toHaveBeenCalled();
   });

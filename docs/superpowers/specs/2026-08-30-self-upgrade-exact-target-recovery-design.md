@@ -141,3 +141,23 @@ writer alone cannot offer agents the values to confirm. Revert the complete
 change if needed. The shared browser persona has no attributable self-upgrade
 grant and remains unchanged (BI-51190115). The scheduled and unconfirmed
 pre-drain fit check remains open.
+
+**Approval eligibility follow-up (BI-0E313769)**
+
+At `37436caed78cba8402081188522c31a5bc42bd01`, exact requests did not
+enter the routine queue observation because they carried confirmation
+fields. On production or without installer attestation, the authority
+gate could create an approval card even though granting approval could
+not make the exact request eligible. A fixture using the real authority
+gate reproduced one card for each ineligible installation variant.
+
+1. Refuse an ineligible exact call before approval projection or envelope
+   creation, using the same installer-backed rule as command admission.
+   Keep the named `human-override-required` refusal. Do not inspect the
+   release or routine queue for this refusal. Eligible development requests
+   still follow their existing approval policy. Routine and human paths
+   remain unchanged.
+2. Assert exact runs are admitted with `routine: false`.
+3. Exercise the existing expired-binding contract through MCP. An authentic
+   expired binding still needs fresh discovery of the same tag and SHA. An
+   unavailable or changed release is refused.

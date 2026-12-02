@@ -4,8 +4,9 @@ import type { ToolDefinition } from "@/lib/mcp-tool-types";
 import { coworkerAuthorityInputFixture } from "@/test-support/coworker-authority-input-fixture";
 import { buildCoworkerApprovalBinding } from "./coworker-authority-decision";
 
-const io = vi.hoisted(() => ({ batch: vi.fn(), latest: vi.fn(), admission: vi.fn(), target: vi.fn(), defer: vi.fn(), grants: vi.fn() }));
+const io = vi.hoisted(() => ({ batch: vi.fn(), latest: vi.fn(), admission: vi.fn(), target: vi.fn(), defer: vi.fn(), grants: vi.fn(), environment: vi.fn() }));
 vi.mock("@dpf/db", () => ({ prisma: {} }));
+vi.mock("@/lib/install/environment-class", () => ({ loadEnvironmentClassResolution: io.environment }));
 vi.mock("@/lib/coworker/authority-approval-envelope", () => ({ hasCurrentAuthorityApproval: async () => false }));
 vi.mock("@/lib/self-upgrade/config", () => ({ getSelfUpgradeConfig: async () => ({ enabled: true, sourceMode: "upstream", maintenanceWindows: [], checkIntervalHours: 24 }) }));
 vi.mock("@/lib/self-upgrade/release-batch-status", () => ({ resolveReleaseBatchStatus: io.batch }));
@@ -36,6 +37,7 @@ function arrange(input = authorityInput()) {
 beforeEach(() => {
   vi.clearAllMocks();
   io.latest.mockResolvedValue(null);
+  io.environment.mockResolvedValue({ environmentClass: "production", installerStateValue: "production" });
   io.grants.mockResolvedValue(["admin_write", "release_plan_read"]);
   io.batch.mockResolvedValue({ applicable: true, eligible: false, reason: "below-threshold", pendingCount: 2, minPendingPrs: 10, maxWaitHours: 168, oldestPendingAt: null, summary: "2 updates; threshold 10." });
   arrange();
@@ -88,5 +90,48 @@ describe("non-deploying update requests before new approvals", () => {
       expect(await enforceCoworkerToolAuthority(execution, tool, true)).toMatchObject({ outcome: "allow", approvedEnvelopeId: "ENV-OLD" });
       expect(io.batch).not.toHaveBeenCalled(); expect(envelope).not.toHaveBeenCalled();
     } finally { setCoworkerToolAuthorityOverridesForTests({ policyAuthorityEnvelopeReserve: null }); }
+  });
+});
+
+describe("exact release eligibility before approval", () => {
+  const exact = { targetBinding: "signed-release-selection", confirmedReadyToSwapMaxMs: 125 * 60_000 };
+  function exactExecution() {
+    const input = authorityInput();
+    input.rawParams = exact;
+    arrange(input);
+    return { ...execution, rawParams: exact };
+  }
+
+  it.each([
+    ["production", { environmentClass: "production", installerStateValue: "production" }],
+    ["unattested", { environmentClass: "production", declared: false }],
+    ["portal-only development", { environmentClass: "development", tier: "portal-declaration" }],
+    ["production with development override", { environmentClass: "development", installerStateValue: "production" }],
+  ])("refuses an exact release on %s without an approval card or upgrade", async (_label, environment) => {
+    io.environment.mockResolvedValue(environment);
+    const result = await enforceCoworkerToolAuthority(exactExecution(), tool, true);
+    expect(envelope).not.toHaveBeenCalled();
+    expect(projection).not.toHaveBeenCalled();
+    expect(io.target).not.toHaveBeenCalled();
+    expect(io.admission).not.toHaveBeenCalled();
+    expect(io.defer).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "not-admitted", result: { success: false, error: "human-override-required" } });
+  });
+
+  it("also refuses before creating a platform-completed approval", async () => {
+    const call = exactExecution();
+    const result = await enforceCoworkerToolAuthority({
+      ...call, context: { ...call.context, approvalCompletion: "platform" },
+    }, tool, true);
+    expect(envelope).not.toHaveBeenCalled();
+    expect(projection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: "not-admitted", result: { success: false, error: "human-override-required" } });
+  });
+
+  it("does not bypass an explicit approval policy on attested development", async () => {
+    io.environment.mockResolvedValue({ environmentClass: "development", installerStateValue: "development" });
+    expect(await enforceCoworkerToolAuthority(exactExecution(), tool, true)).toMatchObject({ outcome: "reject", rejection: "approval_required" });
+    expect(envelope).toHaveBeenCalledOnce();
+    expect(io.admission).not.toHaveBeenCalled();
   });
 });
