@@ -24,6 +24,7 @@ import type { AttentionEnvelopeApproval } from "@/lib/attention/types";
 import type { ToolApprovalPresentation } from "@/lib/tool-approval-presentation";
 import { PLATFORM_TOOLS } from "@/lib/mcp-tools";
 import { measureArrival } from "@/lib/ux-budget/arrival-measure";
+import { APPROVAL_DRAWER_LABEL } from "../../scripts/approval-disclosure-verification";
 
 const NOW = Date.parse("2026-12-01T23:30:00.000Z");
 
@@ -129,6 +130,15 @@ describe("AC-2: the card reads ask → consequences → control", () => {
 });
 
 describe("AC-3: provenance sits behind one closed Details disclosure", () => {
+  // The served approval scenarios open this drawer by its label; they must
+  // look for the label the card renders, so a copy change cannot strand them.
+  it("names the drawer with the label the served scenario script opens", () => {
+    render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-label-1" }))} />);
+    const summaries = screen.getAllByText(APPROVAL_DRAWER_LABEL, { exact: true });
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.tagName).toBe("SUMMARY");
+  });
+
   it("keeps tool name, ids, audit and the full proposal inside Details, closed by default", () => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-details-1" }))} />);
     const details = screen.getByText("Details").closest("details")!;

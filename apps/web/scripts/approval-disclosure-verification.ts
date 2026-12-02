@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type BrowserContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { isDeepStrictEqual } from "node:util";
+import { SOURCE_CATALOG } from "@dpf/i18n";
 import { RATCHET_AXES, verdictForRoute, type RouteMeasurement } from "../lib/ux-budget/ratchet";
 import frozenBudget from "../lib/ux-budget/route-budget-baseline.json";
 import { measureUxBudget } from "../lib/ux-budget/measure";
@@ -16,6 +17,9 @@ import { waitForRouteDomToSettle, BROWSER_EVALUATION_RUNTIME, uxSweepAxeOptions 
 
 import { approvalFixtureScope, prepareApprovalFixtures, cleanupApprovalFixtures, createApprovalFixtureEnvelope } from "./approval-disclosure-fixtures";
 export { APPROVAL_FIXTURE_WORKROOM_SOURCE } from "./approval-disclosure-fixtures";
+
+/** The approval card's drawer label, read from the catalog the card renders so a copy change cannot strand this check. */
+export const APPROVAL_DRAWER_LABEL = SOURCE_CATALOG.approvals.card.technicalEvidence;
 
 export function assertApprovalScenarioBudget(measurement: RouteMeasurement, cardAxeViolations: number) {
   const baseline = frozenBudget.routes["/workspace/inbox"];
@@ -243,7 +247,7 @@ export async function verifyApprovalDisclosure() {
         captures.push(accepted);
         writeFileSync(resolve(OUT, slug + ".json"), JSON.stringify(accepted, null, 2));
         if (layout === "mobile" && theme === "dark" && ["report", "unknown"].includes(value.key)) {
-          const summary = card.getByText("Technical evidence", { exact: true });
+          const summary = card.getByText(APPROVAL_DRAWER_LABEL, { exact: true });
           await summary.focus(); await page.keyboard.press("Enter");
           check(await summary.locator("..").evaluate(node => (node as HTMLDetailsElement).open), "Keyboard cannot open technical evidence");
           const full = complete.locator("..").locator(":scope > summary");
