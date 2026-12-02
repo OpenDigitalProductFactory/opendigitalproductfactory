@@ -33,6 +33,7 @@
       "ports": [],
       "volumes": [
         "dpf-source-code:/workspace",
+        "dpf_merge_read:/merge-read",
         "${DPF_STATE_DIR:-${HOME}/.dpf}:/dpf-state:ro"
       ],
       "dependsOn": [
@@ -64,6 +65,7 @@
         "/var/run/docker.sock:/var/run/docker.sock",
         "dpf-source-code:/workspace",
         "sandbox_workspace:/sandbox-workspace",
+        "dpf_merge_read:/merge-read",
         "browser_evidence:/evidence:ro",
         "map_data:/var/lib/dpf/maps",
         "${DPF_BACKUPS_HOST_PATH:-${DPF_HOST_INSTALL_PATH:-.}/backups}:/backups",
