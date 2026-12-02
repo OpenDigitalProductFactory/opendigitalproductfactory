@@ -757,7 +757,7 @@ debugging the gate itself.
 **The gate command has a checked-in default (BI-157DC9B2, BI-4BE30454):**
 [`scripts/local-ci-runner.mjs`](../../scripts/local-ci-runner.mjs) runs the
 canonical merged-code plan (`scripts/lib/local-integration-ci.mjs`: checkout
-the admission-resolved accepted-base ref, `origin/main` by default → merge
+the verified accepted-base SHA, resolved from `origin/main` by default → merge
 candidate → sandbox-freshness converge → typecheck → exhaustive Vitest → production build)
 in a dedicated **non-mutating scratch worktree** (`~/dpf-worktrees/.local-ci-runner`
 for slot 0 and a manifest-owned sibling for slot 1) — never in your topic
@@ -788,6 +788,30 @@ base SHA, and passes that SHA to the child plan without fetching again. A
 failed fetch records `fetch-failed` and exits before integration synthesis or
 expensive gates. This admission boundary avoids repeated rebase/rerun churn
 while queued; later movement on `main` is reconciled by the merge queue.
+
+Before touching scratch, the runner checks the accepted commit, candidate,
+their merge bases, and any existing scratch HEAD for unavailable Git objects.
+An online `blob:none` lane can fetch the exact missing IDs in one batch from
+its independent store's promisor remote. The fetch does not update refs or
+`FETCH_HEAD`. The runner lists again before checkout. Both checkout and
+changed-file selection use the admitted SHA even if the readable ref moves.
+Git 2.44 or newer is required for `GIT_NO_LAZY_FETCH` to prevent implicit
+fetches in the child.
+
+If a fetch succeeds but objects remain missing, or the store is not eligible
+for lane-only hydration, the gate stops with exit 12 and no product verdict.
+Read `pregate:status` for the count and first ten IDs, and use the slot metadata
+file for the complete known list. Restore those objects from the admitted
+lane's own promisor remote into its independent Git store before starting
+another gate. Do not hydrate the shared primary checkout on the lane's
+behalf. A missing tree can hide descendants until the tree is restored.
+Offline mode or an unreachable promisor remote stops with exit 8 before
+checkout. Retry once the lane can reach its remote.
+
+If scratch belongs to another Git store or cannot be verified, the gate stops
+with exit 13 before cleaning it. Leave that workspace untouched and set
+`DPF_WORKTREE_BASE` to a scratch base owned by this lane. Neither exit 12 nor
+13 is retried automatically.
 
 The shared-safe helper serializes cooperating refreshes and unshallow operations
 with an ownership-token lock in the canonical Git common directory, so linked

@@ -16,7 +16,7 @@ import { parseArgs as utilParseArgs } from "node:util";
 import { scriptArgv } from "./lib/script-argv.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve as resolvePath } from "node:path";
+import { basename, dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mcpCall } from "./lib/mcp-client.mjs";
 import { leaseRequestTiming } from "./lib/nonprod-lease-request.mjs";
@@ -64,7 +64,7 @@ export function describeLeaseCallFailure(error) {
     + "if this box regularly runs several gates at once";
 }
 import { summarizeLocalCiOutput } from "./lib/local-ci-failure-summary.mjs";
-import { classifyGateOutcome, EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH, EXIT_SLOT_SUBSTRATE_UNAVAILABLE, EXIT_SOURCE_DRIFT, EXIT_USAGE, EXIT_WAIT_CANCELLED, mergeConflictRemedy } from "./lib/sandbox-freshness.mjs";
+import { classifyGateOutcome, EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH, EXIT_SLOT_SUBSTRATE_UNAVAILABLE, EXIT_SOURCE_DRIFT, EXIT_USAGE, EXIT_WAIT_CANCELLED, mergeConflictRemedy, sourceObjectPreview } from "./lib/sandbox-freshness.mjs";
 import { SLOT_SUBSTRATE_UNAVAILABLE_STATUS, assessSlotSubstrate, ensureSlotPostgres } from "./lib/local-ci-slot-substrate.mjs";
 import { GATE_CLIENT_REVISION } from "./lib/gate-client-revision.mjs";
 import { buildIsDelegated, defaultBuildStrategy, metadataMergeConflictForRun } from "./lib/local-integration-ci.mjs";
@@ -119,7 +119,7 @@ import {
   inspectDpf2CiReservation,
   waitForDpf2Reservation,
 } from "./lib/local-convergence-lock.mjs";
-import { GATE_EXIT } from "./lib/gate-exit-classification.mjs";
+import { GATE_EXIT, sourcePreflightRemedy } from "./lib/gate-exit-classification.mjs";
 import { buildAttributionEvidence, resolveAgentIdentity } from "./lib/agent-identity.mjs";
 import {
   createGateOutputRelay,
@@ -1390,6 +1390,9 @@ async function main() {
   // holding a shared lease. Without this, the EPIPE raised when the reader exits
   // is an unhandled stream error and the gate dies mid-install.
   installBrokenPipeTolerance();
+  // Pre-admission Git probes may inspect a partial clone too. Only the
+  // admitted runner may explicitly fetch the object IDs it verifies are missing.
+  process.env.GIT_NO_LAZY_FETCH = "1";
   const options = parseArgs(process.argv.slice(2));
   const gitBin = process.env.DPF_GATE_GIT_BIN || "git";
   const allowStub = process.env.DPF_ALLOW_LOCAL_CI_STUB === "1";
@@ -2722,6 +2725,16 @@ async function main() {
   } catch {
     // no metadata written by this run — evidence.content stays null, matching the sh port.
   }
+  const sourceRefused = !runResult.infrastructureReason && Boolean(sourcePreflightRemedy(runResult.status));
+  const sourceFacts = contentMetadata?.candidateSha === sha && contentMetadata.runLeaseId === leaseId
+    ? contentMetadata.sourcePreflight : null;
+  const sourcePreflightStopped = sourceRefused || Boolean(sourceFacts);
+  let boundedContent = contentMetadata;
+  if (sourceRefused || contentMetadata?.sourcePreflight) {
+    boundedContent = sourceFacts ? {
+      sourcePreflight: { kind: sourceFacts.kind, ...sourceObjectPreview(sourceFacts.missingObjectIds) },
+    } : null;
+  }
   const outcome = runResult.infrastructureReason ? {
     status: "blocked_control_plane_starvation", gatePassed: false, productEvidence: false,
     summary: `local-CI supervision is inconclusive: ${runResult.infrastructureReason}. This is infrastructure evidence, not a product verdict.`,
@@ -2734,6 +2747,8 @@ async function main() {
     mergeConflict: metadataMergeConflictForRun(contentMetadata, { leaseId, sha }),
     // BI-B62A6686: P1001 on prisma migrate deploy is read from this run's log.
     gateOutput,
+    missingSourceObjectIds: sourceFacts?.missingObjectIds ?? null,
+    sourceMetadataName: basename(metadataFile),
   });
   const freshness = freshnessReport
     ? {
@@ -2814,7 +2829,7 @@ async function main() {
       evidenceValidity,
       pushBeforeLease: options.pushBranch,
       resilience,
-      content: contentMetadata,
+      content: boundedContent,
       controlPlane: controlPlaneEvidence,
       // BI-D3BF53A9: the builder's measured end-of-build cgroup peak, lifted
       // out of the control-plane evidence so calibration can read it without
@@ -2831,9 +2846,10 @@ async function main() {
         },
       // BI-3A14308C: say who owns the production build, never imply a local
       // build passed when none ran.
-      productionBuild: buildIsDelegated(defaultBuildStrategy())
-        ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
-        : { owner: "local-ci", status: "ran" },
+      productionBuild: sourcePreflightStopped ? { status: "unrun" }
+        : buildIsDelegated(defaultBuildStrategy())
+          ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
+          : { owner: "local-ci", status: "ran" },
       gatePassed: outcome.gatePassed,
       ...readFailureEvidenceBinding(sha, worktreePath),
       completedAt: new Date().toISOString(),
@@ -2841,9 +2857,11 @@ async function main() {
       commands: [commandLabel],
       buildCommand: commandLabel,
       buildExitCode: runResult.status,
-      output: gateOutput,
+      // Source refusal output can contain the full object set. Keep the
+      // original log local and submit only the bounded projection.
+      output: sourcePreflightStopped ? outcome.summary : gateOutput,
       fullLogFile,
-      failureSummary,
+      failureSummary: sourcePreflightStopped ? null : failureSummary,
       impactedTests: {
         recommendationBacklogItem: "BI-A4EC0EA6",
         status: "deferred_to_code_graph_recommender",
@@ -2851,7 +2869,7 @@ async function main() {
       },
       url,
     },
-    failureSummary,
+    failureSummary: sourcePreflightStopped ? null : failureSummary,
   };
 
   let evidenceResponse;
@@ -2912,6 +2930,7 @@ async function main() {
         leaseEvents,
         evidencePending: true,
         evidencePendingReason: evidenceError || "control_plane_unavailable",
+        ...(sourceRefused ? { childExitCode: runResult.status, failureReason: outcome.summary } : {}),
       });
       process.stderr.write("gate-worktree: control-plane starvation evidence is preserved locally and pending portal recovery.\n");
       // BI-FFCFCCE0: the record already held a PASS this gate reached for the
@@ -2922,7 +2941,7 @@ async function main() {
           `gate-worktree: the PASS already recorded for ${sha} still stands; this starvation is logged on it as an inconclusive observation, not a verdict.\n`,
         );
       }
-      process.exit(5);
+      process.exit(sourceRefused ? runResult.status : 5);
     }
     if (outcome.gatePassed && evidenceError === "portal_quiescing") {
       const retryAfterSeconds = Number(
@@ -3041,6 +3060,10 @@ async function main() {
   if (outcome.status === "blocked_dpf2_reservation") {
     process.stderr.write(`gate-worktree: ${outcome.summary}\n`);
     process.exit(GATE_EXIT.DPF2_RESERVATION_TIMEOUT);
+  }
+  if (sourceRefused && outcome.status === "blocked_control_plane_starvation") {
+    process.stderr.write(`gate-worktree: ${outcome.summary}\n`);
+    process.exit(runResult.status);
   }
   if (outcome.status === "blocked_control_plane_starvation") {
     process.stderr.write(`gate-worktree: BLOCKED (control-plane starvation): ${outcome.summary}\n`);

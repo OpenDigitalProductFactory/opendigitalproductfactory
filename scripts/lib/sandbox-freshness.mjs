@@ -13,7 +13,7 @@
 // Filesystem/process collection lives in scripts/sandbox-freshness-preflight.mjs.
 
 import { baseVersion, findImporterDependency, parseImporters } from "./pnpm-lock.mjs";
-import { GATE_EXIT } from "./gate-exit-classification.mjs";
+import { GATE_EXIT, sourcePreflightRemedy } from "./gate-exit-classification.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -563,7 +563,53 @@ export function isSlotDatabaseUnreachable(output) {
     || /\bETIMEDOUT\b/.test(text);
 }
 
-export function classifyGateOutcome({ freshnessVerdict, gateExitCode, mergeConflict = null, gateOutput = "", receivedSignal = "" }) {
+const SOURCE_ID_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+const SOURCE_ID_PREVIEW_COUNT = 10;
+
+export function sourceObjectPreview(ids) {
+  const unique = Array.isArray(ids)
+    ? [...new Set(ids.filter((id) => typeof id === "string" && SOURCE_ID_PATTERN.test(id)).map((id) => id.toLowerCase()))].sort()
+    : [];
+  return { missingObjectCount: unique.length, missingObjectIds: unique.slice(0, SOURCE_ID_PREVIEW_COUNT) };
+}
+
+export function missingGitObjectIds(stderr) {
+  const ids = String(stderr ?? "").matchAll(
+    /(?:could not fetch|unable to read (?:blob object|tree|object)|missing (?:blob|tree|object))\s+['"]?([a-f0-9]{64}|[a-f0-9]{40})\b/gi,
+  );
+  return [...new Set(Array.from(ids, (match) => match[1].toLowerCase()))].sort();
+}
+
+function sourceRefusalSummary(code, ids, gateOutput, metadataName) {
+  const remedy = sourcePreflightRemedy(code);
+  if (code === GATE_EXIT.FOREIGN_SCRATCH) {
+    return `local-CI blocked before grading: the scratch workspace does not belong to the candidate Git store. ${remedy}.`;
+  }
+  // Prefer the complete, same-run record. For an absent record, accept only
+  // object IDs from the source refusal line, not arbitrary hashes in Git logs.
+  const raw = String(gateOutput).split(/\r?\n/).find((line) => line.includes("local-ci-source-objects-missing:"));
+  const { missingObjectCount, missingObjectIds } = sourceObjectPreview(
+    ids ?? raw?.split("local-ci-source-objects-missing:")[1]?.trim().split(/[.\s]+/),
+  );
+  const preview = missingObjectCount
+    ? `${missingObjectCount} missing Git object(s): ${missingObjectIds.join(" ")}`
+    : "the Git source is incomplete (no missing object IDs captured)";
+  const locator = /^[\w.-]+\.json$/.test(metadataName) ? metadataName : "dpf-local-ci-metadata.json";
+  return `local-CI blocked before grading: ${preview}. ${remedy}. See the slot's ${locator} for the full list.`;
+}
+
+export function classifyGateOutcome({
+  freshnessVerdict, gateExitCode, mergeConflict = null, gateOutput = "", receivedSignal = "",
+  missingSourceObjectIds = null, sourceMetadataName = "",
+}) {
+  if (sourcePreflightRemedy(gateExitCode)) {
+    return {
+      status: "blocked_control_plane_starvation",
+      gatePassed: false,
+      productEvidence: false,
+      summary: sourceRefusalSummary(gateExitCode, missingSourceObjectIds, gateOutput, sourceMetadataName),
+    };
+  }
   if (gateExitCode === GATE_EXIT.DPF2_RESERVATION_TIMEOUT) {
     return {
       status: "blocked_dpf2_reservation",

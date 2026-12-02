@@ -15,7 +15,7 @@ import { scriptArgv } from "./lib/script-argv.mjs";
 import { spawnSync } from "node:child_process";
 import { runGit } from "./lib/git.mjs";
 import { X_OK } from "node:constants";
-import { accessSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { delimiter, dirname, join } from "node:path";
 import {
@@ -30,12 +30,12 @@ import {
   resolveBaseFreshnessPolicy,
 } from "./lib/local-ci-base-freshness.mjs";
 import { ensureFullHistory } from "./lib/git-shallow-preflight.mjs";
-import { EXIT_CHILD_SIGNAL_DEATH, EXIT_RUNNER_PREREQUISITE_UNAVAILABLE } from "./lib/sandbox-freshness.mjs";
+import { EXIT_CHILD_SIGNAL_DEATH, EXIT_RUNNER_PREREQUISITE_UNAVAILABLE, missingGitObjectIds, sourceObjectPreview } from "./lib/sandbox-freshness.mjs";
 import { parseRepositoryPnpmVersion, resolvePinnedPnpmInvocation } from "./lib/pinned-pnpm.mjs";
 import { isEntryModule } from "./lib/entry-module.mjs";
 import { resolveHostCommandInvocation } from "./lib/host-command-invocation.mjs";
 import { guardShellEnv } from "./lib/guard-bash.mjs";
-import { GATE_EXIT } from "./lib/gate-exit-classification.mjs";
+import { GATE_EXIT, sourcePreflightRemedy } from "./lib/gate-exit-classification.mjs";
 import { waitForDpf2Reservation } from "./lib/local-convergence-lock.mjs";
 import { GuardRuntimeEnvironmentError } from "./lib/load-pinned-guard-typescript.mjs";
 
@@ -57,8 +57,8 @@ function dieUnavailable(message) {
   die(message, EXIT_RUNNER_PREREQUISITE_UNAVAILABLE);
 }
 
-function git(args, cwd) {
-  return runGit(args, { cwd: cwd ?? process.cwd() });
+function git(args, cwd, options) {
+  return runGit(args, { cwd: cwd ?? process.cwd(), env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, ...options });
 }
 
 function gitOrEmpty(args, cwd) {
@@ -487,7 +487,7 @@ export function createLocalIntegrationChildInvocation({
   testDatabaseUrl,
   env = process.env,
 }) {
-  const childEnv = { ...env };
+  const childEnv = { ...env, GIT_NO_LAZY_FETCH: "1" };
   const args = [
     join(repoTop, "scripts", "local-integration-ci.mjs"),
     "--candidate", candidate,
@@ -511,21 +511,77 @@ export function createLocalIntegrationChildInvocation({
   return { args, env: childEnv };
 }
 
-function ensureScratchWorkspace(root, workspace) {
-  if (existsSync(join(workspace, ".git"))) return;
+function realPathOrEmpty(path) {
+  try { return realpathSync(path); } catch { return ""; }
+}
+
+function inspectScratchSource(workspace, gitCommonDir, candidateGitDir) {
+  const entry = lstatSync(workspace, { throwIfNoEntry: false });
+  if (!entry) return { owned: true, exists: false, sha: "" };
+  if (!entry.isDirectory() || !existsSync(join(workspace, ".git"))) return { owned: false };
+  const scratchTop = gitOrEmpty(["rev-parse", "--show-toplevel"], workspace);
+  const scratchCommon = gitOrEmpty(["rev-parse", "--path-format=absolute", "--git-common-dir"], workspace);
+  const scratchGitDir = gitOrEmpty(["rev-parse", "--absolute-git-dir"], workspace);
+  const common = realPathOrEmpty(gitCommonDir);
+  const ownGitDir = scratchGitDir && realPathOrEmpty(scratchGitDir);
+  if (!common || !ownGitDir || !scratchTop || !scratchCommon
+    || realPathOrEmpty(scratchTop) !== realPathOrEmpty(workspace)
+    || realPathOrEmpty(scratchCommon) !== common
+    || ownGitDir === common || ownGitDir === realPathOrEmpty(candidateGitDir)) {
+    return { owned: false };
+  }
+  const sha = gitOrEmpty(["rev-parse", "--verify", "HEAD^{commit}"], workspace);
+  return sha ? { owned: true, exists: true, sha } : { owned: false };
+}
+
+function independentPromisorStore({ root, gitCommonDir, candidateGitDir, repoTop }) {
+  // Hydration is never offered through a populated primary checkout, a shared
+  // alternate, or Git variables that can redirect object or repository writes.
+  const common = realPathOrEmpty(gitCommonDir);
+  const objects = join(common, "objects");
+  const routed = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_QUARANTINE_PATH"].some((key) => process.env[key]);
+  return !routed && common && realPathOrEmpty(candidateGitDir) !== common
+    && realPathOrEmpty(join(root, ".git")) === common && !existsSync(join(common, "index"))
+    && realPathOrEmpty(objects) === objects && !existsSync(join(objects, "info", "alternates"))
+    && gitOrEmpty(["config", "--type=bool", "--get", "remote.origin.promisor"], repoTop) === "true";
+}
+
+function inspectSourceObjects(repoTop, commits) {
+  // --no-walk examines exactly these trees, not every ancestor's blobs.
+  // --missing=print enumerates absent objects without doing a promisor fetch.
+  const result = git(["rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", ...commits], repoTop);
+  const missing = result.ok
+    ? [...new Set(result.stdout.split(/\r?\n/).flatMap((line) => {
+      const id = /^\?([a-f0-9]{64}|[a-f0-9]{40})$/.exec(line)?.[1];
+      return id ? [id] : [];
+    }))].sort()
+    : missingGitObjectIds(result.stderr);
+  return { ok: result.ok, missing };
+}
+
+function ensureScratchWorkspace(root, workspace, baseSha, refuseLateMissing) {
   mkdirSync(dirname(workspace), { recursive: true });
-  const add = git(["-C", root, "worktree", "add", "--detach", workspace]);
+  const add = git(["-C", root, "worktree", "add", "--detach", workspace, baseSha]);
   if (!add.ok) {
-    const forced = git(["-C", root, "worktree", "add", "--force", "--detach", workspace]);
-    if (!forced.ok) dieUnavailable(`could not create scratch workspace ${workspace}: ${forced.stderr}`);
+    refuseLateMissing(add);
+    const forced = git(["-C", root, "worktree", "add", "--force", "--detach", workspace, baseSha]);
+    if (!forced.ok) {
+      refuseLateMissing(forced);
+      dieUnavailable(`could not create scratch workspace ${workspace}: ${forced.stderr}`);
+    }
   }
 }
 
-function cleanScratchWorkspace(workspace, manifest) {
-  assertLocalCiCleanupTarget(manifest, workspace);
-  git(["-C", workspace, "merge", "--abort"]);
-  git(["-C", workspace, "reset", "--hard", "--quiet"]);
-  git(["-C", workspace, "clean", "-fd", "--quiet", "-e", "node_modules", "-e", ".env"]);
+function cleanScratchWorkspace(workspace, baseSha, refuseLateMissing) {
+  // Avoid moving whatever branch the previous slot run left checked out.
+  const checkout = git(["checkout", "--detach", "--force", "--quiet", baseSha], workspace);
+  if (!checkout.ok) {
+    refuseLateMissing(checkout);
+    dieUnavailable(`could not reset the owned scratch workspace: ${checkout.stderr}`);
+  }
+  const clean = git(["clean", "-fd", "--quiet", "-e", "node_modules", "-e", ".env"], workspace);
+  if (!clean.ok) dieUnavailable(`could not clean the owned scratch workspace: ${clean.stderr}`);
 }
 
 async function main() {
@@ -668,8 +724,70 @@ async function main() {
   }
 
   if (await waitForDpf2Reservation() !== "clear") process.exit(GATE_EXIT.DPF2_RESERVATION_TIMEOUT);
-  ensureScratchWorkspace(root, workspace);
-  cleanScratchWorkspace(workspace, manifest);
+  const refuseSource = (code, kind, missingObjectIds = [], why = "") => {
+    mkdirSync(dirname(metadataFile), { recursive: true });
+    writeFileSync(metadataFile, `${JSON.stringify({
+      schemaVersion: 3,
+      candidateRef: candidate,
+      candidateSha,
+      baseRef,
+      baseSha,
+      baseFreshness,
+      sourcePreflight: { kind, missingObjectIds },
+      runLeaseId: env.DPF_NONPROD_LEASE_ID || null,
+      completedAt: new Date().toISOString(),
+    }, null, 2)}\n`);
+    const preview = sourceObjectPreview(missingObjectIds);
+    const ids = preview.missingObjectCount ? `${preview.missingObjectIds.join(" ")}. ` : "";
+    die(`${kind}: ${ids}${why} ${sourcePreflightRemedy(code)}. See ${metadataFile} for the full list.`.trim(), code);
+  };
+  const scratch = inspectScratchSource(workspace, gitCommonDir, candidateGitDir);
+  if (!scratch.owned) {
+    refuseSource(GATE_EXIT.FOREIGN_SCRATCH, "local-ci-foreign-scratch", [],
+      "The scratch path is not owned by the candidate Git store.");
+  }
+  try { assertLocalCiCleanupTarget(manifest, workspace); } catch {
+    refuseSource(GATE_EXIT.FOREIGN_SCRATCH, "local-ci-foreign-scratch", [],
+      "The scratch path is outside this slot's cleanup boundary.");
+  }
+  const persistentMissing = (ids, why) => refuseSource(
+    GATE_EXIT.SOURCE_OBJECTS_MISSING, "local-ci-source-objects-missing", ids, why,
+  );
+  const refuseLateMissing = (result) => {
+    const ids = missingGitObjectIds(result.stderr);
+    if (ids.length) persistentMissing(ids, "Git reported missing objects after source preflight.");
+  };
+
+  const mergeBases = git(["merge-base", "--all", baseSha, candidateSha], repoTop);
+  if (!mergeBases.ok && mergeBases.status !== 1) {
+    persistentMissing(missingGitObjectIds(mergeBases.stderr), "Could not inspect the exact merge bases.");
+  }
+  const commits = [...new Set([baseSha, candidateSha, ...mergeBases.stdout.trim().split(/\s+/), scratch.sha].filter(Boolean))];
+  const source = inspectSourceObjects(repoTop, commits);
+  if (!source.ok) persistentMissing(source.missing, "Could not enumerate the pinned source trees.");
+  if (source.missing.length) {
+    if (!baseFreshnessPolicy.fetchRequired) {
+      refuseSource(EXIT_RUNNER_PREREQUISITE_UNAVAILABLE, "local-ci-source-objects-unavailable", source.missing,
+        "Offline mode cannot hydrate objects. Retry online after confirming the lane store.");
+    }
+    if (!independentPromisorStore({ root, gitCommonDir, candidateGitDir, repoTop })) {
+      persistentMissing(source.missing, "Use a separate independent lane store for object hydration.");
+    }
+    const fetch = git(["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+      "--refmap=", "--filter=blob:none", "origin", "--stdin"], repoTop,
+    { input: `${source.missing.join("\n")}\n` });
+    if (!fetch.ok) {
+      refuseSource(EXIT_RUNNER_PREREQUISITE_UNAVAILABLE, "local-ci-source-objects-unavailable", source.missing,
+        "The lane store's promisor fetch failed. Retry once the lane's origin is reachable.");
+    }
+    const hydrated = inspectSourceObjects(repoTop, commits);
+    if (!hydrated.ok || hydrated.missing.length) {
+      persistentMissing(hydrated.missing, "The one permitted fetch did not make the pinned source trees readable.");
+    }
+  }
+
+  if (!scratch.exists) ensureScratchWorkspace(root, workspace, baseSha, refuseLateMissing);
+  cleanScratchWorkspace(workspace, baseSha, refuseLateMissing);
 
   const slotEnv = localCiSlotEnvironment(manifest);
   const packageManager = JSON.parse(readFileSync(join(workspace, "package.json"), "utf8")).packageManager;
