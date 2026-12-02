@@ -1,3 +1,4 @@
+import type { PrAuthorReviewBinding } from "@/lib/build/pr-author-review";
 import type { PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { accountExecutionVersion } from "@/lib/routing/provider-account-candidates";
 import { runtimeAccountDriver } from "./runtime-account";
@@ -178,9 +179,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
   }
 
   async function commit(capsuleId: string, commandId: string, command: RuntimeCommand, actor: WorkCapsuleActor,
-    prRepair?: PrRepairBinding, expectedRuntimeGeneration?: string) {
+    prRepair?: PrRepairBinding, expectedRuntimeGeneration?: string, prAuthorReview?: PrAuthorReviewBinding) {
     const reply = await commitRuntime({ capsuleId, commandId, command, actor,
-      ...(prRepair ? { prRepair, expectedRuntimeGeneration } : {}) });
+      ...(prRepair ? { prRepair, expectedRuntimeGeneration } : {}), ...(prAuthorReview ? { prAuthorReview, expectedRuntimeGeneration } : {}) });
     worker.kick();
     return reply;
   }
@@ -371,12 +372,12 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
     }
   }
 
-  async function turnCommand(capsuleId: string, command: RuntimeCommand, commandId?: string, prRepair?: PrRepairBinding): Promise<RuntimeResult> {
+  async function turnCommand(capsuleId: string, command: RuntimeCommand, commandId?: string, prRepair?: PrRepairBinding, prAuthorReview?: PrAuthorReviewBinding): Promise<RuntimeResult> {
     const entry = live.get(capsuleId);
     if (!entry) return refuse("no_session", `${capsuleId} has no live runtime session in this process; start one (it resumes the room's thread).`);
     let reply: Awaited<ReturnType<typeof commit>>;
     try {
-      reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation);
+      reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation, prAuthorReview);
     } catch (error) {
       if (error instanceof PrRepairReservationExpiredError) return refuse("repair_reservation_expired", error.message);
       if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
@@ -395,9 +396,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
   return {
     start,
 
-    turn(input: { capsuleId: string; prompt: string; steer?: boolean; commandId?: string; prRepair?: PrRepairBinding }): Promise<RuntimeResult> {
+    turn(input: { capsuleId: string; prompt: string; steer?: boolean; commandId?: string; prRepair?: PrRepairBinding; prAuthorReview?: PrAuthorReviewBinding }): Promise<RuntimeResult> {
       const supportsSteer = live.get(input.capsuleId)?.capabilities.steer ?? false;
-      return turnCommand(input.capsuleId, { type: "turn.request", prompt: input.prompt, steer: input.steer === true, supportsSteer }, input.commandId, input.prRepair);
+      return turnCommand(input.capsuleId, { type: "turn.request", prompt: input.prompt, steer: input.steer === true, supportsSteer }, input.commandId, input.prRepair, input.prAuthorReview);
     },
 
     /** True when this process holds the room's session: only then can a message become its turn. */

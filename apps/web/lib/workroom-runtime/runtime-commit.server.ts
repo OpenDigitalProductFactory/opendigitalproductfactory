@@ -8,6 +8,7 @@
 // An acknowledgement means only that the intent committed: the effects run
 // afterwards on the effect worker, which reports each result as a command.
 
+import { hasAuthorReview, roomHasAuthorSession, type PrAuthorReviewBinding } from "@/lib/build/pr-author-review";
 import { prisma } from "@dpf/db";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-posture";
@@ -30,7 +31,7 @@ import { insertEffects, PROTECTED_LAUNCH_EFFECT_KIND, retireEffects, settleEffec
 
 export type RuntimeCommitInput = {
   capsuleId: string; commandId: string; command: RuntimeCommand; actor: WorkCapsuleActor;
-  prRepair?: PrRepairBinding; expectedRuntimeGeneration?: string;
+  prAuthorReview?: PrAuthorReviewBinding; prRepair?: PrRepairBinding; expectedRuntimeGeneration?: string;
 };
 
 /** The stored reply, or null when the room does not exist. */
@@ -173,13 +174,31 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
         target: { kind: "workroom", id: input.capsuleId },
         actor: { userId: input.actor.userId, agentId: input.actor.agentId },
         run: async (receiptTx) => {
-          const tx = receiptTx as unknown as CommitTx;
+          const tx = receiptTx as unknown as CommitTx & Pick<typeof prisma, "externalEvidenceRecord" | "taskRun">;
           const room = await tx.workroom.findUnique({ where: { capsuleId: input.capsuleId }, select: {
-            id: true, workspaceState: true, headSha: true, executorKind: true, archivedAt: true, status: true, updatedAt: true, scopeClaims: true,
+            id: true, workspaceState: true, headSha: true, baseSha: true, executorRef: true, executorKind: true, archivedAt: true, status: true, updatedAt: true, scopeClaims: true,
             featureBuildId: true, repositoryFullName: true, headBranch: true, baseBranch: true, pullRequestNumber: true, pullRequestUrl: true,
           } });
           if (!room) throw new RoomNotFoundError();
           const before = readStoredRuntimeSession(room.workspaceState);
+          const review = input.prAuthorReview;
+          if (review) {
+            if (room.archivedAt || isTerminalCapsuleStatus(room.status) || room.updatedAt.toISOString() !== review.updatedAt
+              || room.headSha !== review.headSha || room.baseSha !== review.baseSha || room.pullRequestNumber !== review.prNumber
+              || room.pullRequestUrl !== review.prUrl || !roomHasAuthorSession(room)
+              || !input.expectedRuntimeGeneration || before?.generation !== input.expectedRuntimeGeneration
+              || input.command.type !== "turn.request" || input.commandId !== `pr-author-review:${review.headSha}`) {
+              throw new PrRepairAuthorityChangedError("Author review binding changed before turn acceptance");
+            }
+            const platformDefault = await lockWorkroomPostureDefault(tx);
+            if (!resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
+              platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null }).actuationAllowed) {
+              throw new PrRepairAuthorityChangedError("Room posture changed before author turn acceptance");
+            }
+            if (await hasAuthorReview(tx, room.id, input.capsuleId, review.headSha)) {
+              return { reply: { outcome: "review-exists" }, roomRowId: room.id, activityIds: [] };
+            }
+          }
           const repair = input.prRepair;
           if (repair && (room.archivedAt || isTerminalCapsuleStatus(room.status)
             || !isEligiblePrCustodyRoom(room) || room.headSha !== repair.headSha

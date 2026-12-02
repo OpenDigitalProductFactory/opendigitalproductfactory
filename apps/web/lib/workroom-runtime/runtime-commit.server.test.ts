@@ -26,7 +26,7 @@ const supervised = {
 };
 
 function fakeDb(failOnEffectInsert = { value: false }, effectAlreadyExists = false, leaseAvailable = { value: true },
-  repairRoom?: { headSha: string; withSession: boolean; observeOnly?: boolean; platformBoundary?: "advise" | "preauthorized" }) {
+  repairRoom?: { headSha: string; withSession: boolean; observeOnly?: boolean; platformBoundary?: "advise" | "preauthorized"; reviewExists?: boolean }) {
   const workspaceState: State["workspaceState"] = !repairRoom || repairRoom.withSession ? { runtimeSession: supervised } : {};
   if (repairRoom) workspaceState.prCustody = {
     mode: repairRoom.observeOnly ? "observe-only" : "build-studio-custody", repositoryFullName: "o/r",
@@ -39,8 +39,10 @@ function fakeDb(failOnEffectInsert = { value: false }, effectAlreadyExists = fal
     async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
       const staged: State = JSON.parse(JSON.stringify(committed));
       const tx = {
+        externalEvidenceRecord: { findFirst: async () => repairRoom?.reviewExists ? { id: "native" } : null },
+        taskRun: { findFirst: async () => null },
         workroom: { findUnique: async () => ({ id: "row-1", status: "ready", archivedAt: null, workspaceState: staged.workspaceState,
-          ...(repairRoom ? { headSha: repairRoom.headSha, executorKind: "build-studio", featureBuildId: null,
+          ...(repairRoom ? { headSha: repairRoom.headSha, baseSha: "base", executorRef: supervised.threadId, executorKind: "build-studio", featureBuildId: null,
             repositoryFullName: "o/r", headBranch: repair.headBranch, baseBranch: "main", updatedAt: new Date(repair.expectedUpdatedAt),
             pullRequestNumber: repair.prNumber, pullRequestUrl: repair.prUrl } : {}) }) },
         workroomActivity: {
@@ -103,6 +105,19 @@ describe("commitRuntimeCommand", () => {
     expect(state().effects).toEqual([]);
     expect(state().activities).toEqual([]);
     expect(state().workspaceState.runtimeSession).toEqual(withSession ? supervised : undefined);
+  });
+
+  it.each([false, true])("admits at most one author turn under the room lock (review exists: %s)", async reviewExists => {
+    const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: true, reviewExists });
+    const commit = createRuntimeCommitter({ db });
+    const binding = { baseSha: "base", headSha: repair.headSha, prUrl: repair.prUrl, prNumber: repair.prNumber, updatedAt: repair.expectedUpdatedAt };
+    const turn = { capsuleId: "WC-1", commandId: `pr-author-review:${repair.headSha}`, actor,
+      command: request, expectedRuntimeGeneration: "gen-1", prAuthorReview: binding };
+    await expect(commit({ ...turn, expectedRuntimeGeneration: "superseded" })).rejects.toThrow("binding changed");
+    const result = await commit(turn);
+    expect(await commit(turn)).toEqual(result);
+    expect(state().effects).toHaveLength(reviewExists ? 0 : 1);
+    expect(state().activities.filter(a => a.kind === "command-accepted")).toHaveLength(1);
   });
 
   it("fences live repair turns to their reserved runtime generation", async () => {
