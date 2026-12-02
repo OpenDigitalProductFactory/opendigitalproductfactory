@@ -830,9 +830,10 @@ Ordered delivery (atomic: each step depends on the one before):
    (including TR-GATE-6DCB71CCA360AF37CF2008A2) are not revived by this slice.
 
 Out of scope, carried by BI-342E1F44: recording a deadline abort while queued
-for admission as not-dispatched, settling a genuinely uncertain provider
-outcome (BI-49AA6BE8 AC-2), and Failure Readiness wording for
-infrastructure-ended reviews (AC-3).
+for admission as not-dispatched, scoped recovery admission and predecessor
+fencing, and Failure Readiness wording for infrastructure-ended reviews.
+BI-346EF529 owns the synchronous provider settlement writer and feeds evidence
+into that admission boundary (BI-49AA6BE8 AC-2).
 
 ## Non-goals
 
@@ -907,3 +908,55 @@ The atomic boundary is the joined prevention path. A write without a
 consumer, or a recovery consumer without authentic evidence, cannot
 independently satisfy the fix. WWMD decision DI-317AE8EC9E53 records the choice
 to extend existing owners.
+
+### Settlement storage, ownership and acceptance detail
+
+- The membership record is the versioned
+  `TaskNode.routeDecision.semanticReviewSettlement.attempts` collection. Each
+  attempt has immutable task, node, digest, generation, source, attempt and
+  trace identifiers plus selected provider ID, connection ID and model ID.
+  Use the existing explicit default connection identity when applicable.
+  Persist no credentials. The fallback binding sink is opt-in from the
+  semantic review caller. Other callers incur no extra lookup, write, await
+  or behavior change.
+- Each uncertain member retains a persisted UNKNOWN sub-classification of
+  client-only abort, provider observation unavailable, or timeout. A process
+  loss with no stronger evidence is provider observation unavailable. A
+  restart reads the recorded state rather than inferring a new outcome.
+  Authenticated completion and cancellation are distinct terminal facts.
+- Terminal proof uses a compare-and-swap on the bound attempt, including its
+  identity and unsettled state. The first authentic proof wins. Identical
+  evidence is idempotent. A conflicting second proof reads as mismatch, not
+  as a replacement or new authority. A late proof does not replace the result
+  of any fenced generation.
+- The scoped recovery hold lives in the existing TaskRun semantic review
+  recovery state, projected with the exact unresolved TaskNode attempt IDs.
+  Resolve the accountable executor from the admitted Workroom execution
+  assignment owning that bound attempt, store its stable actor reference
+  alongside membership, and recheck its remit when routing proof collection.
+  AGT-EXT-CODEX is the coordinator-identified example for #7330, not a
+  hard-coded default or evidence of a historical binding. Where assignment
+  or authenticated provider observation is unavailable, keep the hold owned
+  by the room coordinator for AI Ops routing, without guessing identity.
+  Reopen on exact authenticated settlement plus fresh scoped health and
+  current authority. Health alone never settles or counts as evidence about
+  a past attempt.
+- AC-4 permits only a non-accepting terminal disposition under the existing
+  current semantic-review authority for the scoped task. The accountable
+  release operator authorizes abandonment, not provider settlement, and the
+  existing fenced TaskRun terminal writer in semantic-review-background.ts
+  records failed with an explicit disposition reason, leaving attempt
+  evidence UNKNOWN and issuing no semantic review or publication receipt.
+  No present authorization to change historical records is implied.
+- BI-346EF529 owns binding and the synchronous settlement writer and
+  predicate. BI-342E1F44 owns successor admission and fences. BI-AB28E80D
+  owns its architecture-review successor integration. The predicate stays
+  separate from the October 16 original initiative-review predicate
+  (BI-7906C73E), whose request and fence have a different owner. Consolidate
+  overlapping synchronous route and adapter proof handling, not initiative
+  review policy.
+- Add explicit AC-1/AC-2 test rows for a known-unavailable route being
+  recorded as not-dispatched without a provider call, and for the same route
+  later reading healthy while a prior ambiguous attempt stays UNKNOWN.
+  Exercise each UNKNOWN reason across restart and race two differing
+  authenticated terminal observations, expecting one winner and one mismatch.
