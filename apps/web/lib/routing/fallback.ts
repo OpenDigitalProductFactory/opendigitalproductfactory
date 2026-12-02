@@ -5,6 +5,8 @@ import { preserveResponseProducer, type ResponseProducer } from "./response-prod
  * and fallback chain. Replaces callWithFailover's dispatch loop.
  */
 import { callProvider, InferenceError } from "@/lib/ai-inference";
+import { PreDispatchAllowanceRefusal } from "./inference-error";
+import { markModelDegraded, runtimeCooldownFor } from "./fallback-runtime-health";
 import { transferLocalNativeContinuation } from "./local-native-continuation";
 import { GovernedInferenceDeadlineError, withInferenceAuthorityCheck } from "./governed-inference-deadline";
 import { resolveLocalToolCeiling } from "./local-tool-ceiling";
@@ -14,6 +16,7 @@ import type { AsyncOperationStartResult } from "./adapter-types";
 import { prisma } from "@dpf/db";
 import { accountRuntimeKey, providerAccountExecutionBlock, ProviderAccountSelectionChangedError } from "./provider-account-candidates";
 import { NativeCliExecutionUncertainError } from "./cli-owned-runner";
+import { inferenceRefusal, RouteChainExhaustedError, type RouteCandidateOutcome } from "./fallback-terminal-outcome";
 import { conservativeQuotaScope } from "./provider-capacity/scopes";
 import { accountAffinityKey, rememberAccountAffinity, reserveProviderAccount } from "./provider-account-allocation";
 import type { RouteDecision } from "./types";
@@ -26,7 +29,6 @@ import {
   extractRetryAfterMs,
   markEndpointUnavailable,
   clearEndpointUnavailable,
-  type EndpointUnavailableReason,
 } from "./rate-tracker";
 import { scheduleRecovery } from "./rate-recovery";
 import { isLocalProviderId } from "./provider-locality";
@@ -48,7 +50,10 @@ import {
   isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals, PROJECTION_ROUTE_REFUSAL,
   requiresInferenceDispatchScreen,
 } from "./inference-dispatch-guard";
-import { screenInferencePayload, type ScreenInferencePayloadInput } from "@/lib/inference/data-screening/screen-inference-payload";
+import {
+  screenInferencePayload,
+  type ScreenInferencePayloadInput,
+} from "@/lib/inference/data-screening/screen-inference-payload";
 import { assertReassessmentActive, assertReassessmentPlan, refuseReassessmentExecution } from "./reassessment-execution-scope";
 import { isConfirmedReauthenticationRequired } from "@/lib/govern/oauth-renewal-errors";
 
@@ -58,6 +63,8 @@ type RouteOutcomeAttribution = {
   previousResponseProviderConnectionId?: string;
   /** Request-scoped correlation shared by decision, attempts, outcomes, and usage. */
   traceId?: string | null;
+  /** Router-owned journal shared across reconciliation rounds. */
+  candidateOutcomes?: RouteCandidateOutcome[];
   agentId?: string | null;
   /**
    * Pre-allocated AgentMessage id for the assistant turn this call is part of.
@@ -102,70 +109,6 @@ export interface FallbackResult {
   truncated?: boolean;
   /** Policy-safe router receipt; never includes prompts or model output. */
   routingEvidence?: import("./provider-suitability/openrouter-policy").OpenRouterRoutingEvidence;
-}
-
-/** Runtime circuit cooldowns: short for transient failures; long for auth/billing. */
-const RUNTIME_COOLDOWN_MS: Record<EndpointUnavailableReason, number> = {
-  rate_limit: 30_000,
-  overloaded: 15_000,
-  transient: 10_000,
-  provider_error: 15_000,
-  auth: 600_000,
-  billing: 600_000,
-};
-
-/**
- * Map an InferenceError to a runtime-circuit reason + cooldown (with jitter, per
- * AWS backoff-with-jitter). For rate limits the provider's retry-after header
- * wins when present (capped at 60s).
- */
-function runtimeCooldownFor(e: InferenceError): {
-  reason: EndpointUnavailableReason;
-  ms: number;
-} {
-  let reason: EndpointUnavailableReason;
-  switch (e.code) {
-    case "rate_limit":
-    case "overloaded":
-    case "transient":
-    case "auth":
-    case "billing":
-      reason = e.code;
-      break;
-    default:
-      reason = "provider_error";
-      break;
-  }
-  let base = RUNTIME_COOLDOWN_MS[reason];
-  if (reason === "rate_limit") {
-    const retry = extractRetryAfterMs(e.headers);
-    if (retry !== undefined) base = Math.min(retry, 60_000);
-  }
-  const jitter = Math.random() * Math.min(base * 0.1, 1_000);
-  return { reason, ms: base + jitter };
-}
-
-async function markModelDegraded(
-  providerId: string,
-  modelId: string,
-  reason: string,
-): Promise<void> {
-  await prisma.modelProfile
-    .updateMany({
-      where: { providerId, modelId },
-      data: { modelStatus: "degraded" },
-    })
-    .catch((err) =>
-      console.error(
-        `[callWithFallbackChain] failed to degrade ${providerId}/${modelId} after ${reason}:`,
-        err,
-      ),
-    );
-  // The manifest loader derives EndpointManifest.status from modelStatus, so this
-  // degrade changes what loadEndpointManifests would return — drop the request-
-  // scoped loader cache so the next routing iteration sees the degraded status
-  // rather than a stale "active" manifest.
-  invalidateRoutingLoaderCache();
 }
 
 /**
@@ -244,9 +187,10 @@ export async function callWithFallbackChain(
   // `code` is the provider's typed error (rate_limit, overloaded, ...) so the dead-end
   // classifier does not have to guess from wording (BI-D25F867D).
   const attempts: Array<{ endpointId: string; error: string; code?: string }> = [];
+  const candidateOutcomes = outcomeAttribution?.candidateOutcomes ?? [];
   const reconciledProviders = new Set<string>();
   const capacityDeferrals: LocalProviderCapacityDeferredError[] = [];
-  const allowanceRefusals: Error[] = []; // BI-F3B6713F: the platform's own paid allowance refused; no endpoint is at fault
+  const allowanceRefusals: PreDispatchAllowanceRefusal[] = []; // BI-F3B6713F: the platform's own paid allowance refused; no endpoint is at fault
   const changedAccounts: ProviderAccountSelectionChangedError[] = [];
   let rateLimitRetried = false;
   let overloadRetried = false;
@@ -275,6 +219,9 @@ export async function callWithFallbackChain(
   for (let i = 0; i < chain.length; i++) {
     cancellation?.throwIfAborted();
     const entry = chain[i]!;
+    const observe = (refusalClass: string, providerDispatch: RouteCandidateOutcome["providerDispatch"] = "not-started") => {
+      candidateOutcomes.push({ providerId: entry.providerId, modelId: entry.modelId, refusalClass, providerDispatch });
+    };
 
     if (i > 0 && entry.providerId === "local" && attachedToolCount > 0) {
       const localToolCeiling = await resolveLocalFallbackCeiling();
@@ -282,6 +229,7 @@ export async function callWithFallbackChain(
         console.log(
           `[callWithFallbackChain] Skipping local fallback (${attachedToolCount} tools > ${localToolCeiling} threshold for small local models)`,
         );
+        observe("local-tool-ceiling");
         // Message shape is parsed by inference-dead-ends.ts to report the exact
         // count back to the operator — keep "<n> tools exceeds threshold".
         attempts.push({
@@ -303,7 +251,7 @@ export async function callWithFallbackChain(
 
     const observer = outcomeAttribution?.semanticReviewSettlement;
     const review = observer ? await bindRoutedReviewAttempt(observer, entry, traceId) : null;
-    if (review?.unavailable) { attempts.push({ endpointId: entry.endpointId, error: "selected review route unavailable before dispatch" }); continue; }
+    if (review?.unavailable) { observe("route-unavailable"); attempts.push({ endpointId: entry.endpointId, error: "selected review route unavailable before dispatch" }); continue; }
 
     // Look up the provider row to get its display name for downgrade messages
     // and its auth method (so an auth error on a refreshable OAuth provider can
@@ -323,6 +271,7 @@ export async function callWithFallbackChain(
     if (accountBlock) {
       if (review) await review.refused();
       if (reassessment) return refuseReassessmentExecution("reassessment-selected-account-changed", accountBlock);
+      observe("provider-account-selection-changed");
       attempts.push({ endpointId: entry.endpointId, error: accountBlock });
       changedAccounts.push(new ProviderAccountSelectionChangedError(entry.providerId, accountBlock));
       continue;
@@ -331,11 +280,12 @@ export async function callWithFallbackChain(
     if (!provider) {
       if (review) await review.refused();
       if (reassessment) return refuseReassessmentExecution("reassessment-selected-provider-unavailable");
+      observe("provider-unavailable");
       attempts.push({ endpointId: entry.providerId, error: "provider not found in database" });
       continue;
     }
 
-    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { if (review) await review.refused(); attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
+    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { if (review) await review.refused(); observe(PROJECTION_ROUTE_REFUSAL); attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
     const releaseAccount = reserveProviderAccount(entry);
     let enteredProvider = false;
     try {
@@ -449,23 +399,37 @@ export async function callWithFallbackChain(
           : {}),
       });
     } catch (e) {
-      if (review) { await (enteredProvider ? review.failed(e, cancellation) : review.refused()); throw e; }
+      if (review) {
+        // #7335: a returned HTTP error is not proof of no native execution.
+        // Record only local gates whose typed errors precede adapter admission.
+        const refused = !enteredProvider || e instanceof LocalProviderCapacityDeferredError
+          || e instanceof PreDispatchAllowanceRefusal || e instanceof ProviderAccountSelectionChangedError;
+        await (refused ? review.refused() : review.failed(e, cancellation));
+        throw e;
+      }
       if (reassessment) throw e;
       let accountRenewalUnavailable = false;
       // A caller deadline is not provider failure and cannot authorize a retry.
       cancellation?.throwIfAborted();
       if (e instanceof GovernedInferenceDeadlineError) throw e;
       if (e instanceof ProviderAccountSelectionChangedError) {
+        observe("provider-account-selection-changed");
         changedAccounts.push(e);
         attempts.push({ endpointId: entry.providerId, error: e.message });
         continue;
       }
       if (e instanceof LocalProviderCapacityDeferredError) {
+        observe("capacity");
         capacityDeferrals.push(e);
         attempts.push({ endpointId: entry.providerId, error: e.reason, code: "capacity" });
         continue;
       }
-      if (e instanceof Error && e.name === "AgentAllowanceExhaustedError") { allowanceRefusals.push(e); attempts.push({ endpointId: entry.providerId, error: e.message, code: "daily-allowance-used" }); continue; }
+      if (e instanceof PreDispatchAllowanceRefusal) {
+        observe(e.code);
+        allowanceRefusals.push(e);
+        attempts.push({ endpointId: entry.providerId, error: e.message, code: e.code });
+        continue;
+      }
       const errMsg = getErrorMessage(e);
       const errCode = e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string"
         ? (e as { code: string }).code : undefined;
@@ -474,7 +438,14 @@ export async function callWithFallbackChain(
       // fact about the catalog, not about the request. Learn it (benched for a
       // day, audited), drop the loader cache so the next route excludes it, and
       // ask for an on-demand re-discovery so the successor is known before 03:10.
-      if (e instanceof NativeCliExecutionUncertainError) throw e;
+      if (e instanceof NativeCliExecutionUncertainError) {
+        observe("native-execution-uncertain", "unknown");
+        throw e;
+      }
+      if (e instanceof InferenceError) {
+        const refusal = inferenceRefusal(e);
+        observe(refusal.refusalClass, refusal.providerDispatch);
+      } else observe("unclassified", "unknown");
       if (!entry.providerConnectionId && isModelRefusalError(errMsg)) {
         await recordAuthEligibility(prisma, {
           providerId: entry.providerId,
@@ -776,15 +747,17 @@ export async function callWithFallbackChain(
 
   if (changedAccounts.length > 0) throw changedAccounts.at(-1)!;
 
-  if (capacityDeferrals.length === chain.length) throw capacityDeferrals.at(-1)!;
-  if (allowanceRefusals.length === chain.length) throw allowanceRefusals.at(-1)!; throwIfOnlyProjectionRefusals(decision, attempts, chain.length);
+  const allRefused = (kind: string) => candidateOutcomes.every(attempt => attempt.refusalClass === kind
+    && attempt.providerDispatch === "not-started");
+  if (capacityDeferrals.length && allRefused("capacity")) throw capacityDeferrals.at(-1)!;
+  if (allowanceRefusals.length && allRefused("daily-allowance-used")) throw allowanceRefusals.at(-1)!;
+  if (allRefused(PROJECTION_ROUTE_REFUSAL)) throwIfOnlyProjectionRefusals(decision, attempts, chain.length);
 
   if (reconciledProviders.size > 0) {
     throw new ProviderReconciliationRequiredError(reconciledProviders, attempts);
   }
 
-  throw new Error(
-    `All endpoints failed for ${decision.taskType}. Attempts: ${JSON.stringify(attempts)}`,
+  throw new RouteChainExhaustedError(decision.taskType, attempts, candidateOutcomes,
     // Keep both the remote failure history and a typed local capacity reason.
     // A mixed chain is not a local-only outage, but its deferred candidate must
     // remain distinguishable from a provider failure to recovery callers.

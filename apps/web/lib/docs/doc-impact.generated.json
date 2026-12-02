@@ -1445,6 +1445,9 @@
       "docs/design/golden-triangle-design.md",
       "docs/maintenance/staleness-report.md"
     ],
+    "apps/web/lib/routing/fallback-runtime-health.ts": [
+      "docs/specs/routing-resilience-and-failure-observability-spec.md"
+    ],
     "apps/web/lib/routing/fallback.ts": [
       "docs/architecture/context-engineering-standards.md",
       "docs/specs/routing-resilience-and-failure-observability-spec.md"
@@ -4588,6 +4591,7 @@
     "docs/specs/routing-resilience-and-failure-observability-spec.md": [
       "apps/web/lib/actions/coworker-tool-filter.ts",
       "apps/web/lib/ai-operations-map/project-routing-topology.ts",
+      "apps/web/lib/routing/fallback-runtime-health.ts",
       "apps/web/lib/routing/fallback.ts",
       "apps/web/lib/routing/rate-tracker.ts",
       "apps/web/lib/routing/record-non-acting-failure.ts",

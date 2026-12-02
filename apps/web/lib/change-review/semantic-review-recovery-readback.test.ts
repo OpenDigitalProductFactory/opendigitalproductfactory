@@ -93,6 +93,16 @@ describe("owned semantic review recovery readback", () => {
       settlementHandoff: { attempts: [{ taskNodeId: "TN-OWN", attemptId: "attempt", executorRef: "executor" }] },
     });
   });
+  it("directs recovery of a proven refusal to the refusal cause instead of execution settlement", async () => {
+    db.taskNode.findMany.mockResolvedValue([{ ...node, outputSnapshot: { requestDigest: digest, providerOutcome: "not-dispatched" } }]);
+    const observation = await readSemanticReviewRecovery({ ...task, progressPayload: { semanticReview: {
+      ...task.progressPayload.semanticReview, reason: "review-provider-not-dispatched", executionOutcome: "not-dispatched",
+    } } }, "owner");
+    expect(observation).toMatchObject({ classification: "not-dispatched", details: { nodes: [{ providerOutcome: "not-dispatched" }],
+      remediation: { nextAction: expect.stringContaining("Resolve the recorded refusal") } } });
+    expect(observation.nextAction).toContain("Resolve the recorded refusal");
+    expect(observation.nextAction).not.toContain("execution settlement");
+  });
   it("refuses a foreign caller before all detail queries", async () => {
     await expect(readSemanticReviewRecovery(task, "foreign")).rejects.toThrow("not-owned");
     expect(db.taskNode.findMany).not.toHaveBeenCalled();

@@ -107,6 +107,7 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
   const reason = typeof recorded.reason === "string" ? recorded.reason : null;
   const boundaryRefusal = reason?.split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON);
   const executionUncertain = recorded.executionOutcome === "unknown" || reason?.startsWith("provider-outcome-uncertain");
+  const notDispatched = !executionUncertain && reason === "review-provider-not-dispatched" && recorded.executionOutcome === "not-dispatched";
   const allowanceResetAt = reason === "reviewer-daily-allowance-used" && typeof recorded.allowanceResetAt === "string" ? recorded.allowanceResetAt : null;
   // BI-49AA6BE8: once its window or attempts are spent, only a lineage the server proved never dispatched keeps a wait, ending in a successor.
   const successorOnCapacity = recorded.successorOnCapacity === true && budget !== "unknown";
@@ -116,8 +117,8 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
     : status === "canceled" ? "canceled" : status === "auth-required" ? "authorization-required" : executing ? "active-execution"
     : executionUncertain ? "execution-uncertain"
     : allowanceResetAt ? "daily-allowance-used"
-    : boundaryRefusal ? "workroom-payload-boundary"
-    : snapshot.eligibilityBlocked ? "routing-blocked" : capacityRecovery ? "capacity-wait" : "infrastructure-inconclusive";
+    : boundaryRefusal ? "workroom-payload-boundary" : snapshot.eligibilityBlocked ? "routing-blocked"
+    : notDispatched ? "not-dispatched" : capacityRecovery ? "capacity-wait" : "infrastructure-inconclusive";
   return { ...snapshot, eligibility: snapshot.routingEligibility ?? [], budget, executing, classification, reason, successorTaskRunId, capacityRecovery, allowanceResetAt,
     manualRecoveryWait: isSemanticReviewRecoveryWait(status) && !capacityRecovery && !boundaryRefusal,
     requestDigest: typeof recorded.requestDigest === "string" && /^[a-f0-9]{64}$/.test(recorded.requestDigest) ? recorded.requestDigest : null,
@@ -132,6 +133,7 @@ export function semanticReviewRecoveryObservation(status: string, payload: unkno
       : executionUncertain ? "The original execution outcome is unknown. Use the owned recovery details to establish complete execution settlement before requesting any retry or successor."
       : boundaryRefusal ? WORKROOM_PAYLOAD_BOUNDARY_ACTION
       : snapshot.eligibilityBlocked ? "Ask AI Ops to run verify_semantic_review_eligibility for this task and its exact request digest. An unchanged retry cannot resolve this refusal; the original budget still applies."
+      : notDispatched ? "The failed branches were not accepted for inference. Resolve the recorded refusal before requesting recovery."
       : capacityRecovery && successorOnCapacity ? `No branch reached a provider. The server rechecks capacity after ${capacityRecovery.nextCheckAt} and then starts one successor review of this change; do not submit duplicate inference.`
       : capacityRecovery ? `The server will recheck capacity after ${capacityRecovery.nextCheckAt} within the original window; do not submit duplicate inference.`
       : budget === "available" ? "Reconcile the execution, then confirm retry_semantic_review if replacement is required."
