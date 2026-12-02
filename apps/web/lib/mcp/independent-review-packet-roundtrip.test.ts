@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   item: vi.fn(), readiness: vi.fn(), recovery: vi.fn(), history: vi.fn(), historyMany: vi.fn(), authority: vi.fn(),
   access: vi.fn(), design: vi.fn(), itemFirst: vi.fn(), activities: vi.fn(), rooms: vi.fn(), room: vi.fn(),
-  collect: vi.fn(), completion: vi.fn(),
+  collect: vi.fn(), completion: vi.fn(), requesterAlias: vi.fn(),
+  createTask: vi.fn(), executeTask: vi.fn(), reviewOutcome: vi.fn(),
 }));
 vi.mock("@dpf/db", () => ({ prisma: {
   backlogItem: { findUnique: mocks.item, findFirst: mocks.itemFirst },
@@ -14,6 +15,8 @@ vi.mock("@dpf/db", () => ({ prisma: {
     toolGrants: [{ grantKey: "initiative_evidence_write" }] }) },
   mcpApiToken: { findUnique: vi.fn().mockResolvedValue({ userId: "human", agentId: "AGT-AUTHOR",
     authorityBindingId: "consent", oauthClient: { registrationKind: "dynamic" } }) },
+  principalAlias: { findFirst: mocks.requesterAlias },
+  agentThread: { upsert: vi.fn().mockResolvedValue({ id: "review-thread" }) },
   taskRun: { findFirst: mocks.history, findMany: mocks.historyMany },
 } }));
 vi.mock("@/lib/backlog/spec-plan-search", () => ({
@@ -46,11 +49,20 @@ vi.mock("@/lib/work-management/workroom-agent-access.server", () => ({
 vi.mock("@/lib/auth/oauth-task-authority", () => ({ resolveMcpTaskAuthorityKey: mocks.authority }));
 vi.mock("@/lib/govern/current-user-context", () => ({ currentUserContext: async () => ({ isSuperuser: true, platformRole: null }) }));
 vi.mock("@/lib/auth/oauth-tokens", () => ({ OAUTH_EXECUTION_AUTHORITY_SELECT: {}, isCurrentOAuthExecutionAuthority: async () => true }));
-vi.mock("@/lib/mcp-task-review-outcome", () => ({ loadTaskInitiativeReviewOutcome: async () => null }));
+vi.mock("@/lib/mcp-task-review-outcome", () => ({
+  loadTaskInitiativeReviewOutcome: mocks.reviewOutcome, reconcilePersistedReviewStatus: async () => true,
+}));
+vi.mock("@/lib/tak/autonomous-work-run", () => ({ createAutonomousWorkRun: mocks.createTask }));
+vi.mock("@/lib/tak/task-records", () => ({ createTaskMessage: vi.fn() }));
+vi.mock("@/lib/mcp-task-execution", () => ({ executeRemoteTaskAttempt: mocks.executeTask }));
+vi.mock("@/lib/mcp-task-background-dispatch", () => ({ externalMcpTaskAsyncEnabled: () => false }));
 vi.mock("@/lib/mcp-task-review-document", () => ({ reviewDocumentPreflight: async () => ({ refusal: null, notice: null }) }));
 vi.mock("@/lib/mcp-task-original-result", () => ({ readOriginalReviewResult: mocks.collect }));
 
 import { getBacklogItem } from "./packs/backlog-pack-read-tools";
+import { coworkerPack } from "./packs/coworker-pack";
+import type { resolveTerminalInitiativeRecovery, TerminalRecoveryPorts } from "@/lib/backlog/initiative-readiness/terminal-recovery";
+import type { createAutonomousWorkRun } from "@/lib/tak/autonomous-work-run";
 import { authorizeCoworkerRequest } from "./independent-review-request";
 import { resolveInitiativeReviewerRecovery } from "@/lib/tak/initiative-readiness-tool-grants";
 import { createExhaustedPlanReviewPredicate } from "@/lib/backlog/initiative-readiness/exhausted-plan-review";
@@ -80,7 +92,11 @@ beforeEach(() => {
   mocks.room.mockReset().mockResolvedValue({ id: "room-row", backlogItemId: "BI-ROUNDTRIP", executorKind: "codex-desktop",
     repositoryFullName: "org/repo", headBranch: "feat/roundtrip", baseSha: "e".repeat(40), headSha: "a".repeat(40) });
   mocks.design.mockReset().mockResolvedValue({ evidence: { state: "not-applicable" } });
-  mocks.history.mockResolvedValue(null);
+  mocks.requesterAlias.mockReset().mockResolvedValue(null);
+  mocks.reviewOutcome.mockReset().mockResolvedValue(null);
+  mocks.createTask.mockReset();
+  mocks.executeTask.mockReset();
+  mocks.history.mockReset().mockResolvedValue(null);
   mocks.historyMany.mockResolvedValue([]);
   mocks.collect.mockResolvedValue({ schemaVersion: 1, classification: "unknown", readOnly: true,
     replayAllowed: false, reason: "Child closure remains unverified.", observations: [], missingProof: ["child-closure"], bounded: true });
@@ -492,6 +508,112 @@ describe("bounded recovery packet round trip", () => {
     if (hasOAuthMetadata) expect(admission).toMatchObject({ bounded: true,
       refusal: { error: "independent_review_request_denied" } });
     else expect(admission).toEqual({ bounded: true });
+  });
+});
+
+describe("BI-27519C1A: terminal PIR packet admission after merge", () => {
+  const pirContext = { ...context, userContext: { isSuperuser: true, platformRole: null } };
+  const request = (packet: Record<string, unknown>) => coworkerPack.handlers.request_coworker!(packet, "human", pirContext);
+
+  async function issuePir(executorKind: "build-studio" | "codex-desktop") {
+    const terminal = await vi.importActual<{ resolveTerminalInitiativeRecovery: typeof resolveTerminalInitiativeRecovery }>(
+      "@/lib/backlog/initiative-readiness/terminal-recovery");
+    const room = { ...await mocks.room(), capsuleId: "WC-ROUNDTRIP", executorKind,
+      status: "ready", requestedByPrincipalId: "requester", featureBuild: null, isLive: true };
+    mocks.room.mockResolvedValue(room);
+    mocks.requesterAlias.mockResolvedValue({ principalId: "requester" });
+    mocks.item.mockResolvedValue({ ...await mocks.item(), status: "awaiting-acceptance", workType: "bug", type: "product" });
+    const completion: InitiativeReadinessDecision = {
+      decisionId: "IRD-PIR", policyVersion: "initiative-readiness.v3", subject: { kind: "backlog-item", id: room.backlogItemId },
+      transitionObject: { kind: "backlog-item", id: room.backlogItemId, expectedVersion: "awaiting-acceptance", targetState: "done" },
+      profile: "fix", target: "completion", verdict: "input-required", satisfied: [], blockers: [],
+      unmet: [readinessRequirement({ code: "POST_IMPLEMENTATION_REVIEW_REQUIRED", state: "missing", accountableRole: "post-implementation-reviewer" })],
+      evaluatedAt: "2026-10-16T00:00:00Z",
+    };
+    const implementation = { ...completion, target: "implementation" as const, verdict: "allowed" as const, unmet: [] };
+    const decisions = { implementation, completion };
+    mocks.readiness.mockReturnValue({ decisions });
+    const artifact = { kind: "repo-commit-range" as const, ranges: [{ baseSha: room.baseSha, headSha: room.headSha }],
+      digest: "sha256:" + "b".repeat(64) };
+    const ports: TerminalRecoveryPorts = {
+      loadLiveRooms: async () => [room],
+      loadBaselinePayloads: vi.fn(),
+      loadEligibleEvidenceActivityIds: vi.fn(),
+      loadObjectiveMappingHistory: vi.fn(),
+      verifyHistoricalArtifact: vi.fn(),
+      loadPlanArtifact: vi.fn(),
+      discoverArtifact: vi.fn().mockResolvedValue({ resolved: true, artifact }),
+      resolveRecovery: (args) => resolveInitiativeReviewerRecovery({ ...args, db: {
+        agentToolGrant: { findMany: async () => ["initiative_design_review", "file_read"].flatMap(grantKey =>
+          ["AGT-AUTHOR", "AGT-132"].map(agentId => ({ grantKey,
+            agent: { agentId, displayName: agentId, status: "active", archived: false, lifecycleStage: "production" },
+          }))) },
+      } }),
+    };
+    mocks.recovery.mockImplementation((args) => terminal.resolveTerminalInitiativeRecovery({ ...args, ports }));
+    const read = await getBacklogItem({ itemId: room.backlogItemId, recoveryGate: "post-implementation-review" }, "AGT-AUTHOR", "human", pirContext);
+    expect(read.success, JSON.stringify(read)).toBe(true);
+    const packet = packetFrom(read);
+    expect(packet).toMatchObject({ targetAgent: "AGT-132",
+      requestKey: ["initiative-readiness", room.backlogItemId, "post-implementation-review", room.headSha].join(":"),
+      initiativeReviewBinding: {
+        gate: "post-implementation-review", expectedCurrentBaselineId: null,
+        workroomRef: { workroomId: room.capsuleId, headSha: room.headSha },
+        artifactRef: { ...artifact, repositoryFullName: room.repositoryFullName },
+      } });
+    expect(packet).not.toHaveProperty("reviewRecovery");
+    return { packet, decisions };
+  }
+
+  it.each(["build-studio", "codex-desktop"] as const)("admits the unchanged packet once under %s custody and returns its settled task on repeat", async (executorKind) => {
+    const { packet, decisions } = await issuePir(executorKind);
+    const taskRunId = deterministicExternalTaskRunId(authority.taskAuthorityKey, packet.requestKey);
+    const updatedAt = new Date("2026-10-16T00:01:00Z");
+    const rows: Array<{ userId: string; status: string; a2aMetadata: Record<string, unknown>; taskRunId: string }> = [];
+    mocks.history.mockImplementation(async ({ where }) => rows.find(row =>
+      where.taskRunId ? row.taskRunId === where.taskRunId && row.userId === where.userId : matchesHistoricalReview(row, where)) ?? null);
+    mocks.historyMany.mockImplementation(async ({ where }) => rows.filter(row => matchesHistoricalReview(row, where)));
+    mocks.createTask.mockImplementation(async (input: Parameters<typeof createAutonomousWorkRun>[0]) => {
+      const run = { id: "task-row", taskRunId: input.taskRunId!, contextId: "review-thread" };
+      rows.push({ ...run, status: "working", userId: input.userId, a2aMetadata: input.metadata ?? {} });
+      return run;
+    });
+    // The task executor and database are ports. The real submission path owns
+    // the idempotency lookup, digest and decision to return without dispatch.
+    mocks.executeTask.mockImplementation(async () => {
+      Object.assign(rows[0]!, { status: "completed", completedAt: updatedAt, updatedAt });
+      return { kind: "result", result: { taskRunId: rows[0]!.taskRunId, status: "completed", idempotentReplay: false } };
+    });
+    const first = await request(packet);
+    expect(first, JSON.stringify(first)).toMatchObject({ success: true, entityId: taskRunId, data: { idempotentReplay: false } });
+    expect(mocks.createTask).toHaveBeenCalledWith(expect.objectContaining({ taskRunId, agentId: "AGT-132",
+      metadata: expect.objectContaining({ idempotencyKey: packet.requestKey, initiativeReviewBinding: packet.initiativeReviewBinding }),
+    }));
+
+    // The reviewer has recorded the receipt. Readback never re-opens a satisfied gate.
+    mocks.reviewOutcome.mockResolvedValue({ summary: "Independent receipt recorded", receiptId: "pir-receipt" });
+    mocks.readiness.mockReturnValue({ decisions: { ...decisions, completion: { ...decisions.completion, verdict: "allowed", unmet: [] } } });
+    const second = await request(packet);
+    expect(second, JSON.stringify(second)).toMatchObject({ success: true, entityId: taskRunId, data: { idempotentReplay: true } });
+    expect(mocks.createTask).toHaveBeenCalledOnce();
+    expect(mocks.executeTask).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a different reviewer, a changed immutable binding or a non-requester before task creation", async () => {
+    const { packet } = await issuePir("build-studio");
+    const binding = packet.initiativeReviewBinding!;
+    for (const change of [
+      { targetAgent: "AGT-OTHER" },
+      { initiativeReviewBinding: { ...binding, artifactRef: { ...binding.artifactRef, digest: "sha256:" + "c".repeat(64) } } },
+    ]) {
+      const result = await request({ ...packet, ...change });
+      expect(result).toMatchObject({ success: false, error: "independent_review_request_denied",
+        message: expect.stringContaining("changed or is no longer eligible") });
+    }
+    mocks.requesterAlias.mockResolvedValue({ principalId: "someone-else" });
+    expect(await request(packet)).toMatchObject({ success: false, error: "independent_review_request_denied",
+      message: expect.stringContaining("person who requested this Build Studio build") });
+    expect(mocks.createTask).not.toHaveBeenCalled();
   });
 });
 

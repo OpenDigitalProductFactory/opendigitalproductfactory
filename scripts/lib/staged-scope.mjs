@@ -21,15 +21,12 @@
 // WHAT IT IS NOT. It is not a review. A claimed path can still receive a bad
 // change; this only answers whether the path was claimed at all.
 
-/** Paths any branch may stage regardless of claim — the commit ceremony itself. */
-export const ALWAYS_ALLOWED = Object.freeze([
-  // Derived artifacts the pre-commit hook regenerates and stages on your
-  // behalf. Refusing these would refuse the hook's own work.
-  "apps/web/lib/docs/doc-index.generated.json",
-  "apps/web/lib/docs/doc-impact.generated.json",
-  "docs/user-guide/assets/diagrams/",
-  "scripts/capability-service-catalog.generated.json",
-]);
+import { isScopeExemptDerivedPath } from "./derived-artifacts-registry.mjs";
+
+// Preserve the existing local treatment of regenerated Mermaid assets.
+// Their checker does not compare SVG bytes, so this is not a Workroom scope
+// exemption and cannot be used to disregard an existing cross-room claim.
+const LEGACY_STAGED_DIAGRAMS = "docs/user-guide/assets/diagrams/";
 
 /** Reduce a scopeClaims array to the edit-claimed path prefixes. */
 export function editClaimedPaths(scopeClaims) {
@@ -54,9 +51,9 @@ function covers(claim, staged) {
  * rather than print nothing: a guard that is off and a guard that passed must
  * never look the same. That rule is why this whole area exists.
  *
- * @param {{ stagedPaths: string[], scopePaths?: string[]|null, alwaysAllowed?: readonly string[] }} input
+ * @param {{ stagedPaths: string[], scopePaths?: string[]|null }} input
  */
-export function classifyStagedScope({ stagedPaths, scopePaths, alwaysAllowed = ALWAYS_ALLOWED }) {
+export function classifyStagedScope({ stagedPaths, scopePaths }) {
   const staged = (stagedPaths ?? []).map((p) => String(p).replace(/\\/g, "/")).filter(Boolean);
   if (!Array.isArray(scopePaths) || scopePaths.length === 0) {
     return {
@@ -67,7 +64,7 @@ export function classifyStagedScope({ stagedPaths, scopePaths, alwaysAllowed = A
     };
   }
   const violations = staged.filter(
-    (p) => !alwaysAllowed.some((a) => covers(a, p)) && !scopePaths.some((c) => covers(c, p)),
+    (p) => !isScopeExemptDerivedPath(p) && !covers(LEGACY_STAGED_DIAGRAMS, p) && !scopePaths.some((c) => covers(c, p)),
   );
   return { active: true, reason: null, violations, checked: staged.length };
 }
