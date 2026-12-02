@@ -28,7 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain_agent as agent  # noqa: E402
 import portal_source  # noqa: E402
 import update_agent_toolchain as updater  # noqa: E402
-from portal_source import PortalRefusal  # noqa: E402
 
 ORIGIN = "https://localhost"
 LIVE_ORIGIN = "https://localhost:9443"
@@ -208,7 +207,7 @@ class RunOnceTest(unittest.TestCase):
             Fakes().run(home, now=1000.0)
 
             def connection_refused(*_args: Any) -> dict[str, Any]:
-                raise PortalRefusal("connection_refused", "cannot reach https://localhost/api/agent-toolchain/manifest")
+                raise portal_source.PortalRefusal("connection_refused", "cannot reach https://localhost/api/agent-toolchain/manifest")
 
             calls: list[list[str]] = []
             state = agent.run_once(home, {}, now=1000.0 + 2 * HOUR, fetch_manifest=connection_refused,
@@ -345,7 +344,7 @@ class RunOnceTest(unittest.TestCase):
                     def fetch(origin, expected, home, env):
                         attempts.append(origin)
                         if origin in (ORIGIN, LIVE_ORIGIN):
-                            raise PortalRefusal("connection_refused", "offline")
+                            raise portal_source.PortalRefusal("connection_refused", "offline")
                         return online_manifest(origin, expected, home, env)
 
                     fakes.manifest = fetch
@@ -374,7 +373,7 @@ class RunOnceTest(unittest.TestCase):
             def fetch(origin, expected, home, env):
                 attempts.append((origin, expected))
                 if origin == LIVE_ORIGIN:
-                    raise PortalRefusal("connection_refused", "offline")
+                    raise portal_source.PortalRefusal("connection_refused", "offline")
                 return online_manifest(origin, expected, home, env)
 
             fakes.manifest = fetch
