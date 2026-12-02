@@ -58,7 +58,8 @@ export async function loadExplicitReviewRecovery(input: {
   const progress = isRecord(original.progressPayload) ? original.progressPayload : {};
   // The served lane does not call the closed-original reservation. A package
   // compatibility observation or caller-supplied proof locator cannot clear
-  // uncertainty. S2e owns affirmative fleet and old-capability retirement proof.
+  // uncertainty. The deployment and rollback barrier owns affirmative fleet
+  // coverage and old-capability retirement proof.
   if (original.status !== "input-required" || !wait || wait.writerToolName !== binding.writerToolName
     || isApprovalCorrectionHold(wait.writerToolName, wait.writerRejection)
     || hasExecutionUncertainty(progress) || recoverTerminalWriterEscalation(progress)

@@ -5,13 +5,15 @@ import { captureTaskExecutionFence, sameTaskExecutionFence, type TaskExecutionFe
 import { prisma, type Prisma } from "@dpf/db";
 import { hasExecutionUncertainty } from "./shared/execution-uncertainty";
 import { reserveTaskRunGenerationWorking } from "./observability/heartbeat";
+import { resolveThresholdForTaskRun } from "./observability/threshold-lookup";
+import { isStale } from "./shared/staleness";
 import { INITIATIVE_CORRECTABLE_ERRORS } from "./backlog/initiative-readiness/disposition-contract";
 import { reconcileReviewReplayScope, remoteTaskRequestMatches } from "./mcp-task-capacity-contract";
 import type { ExistingRemoteTask } from "./mcp-task-submit-types";
 import type { RemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { IMMUTABLE_PAGE_READER_TOOLS, type createInitiativeReviewTerminalToolPolicy } from "./tak/terminal-tool-policy";
 import { needsTerminalReaderBootstrap, type PersistedTerminalReaderExecution } from "./mcp-task-terminal-writer-context";
-import { isApprovalCorrectionHold, recoverTerminalWriterEscalation } from "./mcp-task-terminal-writer-escalation";
+import { isApprovalCorrectionHold, recoverTerminalWriterEscalation, terminalWriterRetryIsExhausted } from "./mcp-task-terminal-writer-escalation";
 import { parseTerminalWriterWait, type TerminalWriterWait } from "./mcp-task-replay-projection";
 import { isRecord } from "./shared/coerce";
 import { parseInitiativeReviewBinding } from "./mcp-task-review-contract";
@@ -180,7 +182,7 @@ type ClosedOriginalTarget = {
   proof: { proofArtifactId: string; proofDigest: string };
 };
 type ClosedOriginalReservation =
-  | { kind: "admitted"; taskRunId: string; executionFence: TaskExecutionFence }
+  | { kind: "admitted"; taskRunId: string; executionFence: TaskExecutionFence; terminalWriterAttempt: number }
   | { kind: "existing-receipt"; receiptId: string }
   | { kind: "refused"; reason: string };
 const refusal = (reason: string): ClosedOriginalReservation => ({ kind: "refused", reason });
@@ -193,7 +195,7 @@ const closedArtifactFields = { artifactId: true, taskRunId: true, name: true, pa
 
 /** Source-only transaction. There is no served caller or live closure producer.
  * Package compatibility is necessary, not the activation gate. A future
- * caller must be owned by the complete S2e fleet/rollback barrier and the
+ * caller must be owned by the deployment and rollback barrier and the
  * authenticated reviewRecovery lane, never by incoming submit parameters. */
 export async function reserveClosedOriginalReview(input: {
   parsed: RemoteTaskSubmitParams; target: ClosedOriginalTarget; currentOwner: { userId: string; agentId: string };
@@ -276,7 +278,24 @@ export async function reserveClosedOriginalReview(input: {
     }
     if (!consumption || !consumptionArtifactId || !consumedData) return refusal("original-review-proof-incomplete");
 
+    // The uncertainty-aware escalation projection suppresses even a stored
+    // escalation on these rows. The recorded checkpoint itself still binds
+    // this budget, and an absent/malformed count cannot authorize a fresh one.
+    const wait = parseTerminalWriterWait(progress);
+    if (Object.hasOwn(progress, "terminalWriterEscalation") || !wait || wait.writerToolName !== binding.writerToolName
+      || terminalWriterRetryIsExhausted(wait.attempt)) {
+      return refusal("original-review-unsupported-checkpoint");
+    }
+    const terminalWriterAttempt = nextTerminalWriterAttempt(wait);
+
+    const threshold = await resolveThresholdForTaskRun(taskRunId, tx).catch(() => null);
     const now = new Date();
+    // The watchdog uses startedAt for a total wall-clock cap. A new heartbeat
+    // is not a new runtime allowance for continuation of this same TaskRun.
+    if (!threshold || !Number.isSafeInteger(threshold.totalPhaseTimeoutSeconds) || threshold.totalPhaseTimeoutSeconds <= 0
+      || row.startedAt > now || isStale(now, row.startedAt, threshold.totalPhaseTimeoutSeconds * 1_000)) {
+      return refusal("original-review-unsupported-checkpoint");
+    }
     const limits: Record<string, string> = {};
     for (const key of ["deadlineAt", "expiresAt"] as const) {
       for (const checkpoint of [metadata, progress]) {
@@ -294,11 +313,13 @@ export async function reserveClosedOriginalReview(input: {
     await appendCapturedTaskArtifact(tx, { ...consumption, taskRunRecordId: row.id, agentId: row.currentAgentId,
       data: consumedData, metadata: { schemaVersion: 1, manifestDigest: proof.proofDigest } });
     if (!await reserveTaskRunGenerationWorking({ taskRunId, expectedStatus: row.status,
-      updatedAt: new Date(target.expectedUpdatedAt), progressPayload: reservedProgress }, tx)) {
+      updatedAt: new Date(target.expectedUpdatedAt), progressPayload: reservedProgress, preserveStartedAt: true }, tx)) {
       // Refusal must roll back the ledger append, not commit an orphan use.
       throw new ClosedOriginalCheckpointLost();
     }
-    return { kind: "admitted", taskRunId, executionFence: Object.freeze(executionFence) } as const;
+    // Pass this exact field to executeRemoteTaskAttempt rather than its
+    // default for a fresh review. The old wait remains history only.
+    return { kind: "admitted", taskRunId, executionFence: Object.freeze(executionFence), terminalWriterAttempt } as const;
   }, { isolationLevel: "ReadCommitted" }).catch(error => {
     if (error instanceof ClosedOriginalCheckpointLost) return refusal("original-review-checkpoint-stale");
     throw error;

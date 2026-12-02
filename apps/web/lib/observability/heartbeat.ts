@@ -87,7 +87,7 @@ export async function markTaskRunWorking(taskRunId: string): Promise<boolean> {
  * and first heartbeat share one write so the watchdog can never observe a new
  * working state without liveness evidence.
  *
- * The write also restarts startedAt, so the watchdog's wall-clock cap
+ * By default the write restarts startedAt, so the watchdog's wall-clock cap
  * (totalPhaseTimeoutSeconds) bounds this generation rather than the life of
  * the TaskRun. A generation resumed after a capacity wait, an operator retry or
  * a restart otherwise inherits the original submission time. It is then
@@ -95,12 +95,15 @@ export async function markTaskRunWorking(taskRunId: string): Promise<boolean> {
  * matching it, and its still-running worker loses its fence (BI-79141B50).
  * Operator retry already gives its successor run startedAt = now
  * (taskrun-recovery.ts); this gives an in-place generation the same window.
+ * A proof-gated continuation with a fixed original wall-clock budget must
+ * instead preserve its start while renewing liveness.
  */
 export async function reserveTaskRunGenerationWorking(input: {
   taskRunId: string;
   expectedStatus: string;
   updatedAt: Date;
   progressPayload: Prisma.InputJsonValue;
+  preserveStartedAt?: true;
 }, db: Pick<Prisma.TransactionClient, "taskRun"> = prisma): Promise<boolean> {
   const now = new Date();
   const result = await db.taskRun.updateMany({
@@ -111,7 +114,7 @@ export async function reserveTaskRunGenerationWorking(input: {
     },
     data: {
       status: "working",
-      startedAt: now,
+      ...(input.preserveStartedAt ? {} : { startedAt: now }),
       lastHeartbeatAt: now,
       completedAt: null,
       progressPayload: input.progressPayload,
