@@ -5,7 +5,7 @@ import type { InitiativeReadinessDecision } from "@/lib/backlog/initiative-readi
 import { federatedWorkOriginMarker } from "@dpf/db/federated-work-contract";
 
 import { closeAllowedAcceptanceItem, type AcceptanceSweepCloseDb } from "./acceptance-sweep-close";
-import type { CloseAuthorisation } from "./close-authorisation";
+import { CLOSE_AUTHORISATION_CONFIG_KEY, resolveCloseAuthorisation, type CloseAuthorisation } from "./close-authorisation";
 
 // BI-45D3BBF4 AC-2: every closure goes through completeBacklogItemTransition
 // with the steward actor, the authority citing the pre-authorisation, and
@@ -74,6 +74,55 @@ describe("closeAllowedAcceptanceItem", () => {
     });
     expect(args.resolution).toContain("close-when-gate-allows");
     expect(args.resolution).toContain("user-operator");
+  });
+
+  it("reads the stored bounded grant itself before passing an exact item to the transition", async () => {
+    const allowed = { ...ITEM, itemId: "BI-A0000001" };
+    const outside = { ...ITEM, itemId: "BI-A00000010" };
+    const authorizingDecisionId = "DI-A00000000001";
+    const readConfig = vi.fn(async () => ({
+      schemaVersion: 1,
+      scope: "close-allowlisted-items",
+      enabled: true,
+      setByUserId: AUTH.setByUserId,
+      setAt: AUTH.setAt,
+      reason: AUTH.reason,
+      allowedItemIds: [allowed.itemId],
+      authorizingDecisionId,
+      maxClosuresPerRun: 1,
+    }));
+    const complete = vi.fn(async (_args: Parameters<Parameters<typeof closeAllowedAcceptanceItem>[0]["complete"]>[0]) => ({
+      ok: true as const, value: undefined, decision: decision("allowed"), authorityDecisionId: "DI-B00000000002",
+    }));
+    const input = {
+      decision: decision("allowed"),
+      authorisation: AUTH, // Run-start actor context, with no stubbed allowlist.
+      agentId: "AGT-WS-PORTFOLIO",
+      now: NOW,
+      db: db({ status: "awaiting-acceptance", organizationId: null }),
+      resolveCloseAuthorisation: () => resolveCloseAuthorisation("AGT-WS-PORTFOLIO", {
+        readConfig,
+        operatorMayCloseBacklog: async () => true,
+        agentCompletionGrant: async () => "backlog_write",
+      }),
+      complete,
+    };
+
+    const refused = await closeAllowedAcceptanceItem({ ...input, item: outside });
+    expect(complete).not.toHaveBeenCalled();
+    expect(refused.outcome).toBe("refused");
+    expect(readConfig).toHaveBeenCalledWith(CLOSE_AUTHORISATION_CONFIG_KEY);
+
+    expect((await closeAllowedAcceptanceItem({ ...input, item: allowed })).outcome).toBe("closed");
+    expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      itemId: allowed.itemId,
+      authority: expect.objectContaining({
+        rationale: expect.objectContaining({
+          preAuthorisation: expect.objectContaining({ authorizingDecisionId }),
+        }),
+      }),
+      completionEvidence: expect.objectContaining({ readinessDecisionId: "IRD-1" }),
+    }));
   });
 
   it("reports the transition's own refusal", async () => {

@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { InitiativeReadinessDecision, ReadinessVerdict } from "@/lib/backlog/initiative-readiness/types";
 
+import { closeAllowedAcceptanceItem } from "./acceptance-sweep-close";
 import type { AcceptanceSweepPageItem } from "./acceptance-sweep-page";
 import { runAcceptanceSweep, type AcceptanceSweepPorts, type SweepEvaluation } from "./acceptance-sweep-run";
-import type { CloseAuthorisation } from "./close-authorisation";
+import { resolveCloseAuthorisation, type CloseAuthorisation } from "./close-authorisation";
 
 // BI-45D3BBF4: the sweep closes items whose completion verdict is already
 // "allowed", through the terminal transition, only under a recorded operator
@@ -13,7 +14,7 @@ import type { CloseAuthorisation } from "./close-authorisation";
 const NOW = new Date("2026-10-06T05:00:00.000Z");
 const CONFIG = { pageSize: 10, agedDays: 14, trendDays: 30, routing: false, routeLimit: 10, recordedByAgentId: "AGT-WS-PORTFOLIO" };
 
-const ENABLED: CloseAuthorisation = {
+const ENABLED: Extract<CloseAuthorisation, { state: "enabled" }> = {
   state: "enabled",
   setByUserId: "user-operator",
   setAt: "2026-10-01T09:00:00.000Z",
@@ -67,6 +68,26 @@ function ports(
   };
 }
 
+function boundedRecord(allowedItemIds: string[], maxClosuresPerRun: number) {
+  return {
+    schemaVersion: 1,
+    scope: "close-allowlisted-items" as const,
+    enabled: true,
+    setByUserId: ENABLED.setByUserId,
+    setAt: ENABLED.setAt,
+    reason: "Apply the decision to these exact items.",
+    allowedItemIds,
+    authorizingDecisionId: "DI-A00000000001",
+    maxClosuresPerRun,
+  };
+}
+
+function resolveStoredGrant(readConfig: () => Promise<unknown>) {
+  return resolveCloseAuthorisation(CONFIG.recordedByAgentId, {
+    readConfig, operatorMayCloseBacklog: async () => true, agentCompletionGrant: async () => "backlog_write",
+  });
+}
+
 describe("runAcceptanceSweep — closing under the operator pre-authorisation", () => {
   it("closes an allowed item through the close port, with the decision and the authorisation in force", async () => {
     const p = ports({ a: evaluation("allowed") });
@@ -82,6 +103,37 @@ describe("runAcceptanceSweep — closing under the operator pre-authorisation", 
       closed: ["BI-A"],
     });
     expect(summary.headline).toContain("1 closed under operator pre-authorisation");
+  });
+
+  it("leaves a gate-allowed out-of-scope item open in a mixed sweep", async () => {
+    const outside = item("a0000010");
+    const inside = item("a0000001");
+    const blocked = item("a0000002");
+    const statuses = new Map([outside, inside, blocked].map(({ itemId }) => [itemId, "awaiting-acceptance"]));
+    const scoped = {
+      ...ENABLED,
+      scope: "close-allowlisted-items" as const,
+      allowedItemIds: [inside.itemId, blocked.itemId],
+      authorizingDecisionId: "DI-A00000000001",
+      limit: 2,
+    };
+    const close = vi.fn(async (entry: AcceptanceSweepPageItem) => {
+      statuses.set(entry.itemId, "done");
+      return { outcome: "closed" as const, authorityDecisionId: "DI-B00000000001" };
+    });
+    const p = ports(
+      { [outside.id]: evaluation("allowed"), [inside.id]: evaluation("allowed"), [blocked.id]: evaluation("denied") },
+      { resolveCloseAuthorisation: async () => scoped, close },
+    );
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    expect(statuses.get(inside.itemId)).toBe("done");
+    expect(statuses.get(outside.itemId)).toBe("awaiting-acceptance");
+    expect(statuses.get(blocked.itemId)).toBe("awaiting-acceptance");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(summary.closing).toMatchObject({ attempted: 1, closed: [inside.itemId] });
+    expect(summary.closing.refused).toContainEqual(expect.objectContaining({ itemId: outside.itemId }));
   });
 
   it("never closes input-required, denied (blocked) or signal-unavailable items", async () => {
@@ -150,6 +202,128 @@ describe("runAcceptanceSweep — closing under the operator pre-authorisation", 
     const summary = await runAcceptanceSweep(p, CONFIG);
     expect(p.close).toHaveBeenCalledTimes(2);
     expect(summary.closing).toMatchObject({ limit: 2, attempted: 2, closed: ["BI-A", "BI-B"], deferredByLimit: ["BI-C"] });
+  });
+
+  it("defers excess gate-allowed items on the stored bounded grant's per-run limit", async () => {
+    const ids = ["a0000001", "a0000002", "a0000003"];
+    const grant = boundedRecord(ids.map((id) => item(id).itemId), 2);
+    const p = ports(
+      Object.fromEntries(ids.map((id) => [id, evaluation("allowed")])),
+      { resolveCloseAuthorisation: () => resolveStoredGrant(async () => grant) },
+    );
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    expect(summary.closing).toMatchObject({
+      enabled: true, limit: 2, attempted: 2, closed: grant.allowedItemIds.slice(0, 2),
+      deferredByLimit: grant.allowedItemIds.slice(2),
+    });
+    expect(p.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a stored empty bounded set as malformed, without falling back to broad closing", async () => {
+    const grant = boundedRecord([], 2);
+    const p = ports({ a0000001: evaluation("allowed") }, {
+      resolveCloseAuthorisation: () => resolveStoredGrant(async () => grant),
+    });
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    expect(p.close).not.toHaveBeenCalled();
+    expect(summary.closing).toMatchObject({
+      enabled: false, disabledReason: "malformed", closed: [],
+      because: expect.stringMatching(/(?:at least one|no (?:backlog )?item IDs|empty)/i),
+    });
+  });
+
+  it("keeps the original per-run limit after reading a refreshed grant with the same eligible IDs", async () => {
+    const ids = ["a0000001", "a0000002", "a0000003"];
+    const [first, second, excess] = ids.map((id) => item(id).itemId);
+    const initial = boundedRecord([first, second, excess], 2);
+    const replacement = { ...initial, setAt: "2026-10-06T05:00:01.000Z", maxClosuresPerRun: 3 };
+    let current = initial;
+    let lastReadAt: string | null = null;
+    const resolveCurrent = () => resolveStoredGrant(async () => {
+      lastReadAt = current.setAt;
+      return current;
+    });
+    // Seed only the run-start projection, so the red isolates the missing
+    // refresh from recognition of a stored bounded grant at startup.
+    const snapshot = {
+      ...ENABLED, scope: initial.scope, allowedItemIds: initial.allowedItemIds,
+      authorizingDecisionId: initial.authorizingDecisionId, limit: initial.maxClosuresPerRun,
+    };
+    const transitions: Array<{ itemId: string; grantReadAt: string | null }> = [];
+    const complete = async ({ itemId }: { itemId: string }) => {
+      transitions.push({ itemId, grantReadAt: lastReadAt });
+      if (itemId === first) current = replacement;
+      return { ok: true as const, value: undefined, decision: decision("allowed"), authorityDecisionId: "DI-B00000000002" };
+    };
+    const p = ports(
+      Object.fromEntries(ids.map((id) => [id, evaluation("allowed")])),
+      {
+        resolveCloseAuthorisation: () => current === initial ? Promise.resolve(snapshot) : resolveCurrent(),
+        close: (entry, readiness, authorisation) => {
+          const input = {
+            item: entry, decision: readiness, authorisation, agentId: CONFIG.recordedByAgentId, now: NOW,
+            db: { backlogItem: { findUnique: async () => ({ status: "awaiting-acceptance", organizationId: null }) } },
+            resolveCloseAuthorisation: resolveCurrent,
+            complete,
+          };
+          return closeAllowedAcceptanceItem(input);
+        },
+      },
+    );
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    // The second transition is still inside the original limit, so it must
+    // read the replacement. The third must defer despite the replacement's cap.
+    expect(summary.closing).toMatchObject({ limit: 2, attempted: 2, closed: [first, second], deferredByLimit: [excess] });
+    expect(transitions).toHaveLength(2);
+    expect(transitions[1]).toEqual({ itemId: second, grantReadAt: replacement.setAt });
+  });
+
+  it.each(["revoked", "narrowed"] as const)("stops closing removed IDs when the persisted grant is %s mid-run", async (change) => {
+    const first = item("a0000001");
+    const second = item("a0000002");
+    const initial = boundedRecord([first.itemId, second.itemId], 2);
+    let current: typeof initial = initial;
+    const resolveCurrent = () => resolveStoredGrant(async () => current);
+    const snapshot = {
+      ...ENABLED, scope: initial.scope, allowedItemIds: initial.allowedItemIds,
+      authorizingDecisionId: initial.authorizingDecisionId, limit: initial.maxClosuresPerRun,
+    };
+    const complete = vi.fn(async ({ itemId }: { itemId: string }) => {
+      if (itemId === first.itemId) {
+        current = change === "revoked"
+          ? { ...initial, enabled: false }
+          : {
+              ...initial, allowedItemIds: [first.itemId], authorizingDecisionId: "DI-A00000000002",
+              setAt: "2026-10-06T05:00:01.000Z",
+            };
+      }
+      return { ok: true as const, value: undefined, decision: decision("allowed"), authorityDecisionId: "DI-B00000000002" };
+    });
+    const p = ports({ [first.id]: evaluation("allowed"), [second.id]: evaluation("allowed") }, {
+      // Inject the run-start snapshot so the regression isolates stale
+      // authority at the transition from bounded-record parsing.
+      resolveCloseAuthorisation: () => current === initial ? Promise.resolve(snapshot) : resolveCurrent(),
+      close: (entry, readiness, authorisation) => {
+        const input = {
+          item: entry, decision: readiness, authorisation, agentId: CONFIG.recordedByAgentId, now: NOW,
+          db: { backlogItem: { findUnique: async () => ({ status: "awaiting-acceptance", organizationId: null }) } },
+          resolveCloseAuthorisation: resolveCurrent,
+          complete,
+        };
+        return closeAllowedAcceptanceItem(input);
+      },
+    });
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    expect(complete.mock.calls.map(([args]) => args.itemId)).toEqual([first.itemId]);
+    expect(summary.closing.closed).toEqual([first.itemId]);
   });
 
   it("never closes more than the page, even under a larger bound", async () => {
