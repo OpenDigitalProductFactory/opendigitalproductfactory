@@ -308,6 +308,28 @@ genuinely qualified recovery and one missing-proof refusal, and observe a real
 independent writer/readiness result before claiming recovery completion. No
 provider probe or retry is authorized merely to create a test fixture.
 
+### Native launcher capture (inert)
+
+For a claimed review, the portal-owned native adapters reserve a create-only
+TaskArtifact under the exact TaskRun, immutable request/source and dispatch
+generation before credential resolution or work in the private home. A capture
+failure prevents the new CLI turn and holds the review as execution-uncertain
+instead of falling back, even on the first turn. An earlier native turn may
+have had effects, so this slice does not infer a no-start verdict. The record
+describes the reservation and immutable Docker target, not proof the command
+ever started. It cannot renew, revoke or authorize a generation. Provider usage,
+cost and possible credential refresh effects are unknown unless their owners
+produce evidence.
+
+A shared Docker exec target is always unqualified for closure. The isolated
+per-run containment fixture observes the Docker host reporting the exact
+container exited, removing it, and listing it absent. It runs offline with no
+credentials and cannot qualify live inference. Live qualification remains held
+on BI-685E77B6 until deny-by-default egress is enforced for only the exact portal
+MCP and provider destinations and the relevant credential effects are reconciled.
+The launcher slice changes no original-result, cancellation or succession
+decision and does not recover historical provenance.
+
 ### Deployment and rollback barrier
 
 The present session JWT carries taskRunId/scopes but no execution generation,

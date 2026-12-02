@@ -49,6 +49,8 @@ import {
   terminalWriterRetryIsExhausted,
 } from "./mcp-task-terminal-writer-escalation";
 
+class NativeReviewLaunchCaptureUnavailable extends Error {}
+
 function approvalRequiredEnvelopeId(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const result = value as Record<string, unknown>;
@@ -276,13 +278,23 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       }),
     );
 
+    const runWithLaunchCapture = async () => {
+      const binding = parsed.initiativeReviewBinding;
+      if (!binding || !dispatchClaim || reassessmentExecution) return runLoop();
+      // Source-image probes load the tool registry, not this execution path.
+      const { withNativeReviewLaunchCapture } = await import("./routing/native-review-closure.server").catch(() => {
+        throw new NativeReviewLaunchCaptureUnavailable();
+      });
+      return withNativeReviewLaunchCapture({ taskRunId: run.taskRunId, taskRunRecordId: run.id, userId: token.userId,
+        agentId: resolvedAgentId, binding, executionFence: taskExecutionFence ?? null }, runLoop);
+    };
     const result = await (parsed.engagementBinding ? withInferenceAuthorityCheck(async () => {
       const { validateEngagementTask } = await import("./coworker-service-catalog/engagement-fulfillment");
       await validateEngagementTask({ binding: parsed.engagementBinding!, token, taskRunId: run.taskRunId, authorityScope: parsed.authorityScope ?? [], requireAssociation: true, request: parsed });
       const current = await prisma.taskRun.findUnique({ where: { taskRunId: run.taskRunId }, select: { status: true, progressPayload: true, a2aMetadata: true } });
       return current?.status === "working" && !hasExecutionUncertainty(current.progressPayload) && sameTaskExecutionFence(taskExecutionFence,
         captureTaskExecutionFence(current.progressPayload, (current.a2aMetadata as Record<string, unknown> | null)?.requestDigest));
-    }, runLoop) : runLoop());
+    }, runWithLaunchCapture) : runWithLaunchCapture());
 
     // BI-2E479619: a CLI adapter runs the governed tools natively, so the
     // loop's records can miss them. Fold this attempt's native rows (deduped
@@ -737,7 +749,7 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       ? await loadTaskInitiativeReviewOutcome(run.taskRunId, parsed.initiativeReviewBinding)
         .catch(() => { receiptReadUnavailable = true; return null; }) : null;
     if (committedOutcome) return receiptCompletion(committedOutcome, { idempotentReplay: input.idempotentReplay, ...resumedFlag });
-    if (receiptReadUnavailable || (reassessmentExecution && isReassessmentExecutionError(err)
+    if (receiptReadUnavailable || err instanceof NativeReviewLaunchCaptureUnavailable || (reassessmentExecution && isReassessmentExecutionError(err)
       && ["reassessment-capture-incomplete", "reassessment-effect-outcome-uncertain"].includes(err.code))) {
       const uncertainty = { ...executionUncertaintyFromError(err), observedAt: new Date().toISOString() };
       const summary = receiptReadUnavailable ? `Canonical review receipt readback is unavailable. ${EXECUTION_UNCERTAIN_MESSAGE}` : EXECUTION_UNCERTAIN_MESSAGE;

@@ -80,7 +80,15 @@ vi.mock("@/lib/tak/autonomous-work-run", () => ({
 vi.mock("@/lib/tak/task-records", () => ({ createTaskMessage: vi.fn() }));
 vi.mock("./mcp/external-approval-location-lookup", () => ({ withTaskRunApprovalLocation: vi.fn(async (value: unknown) => value) }));
 
+vi.mock("./routing/native-review-closure.server", async importOriginal => {
+  const actual = await importOriginal<typeof import("./routing/native-review-closure.server")>();
+  return { ...actual, withNativeReviewLaunchCapture: vi.fn(actual.withNativeReviewLaunchCapture) };
+});
+
 import { executeRemoteTaskAttempt } from "./mcp-task-execution";
+import { withNativeReviewLaunchCapture } from "./routing/native-review-closure.server";
+import { TERMINAL_WRITER_MAX_ATTEMPTS } from "./mcp-task-terminal-writer-escalation";
+import { EXECUTION_UNCERTAIN_MESSAGE } from "./shared/execution-uncertainty";
 import { handleTasksCancel } from "./mcp/tasks-lifecycle";
 import { projectRemoteTaskReplay } from "./mcp-task-replay-projection";
 import { loadTaskInitiativeReviewOutcome } from "./mcp-task-review-outcome";
@@ -140,13 +148,13 @@ const nativeWriterRefused = () => row(writerToolName, {
   success: false, error: "CANONICAL_DESIGN_REQUIRED", message: "AC-CHAR has a malformed objective link.",
 }, false);
 
-function run() {
+function run(terminalWriterAttempt?: number) {
   return executeRemoteTaskAttempt({
     run: { id: "run-internal", taskRunId: TASK_RUN_ID, contextId: "thread-1" },
     threadId: "thread-1",
     token: { tokenId: "PAT", userId: "user-1", capability: "write", source: "pat" },
     userContext: { platformRole: "developer", isSuperuser: false } as never,
-    parsed, idempotentReplay: false, capacityAttempt: 1,
+    parsed, idempotentReplay: false, capacityAttempt: 1, terminalWriterAttempt,
   });
 }
 function settledData() {
@@ -172,6 +180,42 @@ beforeEach(() => {
   autonomous.resolveAgent.mockResolvedValue({ agentId: "AGT-WS-REVIEW", displayName: "Change Reviewer",
     systemPrompt: "Review independently.", sensitivity: "internal" });
   autonomous.resolveTools.mockResolvedValue({ tools: [], toolsForProvider: [], deferredTools: [] });
+});
+
+it("opens native launch capture for the exact claimed, bound review before the loop", async () => {
+  db.item = { activities: [] };
+  const claimedAt = "2026-10-18T00:59:00.000Z";
+  db.findTaskRun.mockResolvedValue({ ...reviewTaskIdentity, status: "working", updatedAt: new Date(), progressPayload: {
+    dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed", eventId: "fixture-dispatch", claimedAt, attempt: 1 },
+  } });
+  autonomous.execute.mockResolvedValue(liveCliLoopResult());
+
+  await run();
+
+  expect(withNativeReviewLaunchCapture).toHaveBeenCalledOnce();
+  expect(withNativeReviewLaunchCapture).toHaveBeenCalledWith({
+    taskRunId: TASK_RUN_ID, taskRunRecordId: "run-internal", userId: "user-1",
+    agentId: parsed.agentId, binding, executionFence: {
+      schemaVersion: 1, requestDigest: reviewTaskIdentity.a2aMetadata.requestDigest,
+      reservation: null, dispatchClaim: claimedAt, authorityDigest: null,
+    },
+  }, expect.any(Function));
+  expect(autonomous.execute).toHaveBeenCalledOnce();
+  expect(vi.mocked(withNativeReviewLaunchCapture).mock.invocationCallOrder[0])
+    .toBeLessThan(autonomous.execute.mock.invocationCallOrder[0]!);
+});
+
+it("does not open native launch capture for an unclaimed, bound review", async () => {
+  db.item = { activities: [] };
+  db.findTaskRun.mockResolvedValue({ ...reviewTaskIdentity, status: "working", updatedAt: new Date(), progressPayload: {
+    dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "requested", eventId: "fixture-dispatch", attempt: 1 },
+  } });
+  autonomous.execute.mockResolvedValue(liveCliLoopResult());
+
+  await run();
+
+  expect(autonomous.execute).toHaveBeenCalledOnce();
+  expect(withNativeReviewLaunchCapture).not.toHaveBeenCalled();
 });
 
 it("holds an uncertain native execution without creating a writer retry or losing prior evidence", async () => {
@@ -225,7 +269,8 @@ it("does not turn a claimed native review's rejected first page or generic cance
 
   expect(autonomous.execute).toHaveBeenCalledOnce();
   expect(db.executions).toHaveLength(1);
-  expect(outcome).toMatchObject({ result: { status: "input-required", resumable: false, requiresApproval: false } });
+  expect(outcome).toMatchObject({ result: { status: "input-required", resumable: false, requiresApproval: false,
+    waitReason: "execution-uncertain", content: [{ type: "text", text: EXECUTION_UNCERTAIN_MESSAGE }] } });
   expect(current.progressPayload).toMatchObject({
     dispatch, terminalWriterWait: { kind: "missing-terminal-writer", attempt: 1 },
     executionUncertainty: { kind: "execution-uncertain", settlement: "unknown" },
@@ -240,6 +285,24 @@ it("does not turn a claimed native review's rejected first page or generic cance
   expect(projectRemoteTaskReplay({ existing: current, requestMatches: true }))
     .toMatchObject({ result: { status: "canceled", resumable: false } });
   expect(autonomous.execute).toHaveBeenCalledOnce();
+});
+
+it("does not escalate a held native original at the final writer attempt", async () => {
+  db.item = { activities: [] };
+  db.findTaskRun.mockResolvedValue({ ...reviewTaskIdentity, status: "working", updatedAt: new Date(), progressPayload: {
+    dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed",
+      eventId: "final-writer-dispatch", attempt: 1, claimedAt: new Date().toISOString() },
+  } });
+  autonomous.execute.mockResolvedValue(liveCliLoopResult());
+
+  const outcome = await run(TERMINAL_WRITER_MAX_ATTEMPTS);
+
+  expect(outcome).toMatchObject({ result: { status: "input-required", waitReason: "execution-uncertain", resumable: false } });
+  expect(outcome).not.toHaveProperty("result.structuredContent");
+  const progress = settledData()?.progressPayload;
+  expect(progress).toMatchObject({ terminalWriterWait: { attempt: TERMINAL_WRITER_MAX_ATTEMPTS },
+    executionUncertainty: { settlement: "unknown" } });
+  expect(progress).not.toHaveProperty("terminalWriterEscalation");
 });
 
 it("refuses a queued attempt whose admitted generation already contains uncertainty", async () => {
@@ -345,4 +408,30 @@ describe("BI-2E479619 executor recognises a natively executed terminal writer", 
     expect(progress.summary).not.toContain("did not honor the required writer tool-call contract");
     expect(progress.executedToolCount).toBe(2);
   });
+});
+
+it("holds the claimed native review before the loop if launch capture cannot be loaded", async () => {
+  const loadCapture = vi.fn(() => { throw new Error("fixture capture module unavailable"); });
+  vi.doMock("./routing/native-review-closure.server", loadCapture);
+  try {
+    db.item = { activities: [] };
+    const claimedAt = "2026-10-18T00:59:00.000Z";
+    db.findTaskRun.mockResolvedValue({ ...reviewTaskIdentity, status: "working", updatedAt: new Date(), progressPayload: {
+      dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed", eventId: "fixture-dispatch", claimedAt, attempt: 1 },
+    } });
+    autonomous.execute.mockResolvedValue(liveCliLoopResult());
+
+    expect(await run()).toMatchObject({ result: {
+      status: "input-required", waitReason: "execution-uncertain", resumable: false,
+      content: [{ type: "text", text: EXECUTION_UNCERTAIN_MESSAGE }],
+    } });
+    expect(loadCapture).toHaveBeenCalledOnce();
+    expect(autonomous.execute).not.toHaveBeenCalled();
+    const progress = settledData()?.progressPayload;
+    expect(progress).toMatchObject({ dispatch: { claimedAt, attempt: 1 }, executionUncertainty: { settlement: "unknown" } });
+    expect(progress).not.toHaveProperty("terminalWriterWait");
+    expect(JSON.stringify(progress)).not.toContain("fixture capture module unavailable");
+  } finally {
+    vi.doUnmock("./routing/native-review-closure.server");
+  }
 });
