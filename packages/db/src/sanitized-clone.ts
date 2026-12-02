@@ -7,6 +7,8 @@
 
 import { getTableSensitivity } from "./table-classification";
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { resolveCanonicalAgentId } from "./agent-identity";
 import { pipeline } from "node:stream/promises";
 import { Client } from "pg";
 import { withSanitizedCursorBatches, type CloneFetchMetrics, type CloneBatchReader } from "./sanitized-clone-batches";
@@ -263,6 +265,67 @@ export function assertDistinctDatabaseIdentities(
   }
 }
 
+/** Caller must be the exact admitted Contributor initializer, after destination identity checks. */
+export async function provisionContributorPreviewFixture(dev: PrismaClient, env: NodeJS.ProcessEnv, now = new Date()) {
+  if (env.DPF_PREVIEW_ISOLATED_FIXTURE !== "1") return null;
+  const leaseId = env.DPF_PREVIEW_LEASE_ID;
+  const sourceSha = env.DPF_PREVIEW_SOURCE_SHA;
+  const assistantId = env.DPF_PREVIEW_FIXTURE_ASSISTANT;
+  const clientId = env.DPF_PREVIEW_FIXTURE_CLIENT;
+  const expiresAt = new Date(env.DPF_PREVIEW_FIXTURE_EXPIRES ?? "");
+  const destination = URL.canParse(env.DATABASE_URL ?? "") ? new URL(env.DATABASE_URL!) : null;
+  const redirect = URL.canParse(env.DPF_PREVIEW_FIXTURE_REDIRECT ?? "") ? new URL(env.DPF_PREVIEW_FIXTURE_REDIRECT!) : null;
+  if (env.DPF_ENVIRONMENT !== "dev" || env.DPF_ENVIRONMENT_CLASS !== "development"
+    || !leaseId || !/^NPEL-[A-Za-z0-9-]+$/.test(leaseId) || !sourceSha || !/^[a-f0-9]{40}$/.test(sourceSha)
+    || !assistantId || resolveCanonicalAgentId(assistantId) !== assistantId || !clientId || !/^dpfoc_[A-Za-z0-9_-]+$/.test(clientId)
+    || !(expiresAt > now) || !destination || !redirect || !["postgresql:", "postgres:"].includes(destination.protocol)
+    || destination.hostname !== "dev-postgres" || destination.port !== "5432" || destination.pathname !== "/dpf"
+    || destination.search || destination.hash
+    || redirect.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(redirect.hostname)
+    || !redirect.port || redirect.username || redirect.password || redirect.search || redirect.hash) {
+    throw new Error("preview_fixture_prerequisites_unverified");
+  }
+  const resourceRef = "http://localhost:3001/api/mcp/v1";
+  return dev.$transaction(async tx => {
+    const agents = await tx.agent.findMany({ where: { agentId: assistantId, status: "active", archived: false,
+      toolGrants: { some: { grantKey: "work_room_write" } } }, take: 2, select: { id: true } });
+    if (agents.length !== 1) throw new Error("preview_fixture_approved_assistant_unavailable");
+    const command = `isolated-preview-fixture:${leaseId}`;
+    if (await tx.runtimeVerification.findFirst({ where: { command }, select: { id: true } }))
+      throw new Error("preview_fixture_already_provisioned");
+
+    const role = await tx.platformRole.upsert({ where: { roleId: "HR-600" },
+      create: { roleId: "HR-600", name: "Workforce Member" }, update: {} });
+    const run = await tx.runtimeVerification.create({ data: { verificationId: `RV-ISOLATED-${randomUUID()}`,
+      kind: "ux", status: "running", command, startedAt: now } });
+    const email = `preview-fixture-${randomUUID()}@dpf.test`;
+    const user = await tx.user.create({ data: { email, passwordHash: INVALIDATED_PASSWORD_HASH,
+      isActive: true, isSuperuser: false, automationVerificationId: run.id, automationProfile: "employee",
+      automationSlot: 0, automationExpiresAt: expiresAt, groups: { create: { platformRoleId: role.id } },
+      employeeProfile: { create: { employeeId: `EMP-ISOLATED-${randomUUID()}`, firstName: "Preview",
+        lastName: "Verification", displayName: "Preview verification", status: "active" } },
+    } });
+    const client = await tx.oAuthClient.create({ data: { oAuthClientId: clientId,
+      clientName: "Disposable Contributor verifier", registrationKind: "preregistered",
+      redirectUris: [redirect.href], allowedScopes: ["dpf.read", "dpf.work"] } });
+    await tx.authorityBinding.create({ data: { bindingId: `AB-ISOLATED-${randomUUID()}`,
+      name: "Disposable preview OAuth delegation", status: "active", scopeType: "resource",
+      resourceType: "mcp", resourceRef, appliedAgentId: agents[0]!.id,
+      oauthPurpose: "delegation", oauthUserId: user.id, oauthClientId: client.id,
+    } });
+    const [personas, delegations] = await Promise.all([
+      tx.user.count({ where: { automationVerificationId: run.id } }),
+      tx.authorityBinding.count({ where: { oauthPurpose: "delegation", oauthUserId: user.id, status: "active" } }),
+    ]);
+    if (personas !== 1 || delegations !== 1) throw new Error("preview_fixture_binding_ambiguous");
+    await tx.runtimeVerification.update({ where: { id: run.id }, data: { result: {
+      isolated: true, disposable: true, leaseId, sourceSha, resourceRef,
+      userId: user.id, email, clientId, clientRowId: client.id, assistantId, roleIds: ["HR-600"],
+    } } });
+    return { environmentClass: "development", leaseId, sourceSha, assistantId, eligibleCount: delegations };
+  });
+}
+
 /**
  * Run the sanitized clone from production to dev.
  * Both DATABASE_URL (dev) and PRODUCTION_DATABASE_URL (production) must be set.
@@ -369,6 +432,8 @@ export async function runSanitizedClone(): Promise<void> {
 
         await resetCloneInstallationIdentity(dev);
         await provisionContributorPreviewAdmin(dev, previewPassword);
+        const fixture = await provisionContributorPreviewFixture(dev, process.env);
+        if (fixture) console.log("DPF_PREVIEW_FIXTURE_ATTESTATION " + JSON.stringify(fixture));
       },
     );
 

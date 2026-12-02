@@ -28,7 +28,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { SignJWT, jwtVerify } from "jose";
 
-import { prisma } from "@dpf/db";
+import { prisma, type Prisma } from "@dpf/db";
 
 import { resolveWorkforcePlatformRole } from "@/lib/govern/auth-utils";
 import { hashPassword } from "@/lib/govern/password";
@@ -52,6 +52,8 @@ export const AUTOMATION_SIGN_IN_TOKEN_TTL_SECONDS = 10 * 60;
 /** How long the resulting browser session lasts. */
 export const AUTOMATION_SESSION_MAX_AGE_SECONDS = 2 * 60 * 60;
 const TOKEN_PURPOSE = "dpf.automation-sign-in/1";
+const ISOLATED_TOKEN_PURPOSE = "dpf.isolated-preview-sign-in/1";
+type PreviewFixtureIdentity = { leaseId: string; sourceSha: string };
 /**
  * Audience of the one-time link token (BI-7B4B5F5D). Other tokens share
  * AUTH_SECRET, so the exchange requires this audience as well as `purpose`, and
@@ -185,11 +187,34 @@ export type MintAutomationSignInResult =
  * browser lands once the session cookie is set (a path on this portal only).
  */
 export async function mintAutomationSignIn(
-  input: { nextPath?: string; baseUrl: string; requestedBy: string; fixture?: FixtureRequest; actor?: FixtureActor },
+  input: { nextPath?: string; baseUrl: string; requestedBy: string; fixture?: FixtureRequest; actor?: FixtureActor; isolatedPreview?: PreviewFixtureIdentity },
   deps: AutomationSignInDeps = {},
 ): Promise<MintAutomationSignInResult> {
   const env = deps.env ?? process.env;
   const now = deps.now?.() ?? new Date();
+  if (input.isolatedPreview) {
+    const nextPath = sanitizeNextPath(input.nextPath);
+    const db = deps.db;
+    if (!db || input.fixture || input.actor) return { issued: false, reason: "isolated-fixture-unverified" };
+    const { readIsolatedPreviewFixture } = await import("./automation-fixture");
+    const bound = await readIsolatedPreviewFixture(db as unknown as Prisma.TransactionClient, {
+      ...input.isolatedPreview, baseUrl: input.baseUrl, nextPath, now, env, readText: deps.readText,
+    });
+    if (!bound || !env.AUTH_SECRET || bound.expiresAt.getTime() - now.getTime() < 1000)
+      return { issued: false, reason: "isolated-fixture-unverified" };
+    const expiresAt = new Date(Math.min(now.getTime() + AUTOMATION_SIGN_IN_TOKEN_TTL_SECONDS * 1000, bound.expiresAt.getTime()));
+    const token = await new SignJWT({
+      purpose: ISOLATED_TOKEN_PURPOSE, next: nextPath, preview: input.isolatedPreview,
+      baseUrl: input.baseUrl,
+    }).setProtectedHeader({ alg: "HS256" }).setSubject(bound.userId)
+      .setAudience(AUTOMATION_SIGN_IN_AUDIENCE).setJti(randomUUID())
+      .setIssuedAt(Math.floor(now.getTime() / 1000)).setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
+      .sign(secretFor(env));
+    if (deps.syncPrincipal) await deps.syncPrincipal(bound.userId);
+    const path = `${AUTOMATION_SIGN_IN_PATH}?token=${encodeURIComponent(token)}`;
+    return { issued: true, url: `${new URL(input.baseUrl).origin}${path}`, path,
+      expiresAt: expiresAt.toISOString(), persona: bound.email, because: "attested disposable preview" };
+  }
   const permission = await resolveAutomationSignInPermission(deps);
   if (!permission.permitted) return { issued: false, reason: permission.because };
   const nextPath = sanitizeNextPath(input.nextPath);
@@ -234,6 +259,7 @@ export interface AutomationSessionClaims {
   contactId: null;
   /** The one OAuth request this session may approve as the persona (BI-F586F8A5). */
   automationOAuthConsent?: AutomationOAuthConsent;
+  isolatedAutomationSession?: true;
 }
 
 /**
@@ -277,11 +303,41 @@ export async function consumeAutomationSignIn(
   } catch {
     return { accepted: false, reason: "token-invalid-or-expired" };
   }
-  if (payload["purpose"] !== TOKEN_PURPOSE) return { accepted: false, reason: "token-wrong-purpose" };
+  const isolated = payload["purpose"] === ISOLATED_TOKEN_PURPOSE;
+  if (!isolated && payload["purpose"] !== TOKEN_PURPOSE) return { accepted: false, reason: "token-wrong-purpose" };
   const userId = typeof payload["sub"] === "string" ? payload["sub"] : "";
   const jti = typeof payload["jti"] === "string" ? payload["jti"] : "";
   const exp = typeof payload["exp"] === "number" ? payload["exp"] : 0;
   if (!userId || !jti || !exp) return { accepted: false, reason: "token-malformed" };
+
+  if (isolated) {
+    const preview = payload["preview"];
+    const baseUrl = payload["baseUrl"];
+    if (!isRecord(preview) || typeof preview.leaseId !== "string" || typeof preview.sourceSha !== "string"
+      || typeof baseUrl !== "string" || payload["fixture"] !== undefined) return { accepted: false, reason: "token-malformed" };
+    const { readIsolatedPreviewFixture } = await import("./automation-fixture");
+    const nextPath = sanitizeNextPath(typeof payload["next"] === "string" ? payload["next"] : undefined);
+    return db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(731094281)`;
+      const bound = await readIsolatedPreviewFixture(tx as unknown as Prisma.TransactionClient, {
+        leaseId: preview.leaseId as string, sourceSha: preview.sourceSha as string, baseUrl, nextPath, now, env,
+        readText: deps.readText,
+      });
+      if (!bound || bound.userId !== userId) return { accepted: false, reason: "isolated-fixture-unverified" };
+      const maxAge = Math.floor((bound.expiresAt.getTime() - now.getTime()) / 1000);
+      if (maxAge <= 0) return { accepted: false, reason: "isolated-fixture-expired" };
+      const spine = await (deps.authorizeSession ? deps.authorizeSession(userId)
+        : authorizePrincipalForSession(userId, tx as unknown as Prisma.TransactionClient));
+      if (!spine.authorized) return { accepted: false, reason: `principal-refused:${spine.reason ?? "unknown"}` };
+      if (!await markConsumedInTransaction(tx, jti, exp, now)) return { accepted: false, reason: "token-already-used" };
+      return { accepted: true, nextPath, maxAge: Math.min(maxAge, AUTOMATION_SESSION_MAX_AGE_SECONDS), claims: {
+        sub: userId, id: userId, ...("principalId" in spine ? { principalId: spine.principalId } : {}),
+        email: bound.email, type: "admin", platformRole: "HR-600", isSuperuser: false,
+        accountId: null, accountName: null, contactId: null,
+        isolatedAutomationSession: true, automationOAuthConsent: bound.consent,
+      } };
+    });
+  }
 
   const permission = await resolveAutomationSignInPermission(deps);
   if (!permission.permitted) return { accepted: false, reason: permission.because };

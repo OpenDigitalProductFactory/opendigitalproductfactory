@@ -15,6 +15,8 @@ import {
   type AutomationSignInDb,
 } from "./automation-sign-in";
 
+const readIsolatedPreviewFixture = vi.hoisted(() => vi.fn());
+vi.mock("./automation-fixture", () => ({ readIsolatedPreviewFixture }));
 vi.mock("@dpf/db", () => ({ prisma: {} }));
 vi.mock("@/lib/govern/password", () => ({ hashPassword: async (value: string) => `hashed:${value.length}` }));
 vi.mock("@/lib/identity/authentication", () => ({ authorizePrincipalForSession: vi.fn() }));
@@ -156,6 +158,23 @@ describe("mint + consume", () => {
     });
     expect(deps.authorizeSession).toHaveBeenCalledTimes(1);
     expect(state.config.get(AUTOMATION_SIGN_IN_CONSUMED_KEY)).toBeTruthy();
+  });
+
+  it("keeps ordinary automation sign-in on the legacy persona even when a synthetic user exists", async () => {
+    const db = fakeDb(state);
+    state.users.set("fixture", {
+      id: "fixture", email: "preview-fixture@dpf.test", isActive: true, isSuperuser: false, groups: [],
+    });
+    const deps = depsFor(db);
+    const minted = await mintAutomationSignIn({ baseUrl: "http://portal:3000", requestedBy: "mcp:test" }, deps);
+    if (!minted.issued) throw new Error("expected a link");
+    const token = decodeURIComponent(minted.path.split("token=")[1]!);
+    expect(decodeJwt(token)).not.toHaveProperty("fixture");
+    expect(decodeJwt(token)).not.toHaveProperty("previewFixture");
+    expect(minted.persona).toBe(AUTOMATION_PERSONA_EMAIL);
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toMatchObject({
+      accepted: true, claims: { email: AUTOMATION_PERSONA_EMAIL },
+    });
   });
 
   it("mints a link token for the automation audience only (BI-7B4B5F5D)", async () => {
@@ -309,5 +328,114 @@ describe("automation OAuth consent binding", () => {
       const consumed = await exchange(nextPath);
       expect(consumed.accepted && consumed.claims.automationOAuthConsent).toBeFalsy();
     }
+  });
+});
+
+describe("isolated preview sign-in boundary", () => {
+  const preview = { leaseId: "NPEL-test", sourceSha: "a".repeat(40) };
+  const consent = { clientId: "dpfoc_dev", codeChallenge: "exact" };
+  const baseUrl = "http://localhost:3001";
+  const nextPath = "/api/oauth/authorize?client_id=dpfoc_dev&code_challenge=exact";
+  const bound = { userId: "synthetic-user", email: "preview-fixture@dpf.test",
+    expiresAt: new Date(at.getTime() + 60_000), consent };
+
+  it("does not honor an injected marker or sign in a fixture email on the legacy purpose", async () => {
+    const db = fakeDb(state);
+    state.users.set(bound.userId, { id: bound.userId, email: bound.email, isActive: true,
+      isSuperuser: false, groups: [] });
+    const token = await new SignJWT({ purpose: "dpf.automation-sign-in/1", next: nextPath,
+      isolatedAutomationSession: true })
+      .setProtectedHeader({ alg: "HS256" }).setAudience(AUTOMATION_SIGN_IN_AUDIENCE)
+      .setSubject(bound.userId).setJti("legacy-for-fixture").setExpirationTime(Math.floor(at.getTime() / 1000) + 60)
+      .sign(new TextEncoder().encode(env.AUTH_SECRET));
+    await expect(consumeAutomationSignIn(token, depsFor(db))).resolves.toMatchObject({
+      accepted: false, reason: "persona-not-signable",
+    });
+  });
+
+  it("does not fall through to the legacy path when isolated mint is not verified", async () => {
+    readIsolatedPreviewFixture.mockResolvedValueOnce(null);
+    const db = fakeDb(state);
+    state.config.set(AUTOMATION_SIGN_IN_GRANT_KEY, { enabled: true });
+    await expect(mintAutomationSignIn({ baseUrl, requestedBy: "preview", nextPath, isolatedPreview: preview },
+      depsFor(db, "production"))).resolves.toEqual({ issued: false, reason: "isolated-fixture-unverified" });
+    expect(state.users.size).toBe(0);
+  });
+
+  async function sign(purpose: string, subject: string, marker: boolean) {
+    return new SignJWT({ purpose, next: nextPath + `&isolatedAutomationSession=${marker}`,
+      isolatedAutomationSession: marker, preview, baseUrl })
+      .setProtectedHeader({ alg: "HS256" }).setAudience(AUTOMATION_SIGN_IN_AUDIENCE)
+      .setSubject(subject).setJti("signed-for-test").setExpirationTime(Math.floor(at.getTime() / 1000) + 60)
+      .sign(new TextEncoder().encode(env.AUTH_SECRET));
+  }
+
+  it.each(["production", "unknown", "undeclared"])("real fixture reader rejects %s at read, mint and exchange with the legacy grant enabled", async environmentClass => {
+    const { readIsolatedPreviewFixture: realReader } = await vi.importActual<typeof import("./automation-fixture")>("./automation-fixture");
+    const db = fakeDb(state);
+    state.config.set(AUTOMATION_SIGN_IN_GRANT_KEY, { enabled: true });
+    const deps = { ...depsFor(db, environmentClass), env: { ...env, DPF_PREVIEW_ISOLATED_FIXTURE: "1",
+      DPF_PREVIEW_LEASE_ID: preview.leaseId, DPF_PREVIEW_SOURCE_SHA: preview.sourceSha } };
+    const before = [...state.config];
+    await expect(realReader(db as never, { ...preview, baseUrl, nextPath, now: at, env: deps.env, readText: deps.readText })).resolves.toBeNull();
+    readIsolatedPreviewFixture.mockImplementationOnce(realReader).mockImplementationOnce(realReader);
+    await expect(mintAutomationSignIn({ baseUrl, requestedBy: "preview", nextPath, isolatedPreview: preview }, deps))
+      .resolves.toEqual({ issued: false, reason: "isolated-fixture-unverified" });
+    const token = await sign("dpf.isolated-preview-sign-in/1", bound.userId, true);
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toEqual({ accepted: false, reason: "isolated-fixture-unverified" });
+    expect([...state.config]).toEqual(before);
+    expect(state.users.size).toBe(0);
+    expect(deps.syncPrincipal).not.toHaveBeenCalled();
+    expect(deps.authorizeSession).not.toHaveBeenCalled();
+  });
+
+  it("ignores a true marker and nextPath marker on an accepted reserved-persona token", async () => {
+    const deps = depsFor(fakeDb(state));
+    const legacy = await ensureAutomationPersona(deps);
+    const result = await consumeAutomationSignIn(await sign("dpf.automation-sign-in/1", legacy.userId, true), deps);
+    expect(result).toMatchObject({ accepted: true, claims: { email: AUTOMATION_PERSONA_EMAIL } });
+    if (result.accepted) expect(result.claims).not.toHaveProperty("isolatedAutomationSession");
+  });
+
+  it("ignores a false marker and nextPath marker on an accepted isolated token", async () => {
+    readIsolatedPreviewFixture.mockResolvedValueOnce(bound);
+    const result = await consumeAutomationSignIn(await sign("dpf.isolated-preview-sign-in/1", bound.userId, false),
+      depsFor(fakeDb(state)));
+    expect(result).toMatchObject({ accepted: true, claims: { isolatedAutomationSession: true, automationOAuthConsent: consent } });
+  });
+
+  it("passes the same locked transaction to the persisted fixture, principal and consume write", async () => {
+    const { authorizePrincipalForSession } = await import("@/lib/identity/authentication");
+    const principal = vi.mocked(authorizePrincipalForSession);
+    principal.mockResolvedValueOnce({ authorized: true, principalId: "test-principal" } as never);
+    const db = fakeDb(state);
+    const tx = { ...db, $executeRaw: vi.fn(async () => 0) };
+    db.$transaction = async body => body(tx);
+    const { authorizeSession: _injected, ...deps } = depsFor(db);
+    readIsolatedPreviewFixture.mockResolvedValueOnce(bound);
+    const token = await sign("dpf.isolated-preview-sign-in/1", bound.userId, false);
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toMatchObject({ accepted: true });
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(readIsolatedPreviewFixture).toHaveBeenLastCalledWith(tx, expect.any(Object));
+    expect(principal).toHaveBeenLastCalledWith(bound.userId, tx);
+    expect(state.config.has(AUTOMATION_SIGN_IN_CONSUMED_KEY)).toBe(true);
+  });
+
+  it("rechecks a persisted fixture, writes a strict cookie claim only on success and caps its lifetime", async () => {
+    readIsolatedPreviewFixture.mockResolvedValue(bound);
+    const deps = depsFor(fakeDb(state));
+    const issued = await mintAutomationSignIn({ baseUrl, requestedBy: "preview", nextPath, isolatedPreview: preview }, deps);
+    if (!issued.issued) throw new Error("expected isolated link");
+    const token = new URL(issued.url).searchParams.get("token")!;
+    expect(decodeJwt(token)).not.toHaveProperty("isolatedAutomationSession");
+    readIsolatedPreviewFixture.mockResolvedValueOnce(null);
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toMatchObject({ accepted: false });
+    expect(state.config.has(AUTOMATION_SIGN_IN_CONSUMED_KEY)).toBe(false);
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toMatchObject({
+      accepted: true, maxAge: 60, claims: { sub: bound.userId, isolatedAutomationSession: true, automationOAuthConsent: consent },
+    });
+    await expect(consumeAutomationSignIn(token, deps)).resolves.toMatchObject({
+      accepted: false, reason: "token-already-used",
+    });
   });
 });

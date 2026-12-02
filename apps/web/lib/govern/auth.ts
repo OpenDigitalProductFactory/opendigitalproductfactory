@@ -311,7 +311,25 @@ const nextAuth: NextAuthResult = NextAuth({
       return `/customer-complete-profile?token=${encodeURIComponent(tempToken)}`;
     },
 
-    jwt({ token, user }) {
+    async jwt({ token, user }) {
+      if (token.isolatedAutomationSession === true) {
+        const consent = token.automationOAuthConsent;
+        if (user || !consent || typeof token.sub !== "string") return null;
+        const { readIsolatedPreviewFixture } = await import("./automation-fixture");
+        const nextPath = "/api/oauth/authorize?" + new URLSearchParams({
+          client_id: consent.clientId, code_challenge: consent.codeChallenge,
+        });
+        const fixture = await readIsolatedPreviewFixture(prisma, {
+          leaseId: process.env.DPF_PREVIEW_LEASE_ID ?? "", sourceSha: process.env.DPF_PREVIEW_SOURCE_SHA ?? "",
+          baseUrl: "http://localhost:3001", nextPath, now: new Date(), env: process.env,
+        }).catch(() => null);
+        if (!fixture || fixture.userId !== token.sub || fixture.userId !== token.id || fixture.email !== token.email) return null;
+        const alias = await prisma.principalAlias.findFirst({
+          where: { aliasType: "user", aliasValue: fixture.userId, issuer: "" },
+          select: { principal: { select: { principalId: true, status: true } } },
+        }).catch(() => null);
+        if (alias?.principal?.status !== "active" || alias.principal.principalId !== token.principalId) return null;
+      }
       if (user) {
         token.id = user.id;
         token.principalId = user.principalId;
@@ -337,6 +355,7 @@ const nextAuth: NextAuthResult = NextAuth({
         session.user.contactId = (token.contactId as string) ?? null;
         // Written only by the automation sign-in route, never by a person's sign-in (BI-F586F8A5).
         if (token.automationOAuthConsent) session.user.automationOAuthConsent = token.automationOAuthConsent;
+        if (token.isolatedAutomationSession === true) session.user.isolatedAutomationSession = true;
       }
       return session;
     },
