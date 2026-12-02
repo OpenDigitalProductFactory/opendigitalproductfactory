@@ -27,17 +27,30 @@ const PRIMARY_COPY = SOURCE_CATALOG.approvals.card.primary;
 export function unestablishedEffectWording(view: { text: string; undoValue: string | null }): string[] {
   const found = [PRIMARY_COPY.effectUnknown, PRIMARY_COPY.effectNotEstablished, PRIMARY_COPY.posture.unverified]
     .filter((phrase) => view.text.includes(phrase));
-  // The bare "Not established." could appear in unrelated text, so it counts only as the undo row's value.
+  // The bare undo wording could appear in unrelated text, so it counts only as the undo row's value.
   if (view.undoValue === PRIMARY_COPY.undo.unverified) found.push(`${PRIMARY_COPY.undoLabel} ${PRIMARY_COPY.undo.unverified}`);
   return found;
 }
 
-/** The value in the card's "Can it be undone" row outside Details. Self-contained: it also runs in the page. */
+/**
+ * The value in the card's "Can it be undone" row outside Details: the first
+ * <dd> that follows the matching <dt> (terms may share a value). Self-contained,
+ * with no inner functions: it also runs in the page.
+ */
 export function undoRowValue(root: Element, label: string): string | null {
   for (const term of Array.from(root.querySelectorAll("dt"))) {
-    if (!term.closest("details") && term.textContent?.trim() === label) return term.nextElementSibling?.textContent?.trim() ?? null;
+    if (term.closest("details") || term.textContent?.trim() !== label) continue;
+    let value = term.nextElementSibling;
+    while (value && value.tagName === "DT") value = value.nextElementSibling;
+    if (value && value.tagName === "DD") return value.textContent?.trim() ?? null;
   }
   return null;
+}
+
+/** The served discovery-triage acceptance: a known internal tool never reads as having an unestablished effect. */
+export function assertDiscoveryTriageEffectEstablished(view: { text: string; undoValue: string | null }): void {
+  const unestablished = unestablishedEffectWording(view);
+  check(unestablished.length === 0, "discovery-triage: ordinary internal tool shown with an unestablished effect: " + unestablished.join(" | "));
 }
 
 export function assertApprovalScenarioBudget(measurement: RouteMeasurement, cardAxeViolations: number) {
@@ -201,8 +214,7 @@ export async function verifyApprovalDisclosure() {
             check(!text.includes("Keep this on hold until its effect is clear."), value.key + ": known effect shown as unresolved");
             if (value.key === "discovery-triage") {
               await page.evaluate(BROWSER_EVALUATION_RUNTIME);
-              const unestablished = unestablishedEffectWording({ text, undoValue: await card.evaluate(undoRowValue, PRIMARY_COPY.undoLabel) });
-              check(unestablished.length === 0, "discovery-triage: ordinary internal tool shown with an unestablished effect: " + unestablished.join(" | "));
+              assertDiscoveryTriageEffectEstablished({ text, undoValue: await card.evaluate(undoRowValue, PRIMARY_COPY.undoLabel) });
             }
           } else {
             check(text.includes("Keep this on hold until its effect is clear."), value.key + ": unresolved-effect recommendation lost");
