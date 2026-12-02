@@ -51,7 +51,8 @@ class FakeRunner:
 
 class GrokCredentialTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        # The token-file value embeds this path. It must not affect URL-key checks.
+        self.tmp = tempfile.TemporaryDirectory(prefix="grok-url-")
         self.home = Path(self.tmp.name)
         (self.home / ".grok").mkdir()
         self.config = self.home / ".grok" / "config.toml"
