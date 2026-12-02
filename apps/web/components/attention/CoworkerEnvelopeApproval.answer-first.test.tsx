@@ -25,11 +25,9 @@ import type { ToolApprovalPresentation } from "@/lib/tool-approval-presentation"
 import { PLATFORM_TOOLS } from "@/lib/mcp-tools";
 import { measureArrival } from "@/lib/ux-budget/arrival-measure";
 import { SOURCE_CATALOG } from "@dpf/i18n";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import {
   APPROVAL_DRAWER_LABEL,
-  assertDiscoveryTriageEffectEstablished,
+  UNDO_ROWS,
   undoRowValue,
   unestablishedEffectWording,
 } from "../../scripts/approval-disclosure-verification";
@@ -345,7 +343,7 @@ describe("OwnerDecisionCards header carries the ask and leaves provenance below 
 describe("served discovery-triage check catches an unestablished effect", () => {
   const primary = SOURCE_CATALOG.approvals.card.primary;
   const served = (container: HTMLElement) =>
-    unestablishedEffectWording({ text: outsideDetails(container), undoValue: undoRowValue(container, primary.undoLabel) });
+    unestablishedEffectWording({ text: outsideDetails(container), undoValue: undoRowValue(container, UNDO_ROWS) });
 
   it("passes today's discovery-triage card", () => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-known" }))} />);
@@ -359,71 +357,19 @@ describe("served discovery-triage check catches an unestablished effect", () => 
   ];
   it.each(mutations)("flags the card when its effect is forced unverified by %s", (_name, mutation) => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-mutant", ...mutation }))} />);
-    expect(undoRowValue(container, primary.undoLabel)).toBe(primary.undo.unverified);
+    expect(undoRowValue(container, UNDO_ROWS)).toBe(primary.undo.unverified);
     expect(served(container)).toContain(`${primary.undoLabel} ${primary.undo.unverified}`);
   });
 
-  // The served acceptance itself, run on today's rendered triage card with one
-  // wording added at a time. The known title and effect stay on the card, so
-  // only this check can fail.
-  const known = () => {
-    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-served" }))} />);
-    return container;
-  };
-  const view = (container: HTMLElement) => ({ text: outsideDetails(container), undoValue: undoRowValue(container, primary.undoLabel) });
-  const undoRow = (container: HTMLElement) =>
-    [...container.querySelectorAll("dt")].find((term) => !term.closest("details") && term.textContent?.trim() === primary.undoLabel)!;
-  const addOutsideDetails = (container: HTMLElement, html: string) =>
-    container.firstElementChild!.insertAdjacentHTML("afterbegin", html);
-
-  it("accepts today's triage card through the served assertion", () => {
-    const container = known();
-    expect(outsideDetails(container)).toContain("Run inventory discovery triage?");
-    expect(outsideDetails(container)).toContain("applies safe high-confidence catalog matches");
-    expect(() => assertDiscoveryTriageEffectEstablished(view(container))).not.toThrow();
-  });
-
-  it.each([
-    ["effectUnknown", primary.effectUnknown],
-    ["effectNotEstablished", primary.effectNotEstablished],
-    ["posture.unverified", primary.posture.unverified],
-  ])("fails the served assertion on %s alone", (_key, wording) => {
-    const container = known();
-    addOutsideDetails(container, `<p>${wording}</p>`);
-    expect(outsideDetails(container)).toContain("Run inventory discovery triage?");
-    expect(undoRowValue(container, primary.undoLabel)).not.toBe(primary.undo.unverified);
-    expect(() => assertDiscoveryTriageEffectEstablished(view(container))).toThrow(wording);
-  });
-
-  it("fails the served assertion on the undo row's unverified value alone", () => {
-    const container = known();
-    undoRow(container).nextElementSibling!.textContent = primary.undo.unverified;
-    expect(() => assertDiscoveryTriageEffectEstablished(view(container))).toThrow(`${primary.undoLabel} ${primary.undo.unverified}`);
-  });
-
-  it("ignores a closed-Details copy of the row placed before it, and bare undo words elsewhere", () => {
-    const container = known();
-    undoRow(container).parentElement!.insertAdjacentHTML("beforebegin",
-      `<details><dl><div><dt>${primary.undoLabel}</dt><dd>${primary.undo.unverified}</dd></div></dl></details>`);
-    addOutsideDetails(container, `<p>Owner notes: ${primary.undo.unverified}</p>`);
-    expect(() => assertDiscoveryTriageEffectEstablished(view(container))).not.toThrow();
-  });
-
-  it("reads the row's value from the dd that follows, past a second term", () => {
+  // The served check itself runs in Chromium against local cards:
+  // verifyInitialCardChecks in scripts/approval-disclosure-verification.ts,
+  // at the start of every served run and with --self-test locally.
+  it("reads the row's value past an extra term, never another row's label", () => {
     const root = document.createElement("dl");
     root.innerHTML = `<dt>${primary.undoLabel}</dt><dt>${primary.undo.unverified}</dt><dd>Known</dd>`;
-    expect(undoRowValue(root, primary.undoLabel)).toBe("Known");
-  });
-
-  // The script's discovery-triage branch must go through the tested assertion,
-  // and no card wording may be hard-coded anywhere in the script.
-  it("routes the script's discovery-triage branch through the tested assertion", () => {
-    const source = readFileSync(resolve(__dirname, "../../scripts/approval-disclosure-verification.ts"), "utf8");
-    const branch = source.slice(source.indexOf('if (value.key === "discovery-triage") {'));
-    expect(branch.slice(0, branch.indexOf("\n            }"))).toContain("assertDiscoveryTriageEffectEstablished(");
-    for (const wording of [primary.effectUnknown, primary.effectNotEstablished, primary.posture.unverified, primary.undo.unverified]) {
-      expect(source, `"${wording}" is hard-coded in the script`).not.toContain(wording);
-    }
+    expect(undoRowValue(root, UNDO_ROWS)).toBe("Known");
+    root.innerHTML = `<dt>${primary.undoLabel}</dt><dt>${primary.limitLabel}</dt><dd>${primary.undo.unverified}</dd>`;
+    expect(undoRowValue(root, UNDO_ROWS)).toBeNull();
   });
 
   it("matches the bare undo wording only in the undo row", () => {

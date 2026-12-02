@@ -32,25 +32,35 @@ export function unestablishedEffectWording(view: { text: string; undoValue: stri
   return found;
 }
 
+/** The card's "Can it be undone" row and the other row labels a card can show beside it. */
+export const UNDO_ROWS = {
+  label: PRIMARY_COPY.undoLabel,
+  otherLabels: [PRIMARY_COPY.whatLabel, PRIMARY_COPY.whyLabel, PRIMARY_COPY.impactLabel,
+    PRIMARY_COPY.ifAuthorizeLabel, PRIMARY_COPY.ifDeclineLabel, PRIMARY_COPY.limitLabel],
+};
+
 /**
  * The value in the card's "Can it be undone" row outside Details: the first
- * <dd> that follows the matching <dt> (terms may share a value). Self-contained,
- * with no inner functions: it also runs in the page.
+ * <dd> after the matching <dt>, past an extra term but never past another row's
+ * label, so it cannot borrow the next row's value. Self-contained, with no inner
+ * functions: it also runs in the page.
  */
-export function undoRowValue(root: Element, label: string): string | null {
+export function undoRowValue(root: Element, rows: { label: string; otherLabels: string[] }): string | null {
   for (const term of Array.from(root.querySelectorAll("dt"))) {
-    if (term.closest("details") || term.textContent?.trim() !== label) continue;
+    if (term.closest("details") || term.textContent?.trim() !== rows.label) continue;
     let value = term.nextElementSibling;
-    while (value && value.tagName === "DT") value = value.nextElementSibling;
+    while (value && value.tagName === "DT" && !rows.otherLabels.includes(value.textContent?.trim() ?? "")) value = value.nextElementSibling;
     if (value && value.tagName === "DD") return value.textContent?.trim() ?? null;
   }
   return null;
 }
 
+const TRIAGE_EFFECT_FAILURE = "discovery-triage: ordinary internal tool shown with an unestablished effect";
+
 /** The served discovery-triage acceptance: a known internal tool never reads as having an unestablished effect. */
 export function assertDiscoveryTriageEffectEstablished(view: { text: string; undoValue: string | null }): void {
   const unestablished = unestablishedEffectWording(view);
-  check(unestablished.length === 0, "discovery-triage: ordinary internal tool shown with an unestablished effect: " + unestablished.join(" | "));
+  check(unestablished.length === 0, TRIAGE_EFFECT_FAILURE + ": " + unestablished.join(" | "));
 }
 
 export function assertApprovalScenarioBudget(measurement: RouteMeasurement, cardAxeViolations: number) {
@@ -93,6 +103,107 @@ type Case = { key: string; tool: string; args: Record<string, unknown>; expired?
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const OUT = resolve(ROOT, "apps/web/test-results/ux-route-sweep/approval-scenarios");
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
+
+const DISCOVERY_TRIAGE_CASE: Case = { key: "discovery-triage", tool: "run_discovery_triage", args: { trigger: "cadence", includeDecisions: false },
+  primaryTitle: "Run inventory discovery triage?", primaryEffect: "high-confidence catalog matches" };
+
+/**
+ * The served checks on what a card says before Details is opened, run for every
+ * case, viewport and theme. It reads the card the way the owner sees it
+ * (innerText), so text inside a closed Details never counts. Exported so the
+ * fixture self-test runs this same code in the same browser.
+ */
+export async function checkInitialCard(page: Page, card: ReturnType<Page["locator"]>, value: Case, roomId: string): Promise<void> {
+  const text = await card.innerText();
+  if (value.primaryTitle) {
+    check(await card.getByRole("heading", { name: value.primaryTitle, exact: true }).count() === 1,
+      value.key + ": operation missing from the initial question");
+    if (value.primaryEffect) {
+      const requiresBacklogRefs = value.key === "merge-work" || value.key === "retire-duplicate";
+      check(
+        text.includes(value.primaryEffect)
+        && (!requiresBacklogRefs || (text.includes("BI-FIXTURE-KEEP") && text.includes("BI-FIXTURE-DUP"))),
+        value.key + ": requested effect or affected work missing from the initial card",
+      );
+      check(!text.includes("Keep this on hold until its effect is clear."), value.key + ": known effect shown as unresolved");
+      if (value.key === "discovery-triage") {
+        await page.evaluate(BROWSER_EVALUATION_RUNTIME);
+        assertDiscoveryTriageEffectEstablished({ text, undoValue: await card.evaluate(undoRowValue, UNDO_ROWS) });
+      }
+    } else {
+      check(text.includes("Keep this on hold until its effect is clear."), value.key + ": unresolved-effect recommendation lost");
+      check(!text.includes("NPEL-FIXTURE"), value.key + ": technical identity leaked into the initial question");
+    }
+    if (value.key === "app-update") check(text.includes("This app") && text.includes("approval does not mean it is installed"),
+      "Update request presented as installed");
+  }
+  if (value.key === "report") check(!text.includes("Internal verification detail.")
+    && !text.includes(roomId) && !text.includes("fixture-internal-command"), "Internal evidence leaked into the default summary");
+  if (value.key === "unknown") for (const fact of ["1250", "USD", "monthly", "supplier@example.test", "admin_write", "2026-11-01"]) {
+    check(text.includes(fact), "Material fact hidden: " + fact);
+  }
+  if (value.key === "grant" || value.key === "revoke") check(text.includes("admin_write")
+    && text.includes("Build Lead") && text.includes(value.key), "Permission scope or direction hidden");
+  if (value.key === "missing") check(text.includes("Keep this on hold until its effect is clear."),
+    "An empty request lost its unresolved-effect warning");
+  if (value.key === "irreversible") check(text.includes("/reports/closing.csv") && text.includes("delete"), "Deletion target hidden");
+  if (value.expired) check(await card.getByRole("button", { name: "Ask again", exact: true }).count() === 1
+    && await card.getByRole("button", { name: "Authorize", exact: true }).count() === 0, "Expired request offers authorization");
+}
+
+const fixtureRow = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+
+/** A local discovery-triage card shaped like the served one: question, consequence rows, control, closed Details. */
+function triageFixture(parts: { rows?: string; undo?: string; visible?: string; hidden?: string; before?: string }): string {
+  const known = DISCOVERY_TRIAGE_CASE;
+  return `<article id="fixture-card"><h3>${known.primaryTitle}</h3>${parts.before ?? ""}<dl>`
+    + fixtureRow(PRIMARY_COPY.ifAuthorizeLabel, `Reviews unmatched inventory items and applies safe ${known.primaryEffect}.`)
+    + (parts.rows ?? fixtureRow(PRIMARY_COPY.undoLabel, parts.undo ?? "Stays inside DPF. Any catalog match can be reassigned later."))
+    + fixtureRow(PRIMARY_COPY.limitLabel, "Inventory catalog")
+    + `</dl>${parts.visible ? `<p>${parts.visible}</p>` : ""}<button type="button">Authorize</button>`
+    + `<details><summary>${APPROVAL_DRAWER_LABEL}</summary>${parts.hidden ?? ""}</details></article>`;
+}
+
+/**
+ * Runs checkInitialCard on local discovery-triage cards in this browser: each
+ * unestablished-effect wording on view must fail it, and the same wording only
+ * inside a closed Details, or as another row's value, must not. No server, no
+ * fixture records. Returns how many cards were checked.
+ */
+export async function verifyInitialCardChecks(page: Page): Promise<number> {
+  const unverifiedRow = fixtureRow(PRIMARY_COPY.undoLabel, PRIMARY_COPY.undo.unverified);
+  const everyWording = `<p>${PRIMARY_COPY.effectUnknown}</p><p>${PRIMARY_COPY.effectNotEstablished}</p>`
+    + `<p>${PRIMARY_COPY.posture.unverified}</p><dl>${unverifiedRow}</dl>`;
+  const fixtures: Array<{ name: string; html: string; fails: boolean }> = [
+    { name: "known effect", html: triageFixture({}), fails: false },
+    { name: "effectUnknown on view", html: triageFixture({ visible: PRIMARY_COPY.effectUnknown }), fails: true },
+    { name: "effectNotEstablished on view", html: triageFixture({ visible: PRIMARY_COPY.effectNotEstablished }), fails: true },
+    { name: "posture.unverified on view", html: triageFixture({ visible: PRIMARY_COPY.posture.unverified }), fails: true },
+    { name: "undo row unverified", html: triageFixture({ undo: PRIMARY_COPY.undo.unverified }), fails: true },
+    { name: "every wording only inside closed Details", html: triageFixture({ hidden: everyWording }), fails: false },
+    { name: "closed-Details undo row before the real row", html: triageFixture({ before: `<details><dl>${unverifiedRow}</dl></details>` }), fails: false },
+    { name: "bare undo wording outside the row", html: triageFixture({ visible: `Owner notes: ${PRIMARY_COPY.undo.unverified}` }), fails: false },
+    { name: "next row's value is not borrowed",
+      html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dt>${PRIMARY_COPY.limitLabel}</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
+    { name: "value after an extra term is read",
+      html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dt>Owner note</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: true },
+  ];
+  for (const fixture of fixtures) {
+    await page.setContent(fixture.html);
+    let failure: string | null = null;
+    try {
+      await checkInitialCard(page, page.locator("#fixture-card"), DISCOVERY_TRIAGE_CASE, "fixture-room");
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (fixture.fails) {
+      check(failure?.startsWith(TRIAGE_EFFECT_FAILURE), `Initial card self-test "${fixture.name}" must fail the discovery-triage check, got: ${failure ?? "pass"}`);
+    } else {
+      check(failure === null, `Initial card self-test "${fixture.name}" must pass, got: ${failure}`);
+    }
+  }
+  return fixtures.length;
+}
 
 export async function verifyApprovalDisclosure() {
   const runtime = assertApprovalVerificationRuntime(process.env);
@@ -149,8 +260,7 @@ export async function verifyApprovalDisclosure() {
     fixturesOwned = true;
     const long = "The release candidate was not supplied. " + "Internal verification detail. ".repeat(40);
     const cases: Case[] = [
-      { key: "discovery-triage", tool: "run_discovery_triage", args: { trigger: "cadence", includeDecisions: false },
-        primaryTitle: "Run inventory discovery triage?", primaryEffect: "high-confidence catalog matches" },
+      DISCOVERY_TRIAGE_CASE,
       { key: "app-update", tool: "request_self_upgrade", args: { reason: "Ready release batch" },
         primaryTitle: "Request an update for this app?" },
       { key: "merge-work", tool: "merge_backlog_items", args: { canonicalItemId: "BI-FIXTURE-KEEP", duplicateItemId: "BI-FIXTURE-DUP" },
@@ -183,6 +293,8 @@ export async function verifyApprovalDisclosure() {
       return createApprovalFixtureEnvelope(prisma, scope, value, suffix);
     }
 
+    // The initial-card checks must reject each wrong card before they are trusted on the served ones.
+    const initialCardSelfTest = await verifyInitialCardChecks(contexts[0]!.page);
     for (const value of cases) {
       await removeEnvelopes();
       const id = await addEnvelope(value);
@@ -200,41 +312,7 @@ export async function verifyApprovalDisclosure() {
         check(await complete.count() === 1 && isDeepStrictEqual(JSON.parse(await complete.textContent() ?? "null"), value.args),
           value.key + ": complete input differs from the original proposal");
         check(await card.locator("script").count() === 0, "Proposal content became executable markup");
-        const text = await card.innerText();
-        if (value.primaryTitle) {
-          check(await card.getByRole("heading", { name: value.primaryTitle, exact: true }).count() === 1,
-            value.key + ": operation missing from the initial question");
-          if (value.primaryEffect) {
-            const requiresBacklogRefs = value.key === "merge-work" || value.key === "retire-duplicate";
-            check(
-              text.includes(value.primaryEffect)
-              && (!requiresBacklogRefs || (text.includes("BI-FIXTURE-KEEP") && text.includes("BI-FIXTURE-DUP"))),
-              value.key + ": requested effect or affected work missing from the initial card",
-            );
-            check(!text.includes("Keep this on hold until its effect is clear."), value.key + ": known effect shown as unresolved");
-            if (value.key === "discovery-triage") {
-              await page.evaluate(BROWSER_EVALUATION_RUNTIME);
-              assertDiscoveryTriageEffectEstablished({ text, undoValue: await card.evaluate(undoRowValue, PRIMARY_COPY.undoLabel) });
-            }
-          } else {
-            check(text.includes("Keep this on hold until its effect is clear."), value.key + ": unresolved-effect recommendation lost");
-            check(!text.includes("NPEL-FIXTURE"), value.key + ": technical identity leaked into the initial question");
-          }
-          if (value.key === "app-update") check(text.includes("This app") && text.includes("approval does not mean it is installed"),
-            "Update request presented as installed");
-        }
-        if (value.key === "report") check(!text.includes("Internal verification detail.")
-          && !text.includes(roomId) && !text.includes("fixture-internal-command"), "Internal evidence leaked into the default summary");
-        if (value.key === "unknown") for (const fact of ["1250", "USD", "monthly", "supplier@example.test", "admin_write", "2026-11-01"]) {
-          check(text.includes(fact), "Material fact hidden: " + fact);
-        }
-        if (value.key === "grant" || value.key === "revoke") check(text.includes("admin_write")
-          && text.includes("Build Lead") && text.includes(value.key), "Permission scope or direction hidden");
-        if (value.key === "missing") check(text.includes("Keep this on hold until its effect is clear."),
-          "An empty request lost its unresolved-effect warning");
-        if (value.key === "irreversible") check(text.includes("/reports/closing.csv") && text.includes("delete"), "Deletion target hidden");
-        if (value.expired) check(await card.getByRole("button", { name: "Ask again", exact: true }).count() === 1
-          && await card.getByRole("button", { name: "Authorize", exact: true }).count() === 0, "Expired request offers authorization");
+        await checkInitialCard(page, card, value, roomId);
         await page.evaluate(BROWSER_EVALUATION_RUNTIME);
         const html = await page.evaluate(() => {
           const doc = document.cloneNode(true) as Document;
@@ -332,7 +410,7 @@ export async function verifyApprovalDisclosure() {
     check(git("rev-parse", "HEAD") === runtime.sourceSha, "CI source changed during scenarios");
     check(captures.length === cases.length * contexts.length, "Scenario captures do not cover every case, viewport and theme");
     execution = { status: "passed", sourceSha: runtime.sourceSha, runKey: runtime.runKey,
-      cases: cases.length, closedCaptures: captures.length, keyboardCaptures: 2, stateRetentionFaultInjection: "passed",
+      cases: cases.length, closedCaptures: captures.length, initialCardSelfTest, keyboardCaptures: 2, stateRetentionFaultInjection: "passed",
       interceptedDecisionPosts: interceptedPosts, serverAuthorizations: 0, fixtureCleanup: "completed", captures };
   } finally {
     try {
@@ -350,7 +428,19 @@ export async function verifyApprovalDisclosure() {
   console.log(`Approval scenarios passed: ${execution.cases} cases, ${execution.closedCaptures} viewport/theme captures, keyboard and retained-state checks; no server authorization.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href && process.argv.includes("--self-test")) {
+  void (async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      console.log("Initial card self-test passed: " + await verifyInitialCardChecks(await browser.newPage()) + " cards");
+    } finally {
+      await browser.close();
+    }
+  })().catch(error => {
+    console.error("Initial card self-test failed: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  });
+} else if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   void verifyApprovalDisclosure().catch(error => {
     const message = String(error instanceof Error ? error.message : error)
       .replace(/postgres(?:ql)?:\/\/\S+/g, "[PRIVATE_DATABASE_URL]").replace(/https?:\/\/\S+/g, "[PRIVATE_URL]")
