@@ -97,3 +97,47 @@ migration, new control, authority grant, drain override or status rewrite is
 introduced. Revert the single repair commit if regression occurs. Live acceptance
 must show fresh admission after a dispatched terminal failure and retain safe
 typed recovery for never-dispatched failures.
+
+**Delegated exact confirmation through MCP (BI-4D8FD624)**
+
+A routine request does not carry the explicit maintenance allowance. On
+`origin/main` at `7a6522ca435fcad839b4291ad4f952788c10022c`,
+`apps/web/lib/actions/promotions.ts:753-759` calls
+`apps/web/lib/self-upgrade/portal-agent-request.ts:16-17` before considering the
+same release binding and maintenance limit that the human path reads at
+`promotions.ts:784-803`. The named-base fixture held the release and capture
+constant. After 12m27s of capture the 35m allowance left 22m33s for a swap
+that needed 25m. The operator control confirmed a limit that fit. The
+stale-limit and mismatched-tag controls refused admission before drain.
+
+- **OBJ-SUA-008:** An authenticated coworker, using the existing self-upgrade
+  grant on an installer-attested development/test installation, can confirm a
+  currently verified release and its exact maintenance bound through MCP.
+
+| Acceptance | Objectives | Statement |
+| --- | --- | --- |
+| AC-SUA-017 | OBJ-SUA-008 | The exact release tag and SHA and the confirmed limit survive request admission. The run starts with the existing confirmed capture and swap budget, with no Force and no skipped backup. |
+| AC-SUA-018 | OBJ-SUA-008, OBJ-SUA-004 | A missing or revoked grant, production or unverified class, missing or changed target, stale limit, or incomplete confirmation cannot create or defer an exact run. The human and routine paths retain their current behavior. |
+
+**Ordered fix sequence for BI-4D8FD624**
+
+1. Reproduce the browser split on the named base. Add a failing MCP receiving
+   test and keep the human, routine and authorization controls.
+2. Return the existing signed release binding and current maintenance limit as
+   an opt-in `exactConfirmation` from `get_self_upgrade_queue_status`.
+3. Accept both fields through `request_self_upgrade`. Require installer evidence
+   for the effective class and the actual coworker's persisted grant, in addition
+   to the existing MCP authority checks. Recheck the current release and limit
+   at admission. Keep the existing agent timing and blackout rules. Never turn a
+   blocked exact request into an unbound scheduled run.
+4. Run the exact confirmation, authority, human and routine source tests and
+   typecheck. Obtain independent review before publication. Live verification
+   remains separate.
+
+The shared target-binding validator, maintenance-window resolver and
+`SelfUpgradeRun` admission remain the source of truth. This is atomic because
+the read without the receiving validation cannot upgrade anything, and the
+writer alone cannot offer agents the values to confirm. Revert the complete
+change if needed. The shared browser persona has no attributable self-upgrade
+grant and remains unchanged (BI-51190115). The scheduled and unconfirmed
+pre-drain fit check remains open.
