@@ -522,28 +522,49 @@ over `platform-copy-only` and `required-plain-question`):
    Ids, tool names, parameters, provenance, caller, token, options and
    doctrine sit in one `<details>` (**Details**) that is closed on arrival,
    including on a deep link. A deep link renders the linked card first.
-2. **Who writes the ask.** Exact parameters win: a registry descriptor may
-   name a `quote` parameter (for `record_owner_ruling`, the owner's own
-   answer) that becomes the ask verbatim, and a `limitWhen` rule that widens
-   the limit line from an exact parameter (a standing answer). Otherwise a
-   caller may supply `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`,
-   bounded per field, with no raw ids. It is shown attributed ("Described by
-   your coworker"). It is ignored whole on the card when malformed, and
-   refused at the boundary by `evaluate_org_business_decision`.
-3. **What a caller never writes.** The undo line and the posture badge come
-   from the registry and declared consequence only. A brief cannot change
-   them. This keeps the rule above: no model-written summary substitutes for
-   exact consequences. The brief may restate them, the exact request stays
-   one disclosure away, and the platform still states reversibility.
+2. **Who writes what.** The platform writes everything at the control: what
+   the answer does, the actual scope, whether it can be undone, and the
+   material terms. For `record_owner_ruling` these come from the registry
+   descriptor: the `quote` parameter (the owner's own answer) is the ask, in
+   full and never cut; `limit` and `limitWhen` state the real scope (this
+   review and every open review asking the same thing, plus publication as
+   standing business policy when `makeStanding` is set); `materialParams`
+   (the chosen option) are shown as exact terms. A caller may also supply
+   `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`, at most 60 words
+   in all, with no raw ids. Its `ask` may head a decision page. Its other
+   three sentences are explanation only: they appear after the control,
+   attributed to the coworker, and never replace a platform line. A brief is
+   refused at admission (the coworker tool authority gate, before any
+   proposal or decision persists) and ignored whole on the card if a stored
+   one is unusable.
+3. **What a caller never writes.** Effect, scope, undo, posture and material
+   terms come from the registry, the declared consequence and the exact
+   parameters only. This keeps the rule above: no model-written summary
+   substitutes for exact consequences.
 4. **Fallback for a decision without a usable brief.** If the question's first
    sentence is short and plain, it is the ask. Otherwise the page says "Your
    coworker needs your answer on a business question" and points to Details.
    It never headlines a wall of ids. Review & adjust uses the same ask, with
    the recorded wording under **Full question**.
 5. **Answer on the same page.** A WWWD decision waiting for a human answer
-   renders the existing capture form on its own record page. It uses the same
-   server action and the same `humanCaptureOutcome` admission, so no new
-   authority is added.
+   renders the existing capture form on its own record page, with the same
+   server action. The page offers the form only for a row the owner queue
+   itself would show (`isOpenForOwnerRuling`: the owner-ruling queue
+   predicate plus no retraction marker), and the capture action applies the
+   same predicate before it writes, so a retracted, task-bound, foreign or
+   kernel-consult row is refused with nothing recorded.
+6. **An explicit choice.** No option is preselected, the recommendation
+   included. When options are offered, one must be chosen before the record
+   button enables, and the button names it ("Record: Do not allow it").
+   Declining is choosing the negative option, never an edit of a default.
+   Making the answer standing is a separate checkbox, off by default; when
+   checked, the scope line at the control adds publication as business
+   policy. This replaces the pre-checked standing toggle of BI-9677364B on
+   this form. After recording, the receipt is a polite status region and
+   takes focus.
+7. **An arrival budget.** Everything before the answer control, including
+   scored options, is held to 160 words (`ANSWER_ARRIVAL_WORD_BUDGET`). The
+   60-word brief cap keeps a worst case inside it.
 
 Labels stay **Authorize** and **Decline** on coworker requests (this spec's
 rule that neither stage is called approval).
@@ -552,12 +573,18 @@ rule that neither stage is called approval).
 
 | Surface | Words before control | Controls before | Clicks to approved words | Screens |
 | --- | --- | --- | --- | --- |
-| Inbox card, deep link (before → after) | 83 → 74 | 0 → 0 | 1 → 0 | 2 → 1 |
-| Decision page, with brief | 211 → 87 | 1 → 1 (back link) | n/a | 2 → 1 |
-| Decision page, no brief | 211 → 70 | 1 → 1 (back link) | n/a | 2 → 1 |
+| Inbox card, deep link (before → after) | 83 → 80 | 0 → 0 | 1 → 0 | 2 → 1 |
+| Decision page, with brief | 211 → 99 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
+| Decision page, no brief | 211 → 91 | 1 → 3 | n/a | 2 → 1 |
+| Decision page, 60-word brief and three 15-word options | n/a → 150 | 6 | n/a | 1 |
 
-No raw ids appear before the control on either surface. Human comprehension
-time is unmeasured until an operator trial runs.
+The decision page counts rose after independent review because the platform
+now states effect, scope and undo at the control, and the form sits above
+them. No raw ids appear before the control on either surface. At 390px with
+the app stylesheet (page content only, without the app shell), no fixture
+scrolls sideways and the record button ends at 807px of an 844px viewport in
+the 150-word case. Human comprehension time is unmeasured until an operator
+trial runs.
 
 ### Non-goals
 

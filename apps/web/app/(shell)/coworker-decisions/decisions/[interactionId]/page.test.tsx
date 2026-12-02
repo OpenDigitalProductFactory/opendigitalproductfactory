@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@dpf/db", () => ({
   prisma: {
     decisionInteraction: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+    decisionPerspectiveProfile: { findMany: vi.fn(async () => []) },
     // The record looks for a drafted resolution and for the work behind the
     // decision; both must answer "nothing" rather than blow up (BI-3D0FB84B).
     decisionResolutionProposal: { findFirst: vi.fn(async () => null) },

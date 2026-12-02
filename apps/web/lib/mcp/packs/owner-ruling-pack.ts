@@ -55,19 +55,23 @@ const definitions: RegisteredToolDefinition[] = [
       },
       required: ["interactionId", "answer"],
     },
-    // BI-713DF34D: the card leads with the owner's own words, quoted exactly.
+    // BI-713DF34D: the card leads with the owner's own words, quoted exactly,
+    // and states the real scope: a business ruling also closes the other open
+    // wordings of the same question (owner-ruling-capture clustering), and a
+    // standing ruling publishes business policy.
     approvalPresentation: {
       question: "Record your answer on this decision?",
       quote: { param: "answer", lead: "Record your answer:" },
-      what: "Saves this as your answer, attributed to you, and closes the review.",
+      what: "Saves this as your answer, attributed to you, and closes this review and any open reviews asking the same thing.",
       impact: "Only by a new decision.",
       whyDefault: "Your coworker is carrying an answer you gave in conversation, so you do not have to enter it again.",
       declineDoes: "Nothing is recorded; the review stays open for your answer.",
-      limit: "This decision only.",
+      limit: "This review and any open reviews asking the same thing.",
       limitWhen: [{
         param: "makeStanding", equals: true,
-        limit: "This decision, and also published as a standing answer for equivalent future decisions.",
+        limit: "This review, any open reviews asking the same thing, and published as your standing business answer for equivalent future decisions.",
       }],
+      materialParams: ["chosenOptionId"],
       reversibility: "authority",
       allowedParams: ["interactionId", "answer", "rationale", "makeStanding", "chosenOptionId", APPROVAL_BRIEF_PARAM],
       paramLabels: {

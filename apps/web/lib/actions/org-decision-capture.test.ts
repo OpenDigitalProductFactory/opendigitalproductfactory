@@ -14,6 +14,7 @@ const { mockPrisma, mockRequireCapability } = vi.hoisted(() => ({
       updateMany: vi.fn(),
     },
     organization: { findFirst: vi.fn() },
+    decisionPerspectiveProfile: { findMany: vi.fn() },
     escalationCapture: { create: vi.fn() },
     deferralCapture: { create: vi.fn() },
     $transaction: vi.fn(),
@@ -40,6 +41,10 @@ function row(overrides: Record<string, unknown> = {}) {
     profileId: "org-profile",
     domainClass: "risk-assessment",
     buildId: null,
+    taskRunId: null,
+    gateKey: null,
+    routeContext: "/coworker-business",
+    outcomePayload: {},
     humanOutcome: null,
     escalationCapture: null,
     deferralCapture: null,
@@ -55,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockRequireCapability.mockResolvedValue({ userId: "user-1" });
   mockPrisma.organization.findFirst.mockResolvedValue({ id: "org-1" });
+  mockPrisma.decisionPerspectiveProfile.findMany.mockResolvedValue([{ profileId: "org-profile" }]);
   mockPrisma.$transaction.mockImplementation(async (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma));
   mockPrisma.escalationCapture.create.mockResolvedValue({});
   mockPrisma.decisionInteraction.update.mockResolvedValue({});
@@ -174,5 +180,23 @@ describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
     expect(res.ok).toBe(true);
     const call = mockPrisma.decisionInteraction.update.mock.calls[0]![0] as { data: Record<string, unknown> };
     expect(call.data.chosenOptionId).toBeNull();
+  });
+});
+
+// BI-713DF34D review, MEDIUM 3: the write enforces the owner queue's own rule,
+// so a stale page or a coworker proposal cannot answer a withdrawn,
+// task-bound or foreign decision.
+describe("captureOrgDecisionOutcome — owner-queue hold on write (BI-713DF34D)", () => {
+  it.each([
+    ["withdrawn by the supersession sweep", { outcomePayload: { retraction: { retractedAt: "2026-12-01T00:00:00.000Z", reason: "superseded", supersededByTool: "x" } } }],
+    ["bound to a task run", { taskRunId: "task-1" }],
+    ["owned by a profile that is not the organization's", { profileId: "platform-profile" }],
+    ["a kernel consult", { domainClass: "kernel-consult" }],
+  ])("refuses a decision %s and writes nothing", async (_label, overrides) => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row(overrides));
+    const result = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Proceed within the recorded limits", makeStanding: true });
+    expect(result.ok).toBe(false);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(upsertWikiPage).not.toHaveBeenCalled();
   });
 });

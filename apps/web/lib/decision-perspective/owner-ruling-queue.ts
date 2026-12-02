@@ -12,6 +12,7 @@
 // owner rules on is one scored against THEIR profile. Route is incidental.
 import type { Prisma } from "@dpf/db";
 import { humanEscalationWhere, isHumanEscalation, type HumanEscalationRow } from "./human-escalation";
+import { retractionOf } from "./retract-superseded";
 
 /** Outcome types that still need a human ruling. */
 export { UNRESOLVED_OUTCOMES } from "./human-escalation";
@@ -83,4 +84,17 @@ export function isOwnerRulingQueueRow(
   if ((row.routeContext ?? "").startsWith("mcp:principle_decide")) return false;
   if (!row.profileId || !organizationProfileIds.includes(row.profileId)) return false;
   return true;
+}
+
+/**
+ * Open for the owner's answer right now: in the owner's queue and not
+ * withdrawn by the supersession sweep (BI-13C38318 marks a retraction in
+ * outcomePayload). The decision page renders its answer form only for these
+ * rows, and the capture write refuses anything else (BI-713DF34D).
+ */
+export function isOpenForOwnerRuling(
+  row: OwnerRulingCandidate & { outcomePayload?: unknown },
+  organizationProfileIds: readonly string[],
+): boolean {
+  return isOwnerRulingQueueRow(row, organizationProfileIds) && !retractionOf(row.outcomePayload);
 }

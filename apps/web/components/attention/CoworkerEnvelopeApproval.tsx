@@ -327,10 +327,8 @@ export function CoworkerEnvelopeApproval({
           <SummaryRow label={COPY.primary.ifDeclineLabel} value={primary.ifDeclined} />
           <SummaryRow label={COPY.primary.undoLabel} value={primary.undo} />
           <SummaryRow label={COPY.primary.limitLabel} value={primary.limit} />
+          {primary.terms.map((term) => <SummaryRow key={term.label} label={term.label} value={term.value} />)}
         </dl>
-        {primary.describedByCoworker ? (
-          <p className="text-dpf-caption text-dpf-muted">{COPY.primary.describedByCoworker}</p>
-        ) : null}
         {primary.unresolved && primary.recommendation ? (
           <p className="rounded-dpf-md border border-dpf-border bg-dpf-surface-2 px-3 py-2 text-dpf-caption text-dpf-text">
             {primary.recommendation}
@@ -347,8 +345,14 @@ export function CoworkerEnvelopeApproval({
           {error}
         </p>
       ) : null}
-      {primary.why || (!primary.unresolved && primary.recommendation) || byline ? (
+      {primary.why || (!primary.unresolved && primary.recommendation) || byline || primary.coworkerSays ? (
         <div className="space-y-1 text-dpf-caption text-dpf-muted">
+          {primary.coworkerSays ? (
+            <p>
+              <span className="font-semibold text-dpf-text">{COPY.primary.coworkerSaysLabel}</span>{" "}
+              {[primary.coworkerSays.ask, primary.coworkerSays.ifApproved, primary.coworkerSays.ifDeclined, primary.coworkerSays.limit].join(" ")}
+            </p>
+          ) : null}
           {primary.why ? (
             <p><span className="font-semibold text-dpf-text">{COPY.primary.whyLabel}</span> {primary.why}</p>
           ) : null}

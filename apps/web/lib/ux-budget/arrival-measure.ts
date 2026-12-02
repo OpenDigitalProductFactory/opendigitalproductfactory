@@ -41,3 +41,11 @@ export function measureArrival(root: Node, control: Element): ArrivalMeasure {
   }
   return { wordsBefore: words.length, controlsBefore, textBefore: words.join(" ") };
 }
+
+/**
+ * The most a person reads before committing an answer on a decision page:
+ * the headline, the choices offered and the platform's terms at the button
+ * (BI-713DF34D). A caller's brief is capped separately and shown after the
+ * button, so it cannot push the terms out of reach.
+ */
+export const ANSWER_ARRIVAL_WORD_BUDGET = 160;

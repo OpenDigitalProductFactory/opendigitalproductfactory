@@ -4,31 +4,55 @@
 // Record ids, evidence, caller and doctrine stay on the record, under Details.
 //
 // The sentence comes from the caller's plain-words brief when it gave a usable
-// one. Otherwise the question's first sentence is used if it is short and free
-// of raw ids, and failing that a generic sentence says the full wording is
-// under Details. The undo line is the platform's, never the caller's.
+// one, marked as the coworker's wording. Otherwise the question's first
+// sentence is used if it is short and free of raw ids, and failing that a
+// generic sentence says the full wording is under Details. What recording
+// does, its scope (matching questions, standing publication) and whether it
+// can be undone are the platform's, stated at the button; the caller's brief
+// is attributed explanation after the form, never a replacement.
 
 import {
   containsRawId,
   parseProposerApprovalBrief,
   APPROVAL_BRIEF_PARAM,
+  type ProposerApprovalBrief,
 } from "@/lib/tool-approval-presentation";
 
 export const DECISION_ANSWER_COPY = {
-  ifYes: "If you say yes",
-  ifNo: "If you say no or don't answer",
-  whenAnswered: "When you answer",
+  // The platform's terms, stated at the answer button.
+  whenAnswered: "When you record it",
   ifNoAnswer: "If you don't answer",
   undoLabel: "Can it be undone",
   limitLabel: "Limited to",
-  undo: "Only by a new decision.",
-  answered: "Your answer is recorded as your business's call and closes this question and any that match it.",
+  answered: "Your answer is recorded as your business's call, attributed to you.",
   unanswered: "Nothing changes; the question stays open and work waiting on it stays on hold.",
+  undo: "Only by a new decision.",
+  scope: "This question and any open questions asking the same thing.",
+  standingScope: "Also every equivalent future question, as published business policy.",
+  // The headline and where the rest is.
   fallbackAsk: "Your coworker needs your answer on a business question.",
   fullQuestionBelow: "The full question is under Details.",
-  describedByCoworker: "Described by your coworker; the full question is under Details.",
+  inCoworkerWords: "In your coworker's words; the full question is under Details.",
+  coworkerSaysLabel: "Your coworker's summary:",
   details: "Details",
   fullQuestion: "Full question",
+  // The answer form.
+  chooseLegend: "Your choice",
+  recommended: "(recommended)",
+  answerPlaceholder: "What should the business do?",
+  standingLabel: "Make this the standing answer for equivalent future questions (published as your business policy).",
+  recordAnswer: "Record answer",
+  recordChoice: "Record:",
+  recording: "Recording…",
+  recordedOne: "Answer recorded for this item.",
+  recordedMany: "Answer recorded for {count} matching items.",
+  recordedStanding: "It is now your standing answer for cases like this.",
+  risk: "risk:",
+  matchingAsks: "{count} matching asks",
+  alsoClosesOne: "Answering this also closes {count} other wording",
+  alsoClosesMany: "Answering this also closes {count} other wordings",
+  waitingHeading: "Waiting on your call",
+  waitingIntro: "Business decisions your AI escalated because it had no settled answer.",
 } as const;
 
 export type DecisionAnswerRow = { label: string; text: string };
@@ -36,10 +60,12 @@ export type DecisionAnswerRow = { label: string; text: string };
 export type DecisionAnswerFirst = {
   /** One plain sentence: what the person is deciding. */
   ask: string;
-  /** What answering and not answering do; empty when nothing awaits an answer. */
-  rows: DecisionAnswerRow[];
-  /** Where the full wording is, when the ask is not the whole question. */
+  /** Where the full wording is, or that the ask is the coworker's wording. */
   note: string | null;
+  /** The platform's terms at the answer button; empty when nothing awaits an answer. */
+  terms: DecisionAnswerRow[];
+  /** The caller's attributed explanation, shown after the answer form; never a replacement for `terms`. */
+  coworkerSays: ProposerApprovalBrief | null;
   /** True when the ask is the whole recorded question, so Details need not repeat it. */
   askIsWholeQuestion: boolean;
 };
@@ -57,7 +83,7 @@ export function plainAskFromQuestion(question: string): string | null {
 export function presentDecisionAnswerFirst(input: {
   question: string;
   outcomePayload: unknown;
-  /** True when this decision is waiting for the reader's answer. */
+  /** True when this decision is open for the reader's answer. */
   awaitingAnswer: boolean;
 }): DecisionAnswerFirst {
   const copy = DECISION_ANSWER_COPY;
@@ -69,20 +95,14 @@ export function presentDecisionAnswerFirst(input: {
   const derived = brief ? null : plainAskFromQuestion(input.question);
   const ask = brief?.ask ?? derived ?? copy.fallbackAsk;
   const askIsWholeQuestion = !brief && derived !== null && derived === whole;
-  const note = brief ? copy.describedByCoworker : askIsWholeQuestion || !whole ? null : copy.fullQuestionBelow;
-
-  if (!input.awaitingAnswer) return { ask, rows: [], note, askIsWholeQuestion };
-  const rows: DecisionAnswerRow[] = brief
+  const note = brief ? copy.inCoworkerWords : askIsWholeQuestion || !whole ? null : copy.fullQuestionBelow;
+  const terms: DecisionAnswerRow[] = input.awaitingAnswer
     ? [
-      { label: copy.ifYes, text: brief.ifApproved },
-      { label: copy.ifNo, text: brief.ifDeclined },
-      { label: copy.undoLabel, text: copy.undo },
-      { label: copy.limitLabel, text: brief.limit },
-    ]
-    : [
       { label: copy.whenAnswered, text: copy.answered },
       { label: copy.ifNoAnswer, text: copy.unanswered },
       { label: copy.undoLabel, text: copy.undo },
-    ];
-  return { ask, rows, note, askIsWholeQuestion };
+      { label: copy.limitLabel, text: copy.scope },
+    ]
+    : [];
+  return { ask, note, terms, coworkerSays: brief, askIsWholeQuestion };
 }

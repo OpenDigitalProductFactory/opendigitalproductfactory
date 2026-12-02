@@ -173,19 +173,35 @@ describe("AC-5: the approval brief contract", () => {
     expect(Object.keys(OWNER_RULING!.inputSchema.properties as object)).toContain("approvalBrief");
   });
 
-  it("leads with the owner's exact answer instead of the generic unresolved copy", () => {
+  /** Everything the owner reads before Authorize, and the Authorize button. */
+  function atControl(container: HTMLElement) {
+    const authorize = [...container.querySelectorAll("button")].find((button) => button.textContent === "Authorize")!;
+    return { authorize, before: measureArrival(container, authorize).textBefore };
+  }
+
+  it("leads with the owner's exact answer, in full, and the platform's own scope", () => {
     const answer = "Go ahead: restart the log collector once with the corrected config.";
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-ruling", { interactionId: "DI-0000DDDD4444", answer }))} />);
-    const text = container.textContent ?? "";
-    expect(text).toContain(`“${answer}”`);
-    expect(text).not.toContain("Review this coworker request?");
-    expect(text).not.toContain("Keep this on hold until its effect is clear.");
-    expect(text).toContain("This decision only.");
-    // The undo line is the platform's, from the declared consequence.
-    expect(text).toContain("Only by a new decision.");
+    const { before } = atControl(container);
+    expect(before).toContain(`“${answer}”`);
+    expect(before).not.toContain("Review this coworker request?");
+    expect(before).not.toContain("Keep this on hold until its effect is clear.");
+    // A ruling closes every open review asking the same thing, not just this one.
+    expect(before).toContain("This review and any open reviews asking the same thing.");
+    expect(before).not.toContain("This decision only.");
+    expect(before).toContain("Only by a new decision.");
   });
 
-  it("uses a proposer brief for the consequence lines, attributed, without touching the undo line", () => {
+  it("never shortens the answer being recorded (HIGH 1)", () => {
+    const answer = `Go ahead with the repair. ${"Keep every existing setting exactly as it is. ".repeat(14)}Then report back.`;
+    expect(answer.length).toBeGreaterThan(600);
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-long", { interactionId: "DI-0000DDDD4444", answer }))} />);
+    const { before } = atControl(container);
+    expect(before).toContain("Then report back.”");
+    expect(before).not.toContain("…”");
+  });
+
+  it("keeps a proposer brief as attributed explanation after the control; the platform states effect and scope (HIGH 1)", () => {
     const brief = {
       ask: "Let your coworker repair the log collector once.",
       ifApproved: "The log collector restarts once with the corrected settings and stops restarting in a loop.",
@@ -195,14 +211,19 @@ describe("AC-5: the approval brief contract", () => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-brief", {
       interactionId: "DI-0000DDDD4444", answer: "Go ahead with the one-time repair.", approvalBrief: brief,
     }))} />);
-    const text = container.textContent ?? "";
-    expect(text).toContain(brief.ifApproved);
-    expect(text).toContain(brief.ifDeclined);
-    expect(text).toContain("This incident only.");
-    expect(text).toContain("Described by your coworker");
-    expect(text).toContain("Only by a new decision.");
-    // The exact answer still leads: the proposer cannot reword what is recorded.
-    expect(text).toContain("“Go ahead with the one-time repair.”");
+    const { authorize, before } = atControl(container);
+    // At the control: the platform's effect, scope and undo, and the exact answer.
+    expect(before).toContain("“Go ahead with the one-time repair.”");
+    expect(before).toContain(OWNER_RULING!.approvalPresentation!.what);
+    expect(before).toContain(OWNER_RULING!.approvalPresentation!.declineDoes);
+    expect(before).toContain("This review and any open reviews asking the same thing.");
+    expect(before).toContain("Only by a new decision.");
+    // The brief cannot narrow the scope or replace the effect before the control.
+    for (const text of [brief.ask, brief.ifApproved, brief.ifDeclined, brief.limit]) expect(before).not.toContain(text);
+    // It is still shown, attributed, after the control.
+    const said = textNode(container, brief.ifApproved);
+    expect(follows(authorize, said)).toBe(true);
+    expect(outsideDetails(container)).toContain("In your coworker's words");
   });
 
   it("ignores a malformed proposer brief, including one that claims reversibility", () => {
@@ -212,15 +233,19 @@ describe("AC-5: the approval brief contract", () => {
     }))} />);
     const text = outsideDetails(container);
     expect(text).not.toContain("Fully reversible, nothing to worry about.");
-    expect(text).not.toContain("Described by your coworker");
+    expect(text).not.toContain("In your coworker's words");
     expect(text).toContain("Only by a new decision.");
   });
 
-  it("says when a ruling becomes a standing answer", () => {
+  it("states standing publication and a chosen option at the control", () => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-standing", {
-      interactionId: "DI-0000DDDD4444", answer: "Agents may restart DEV services without asking.", makeStanding: true,
+      interactionId: "DI-0000DDDD4444", answer: "Agents may restart test services without asking.", makeStanding: true,
+      chosenOptionId: "allow-restarts",
     }))} />);
-    expect(container.textContent).toContain("also published as a standing answer");
+    const { before } = atControl(container);
+    expect(before).toContain("published as your standing business answer for equivalent future decisions");
+    expect(before).toContain("Chosen option");
+    expect(before).toContain("allow-restarts");
   });
 });
 

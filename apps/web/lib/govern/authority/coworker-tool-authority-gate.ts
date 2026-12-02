@@ -1,4 +1,5 @@
 import "server-only";
+import { APPROVAL_BRIEF_PARAM, approvalBriefProblem } from "@/lib/tool-approval-presentation";
 import { assertReassessmentOwnerSupport } from "@/lib/shared/reassessment-owner-versions";
 
 import { prisma, type Prisma } from "@dpf/db";
@@ -459,11 +460,24 @@ export async function releaseCoworkerAuthorityReservation(
   await releaseAuthorityApprovalReservation(envelopeId, reservedAt);
 }
 
+/** The reason a supplied approvalBrief cannot be admitted, or null (absent or usable). */
+function admittedApprovalBriefProblem(rawParams: unknown): string | null {
+  if (!rawParams || typeof rawParams !== "object") return null;
+  const brief = (rawParams as Record<string, unknown>)[APPROVAL_BRIEF_PARAM];
+  return brief === undefined || brief === null ? null : approvalBriefProblem(brief);
+}
+
 export async function enforceCoworkerToolAuthority(
   execution: GovernedExecuteArgs,
   tool: ToolDefinition,
   agentGrantAllowed: boolean,
 ): Promise<CoworkerToolAuthorityGateResult> {
+  // BI-713DF34D: a plain-words brief for the person who must answer is
+  // admitted with the call or not at all, before any approval request exists.
+  const briefProblem = admittedApprovalBriefProblem(execution.rawParams);
+  if (briefProblem) {
+    return { outcome: "not-admitted", result: { success: false, error: "invalid_params", message: briefProblem } };
+  }
   let input: CoworkerAuthorityInput;
   try {
     input = await resolveAuthorityInput(execution, tool, agentGrantAllowed);

@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@dpf/db", () => ({
   prisma: {
     decisionInteraction: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+    decisionPerspectiveProfile: { findMany: vi.fn(async () => [{ profileId: "org-profile" }]) },
     decisionResolutionProposal: { findFirst: vi.fn(async () => null) },
     workroom: { findFirst: vi.fn(async () => null) },
     taskRun: { findUnique: vi.fn(async () => null) },
@@ -32,7 +33,8 @@ vi.mock("@/lib/actions/org-decision-capture", () => ({ captureOrgDecisionOutcome
 
 import { prisma } from "@dpf/db";
 import { measureArrival } from "@/lib/ux-budget/arrival-measure";
-import { containsRawId } from "@/lib/tool-approval-presentation";
+import { APPROVAL_BRIEF_MAX_WORDS, containsRawId } from "@/lib/tool-approval-presentation";
+import { ANSWER_ARRIVAL_WORD_BUDGET } from "@/lib/ux-budget/arrival-measure";
 
 // Synthetic, shaped like the question that prompted this item: the whole
 // context and evidence written into the question, with record ids throughout.
@@ -54,7 +56,7 @@ const BRIEF = {
   limit: "These five test items, on the test install.",
 };
 
-function row(outcomePayload: Record<string, unknown>) {
+function row(outcomePayload: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
   return {
     id: "row-1",
     interactionId: "DI-0000CCCC3333",
@@ -85,18 +87,20 @@ function row(outcomePayload: Record<string, unknown>) {
     profile: { profileId: "org-profile", name: "Business perspective", kind: "organization" },
     escalationCapture: null,
     deferralCapture: null,
+    ...overrides,
   };
 }
 
-async function render(outcomePayload: Record<string, unknown>) {
-  vi.mocked(prisma.decisionInteraction.findUnique).mockResolvedValue(row(outcomePayload) as never);
+async function render(outcomePayload: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  vi.mocked(prisma.decisionInteraction.findUnique).mockResolvedValue(row(outcomePayload, overrides) as never);
   const { default: DecisionRecordPage } = await import("./page");
   document.body.innerHTML = renderToStaticMarkup(
     await DecisionRecordPage({ params: Promise.resolve({ interactionId: "DI-0000CCCC3333" }) }),
   );
-  // The answer control: the answer box on this page, or failing that the
-  // link that sends the reader to answer somewhere else.
-  const onPage = document.querySelector("form textarea, form input[type=radio]");
+  // The answer control: this page's record button, or failing that the link
+  // that sends the reader to answer somewhere else. Everything read before
+  // committing (headline, choices, terms) counts.
+  const onPage = document.querySelector("form button[type=submit]");
   const elsewhere = [...document.querySelectorAll("a")].find((a) => a.getAttribute("href")?.startsWith("/coworker-decisions/review"));
   const control = (onPage ?? elsewhere)!;
   const arrival = measureArrival(document.body, control);
@@ -117,20 +121,40 @@ function report(label: string, result: Awaited<ReturnType<typeof render>>) {
 beforeEach(() => vi.resetModules());
 
 describe("decision page answer-first (BI-713DF34D)", () => {
-  it("leads with the caller's plain sentence, yes/no/undo/limit, then the answer box on this page", async () => {
+  it("leads with the plain sentence and puts the platform's terms at the record button", async () => {
     const result = await render({ approvalBrief: BRIEF });
     report("with brief", result);
 
     expect(result.onPage).toBe(true);
     expect(document.querySelector("h1")?.textContent).toBe(BRIEF.ask);
     const before = result.arrival.textBefore;
-    for (const text of ["If you say yes", BRIEF.ifApproved, "If you say no or don't answer", BRIEF.ifDeclined,
-      "Can it be undone", "Limited to", BRIEF.limit]) expect(before).toContain(text);
-    expect(before.indexOf(BRIEF.ask)).toBeLessThan(before.indexOf("If you say yes"));
+    expect(before).toContain("In your coworker's words");
+    for (const text of ["When you record it", "If you don't answer", "Can it be undone", "Only by a new decision.",
+      "Limited to", "This question and any open questions asking the same thing."]) expect(before).toContain(text);
     expect(containsRawId(before)).toBe(false);
-    expect(result.arrival.wordsBefore).toBeLessThanOrEqual(90);
-    // Only the way back precedes the answer box.
-    expect(result.arrival.controlsBefore).toBeLessThanOrEqual(1);
+    expect(result.arrival.wordsBefore).toBeLessThanOrEqual(ANSWER_ARRIVAL_WORD_BUDGET);
+  });
+
+  it("shows the coworker's yes/no/limit only after the record button, attributed (HIGH 1)", async () => {
+    const result = await render({ approvalBrief: BRIEF });
+    const before = result.arrival.textBefore;
+    for (const text of [BRIEF.ifApproved, BRIEF.ifDeclined, BRIEF.limit]) expect(before).not.toContain(text);
+    const summary = [...document.querySelectorAll("p")].find((p) => p.textContent?.includes(BRIEF.ifApproved))!;
+    expect(summary.textContent).toContain("Your coworker's summary:");
+    expect(result.control.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("preselects nothing and leaves the standing answer off", async () => {
+    await render({ approvalBrief: BRIEF }, { scoredOptions: [
+      { id: "pre-authorize", description: "Allow it for these five items" },
+      { id: "decline", description: "Do not allow it" },
+    ], outcomePayload: { recommendedOptionId: "pre-authorize", approvalBrief: BRIEF, caller: {} } });
+    const radios = [...document.querySelectorAll("input[type=radio]")] as HTMLInputElement[];
+    expect(radios).toHaveLength(2);
+    expect(radios.some((radio) => radio.checked || radio.hasAttribute("checked"))).toBe(false);
+    const standing = document.querySelector("input[type=checkbox]") as HTMLInputElement;
+    expect(standing.checked || standing.hasAttribute("checked")).toBe(false);
+    expect((document.querySelector("form button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps ids, caller, token, options and the full question under a closed Details after the answer", async () => {
@@ -153,6 +177,18 @@ describe("decision page answer-first (BI-713DF34D)", () => {
     expect(containsRawId(result.arrival.textBefore)).toBe(false);
   });
 
+  it("stays inside the arrival budget at the brief's upper bound with scored options (MEDIUM 5)", async () => {
+    const words = (n: number, w: string) => Array.from({ length: n }, () => w).join(" ");
+    const upper = { ask: `${words(13, "plain")} words?`, ifApproved: `${words(18, "yes")} done.`,
+      ifDeclined: `${words(18, "no")} done.`, limit: `${words(7, "only")} here.` };
+    const total = Object.values(upper).join(" ").split(/\s+/).length;
+    expect(total).toBe(APPROVAL_BRIEF_MAX_WORDS);
+    const options = [1, 2, 3].map((i) => ({ id: `option-${i}`, description: `${words(14, "choice")} number ${i}` }));
+    const result = await render({ approvalBrief: upper }, { scoredOptions: options });
+    report("upper bound", result);
+    expect(result.arrival.wordsBefore).toBeLessThanOrEqual(ANSWER_ARRIVAL_WORD_BUDGET);
+  });
+
   it("a short plain question is its own headline and is not repeated", async () => {
     vi.mocked(prisma.decisionInteraction.findUnique).mockResolvedValue({
       ...row({}), question: "Should we send this customer a free replacement?",
@@ -163,5 +199,18 @@ describe("decision page answer-first (BI-713DF34D)", () => {
     );
     expect(document.querySelector("h1")?.textContent).toBe("Should we send this customer a free replacement?");
     expect(document.body.textContent?.split("Should we send this customer a free replacement?").length).toBe(2);
+  });
+});
+
+describe("decision page answers only what the owner queue would (MEDIUM 3)", () => {
+  it.each([
+    ["withdrawn by the supersession sweep", { outcomePayload: { retraction: { retractedAt: "2026-12-01T00:00:00.000Z", reason: "superseded", supersededByTool: "some_tool" } } }],
+    ["bound to a task run", { taskRunId: "task-1" }],
+    ["owned by another profile", { profileId: "platform-profile", profile: { profileId: "platform-profile", name: "Platform", kind: "organization" } }],
+    ["a kernel consult", { domainClass: "kernel-consult" }],
+  ])("shows no answer form when the decision is %s", async (_label, overrides) => {
+    const result = await render({}, overrides);
+    expect(result.onPage).toBe(false);
+    expect(document.querySelector("form")).toBeNull();
   });
 });

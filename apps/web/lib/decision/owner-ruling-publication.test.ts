@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     decisionInteraction: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     escalationCapture: { create: vi.fn() },
     organization: { findFirst: vi.fn() },
+    decisionPerspectiveProfile: { findMany: vi.fn(async () => [{ profileId: "profile-1" }]) },
     wikiPage: { findMany: vi.fn() },
     $transaction: vi.fn(),
   };
@@ -59,12 +60,14 @@ const captureThrough = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.decisionInteraction.findUnique.mockResolvedValue({
-    id: "decision-1", interactionId: INTERACTION, buildId: null, humanOutcome: null,
+    id: "decision-1", interactionId: INTERACTION, buildId: null, taskRunId: null, gateKey: null,
+    routeContext: "/coworker-business", outcomePayload: {}, humanOutcome: null,
     outcomeType: "escalate", escalationRoute: "human", profileId: "profile-1",
     domainClass: "professional-practice",
     question: "Who staffs a practice room? ".repeat(25),
   });
   mocks.prisma.decisionInteraction.findMany.mockResolvedValue([]);
+  mocks.prisma.decisionPerspectiveProfile.findMany.mockResolvedValue([{ profileId: "profile-1" }]);
   mocks.prisma.organization.findFirst.mockResolvedValue({ id: "fixture-org" });
   mocks.prisma.$transaction.mockImplementation((run) => run(mocks.prisma));
   mocks.upsertPage.mockImplementation(async (_db, page) => ({ ...page, id: "published-page" }));

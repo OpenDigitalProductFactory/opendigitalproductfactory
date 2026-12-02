@@ -23,6 +23,7 @@ import { getOpenProposalForInteraction, type ProposalClient } from "@/lib/decisi
 import { ProposalCard } from "./proposal-card";
 import { CaptureCard, type OpenOrgDecision } from "@/components/wiki/OrgDecisionCaptureList";
 import { humanCaptureOutcome } from "@/lib/decision-perspective/human-escalation";
+import { isOpenForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
 import { DECISION_ANSWER_COPY, presentDecisionAnswerFirst } from "@/lib/decision/decision-answer-first";
 import {
   buildOptionConsequences,
@@ -159,14 +160,15 @@ export default async function DecisionRecordPage({ params }: { params: Params })
   // answering do, whether it can be undone, then the answer box on this page.
   // Everything else on the record stays under a closed Details.
   const withdrawn = isWithdrawnHumanOutcome(row.humanOutcome);
-  const awaitingAnswer = tier === "wwwd"
-    && !row.buildId
-    && !contextMissing
-    && !withdrawn
-    && row.humanOutcome === null
-    && !row.escalationCapture
+  // The owner queue's own rule (ownership, task-bound exclusions, retraction),
+  // the same rule the capture write enforces.
+  const organizationProfileIds = (
+    await prisma.decisionPerspectiveProfile.findMany({ where: { kind: "organization" }, select: { profileId: true } })
+  ).map((profile) => profile.profileId);
+  const awaitingAnswer = !row.escalationCapture
     && !row.deferralCapture
-    && humanCaptureOutcome(row) !== null;
+    && humanCaptureOutcome(row) !== null
+    && isOpenForOwnerRuling(row, organizationProfileIds);
   const answerFirst = presentDecisionAnswerFirst({
     question: row.question,
     outcomePayload: row.outcomePayload,
@@ -194,16 +196,6 @@ export default async function DecisionRecordPage({ params }: { params: Params })
         <h1 className="mt-3 text-xl font-semibold text-[var(--dpf-text)]">
           {contextMissing ? "Incomplete record" : answerFirst.ask}
         </h1>
-        {answerFirst.rows.length > 0 ? (
-          <dl className="mt-3 grid gap-1.5 text-sm">
-            {answerFirst.rows.map((line) => (
-              <div key={line.label} className="grid gap-x-3 sm:grid-cols-[11rem_minmax(0,1fr)]">
-                <dt className="text-[var(--dpf-muted)]">{line.label}</dt>
-                <dd className="min-w-0 text-[var(--dpf-text)]">{line.text}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
         {answerFirst.note && !contextMissing ? (
           <p className="mt-2 text-xs text-[var(--dpf-muted)]">{answerFirst.note}</p>
         ) : null}
@@ -216,7 +208,15 @@ export default async function DecisionRecordPage({ params }: { params: Params })
           </div>
         ) : null}
         {awaitingAnswer ? (
-          <CaptureCard decision={openDecision} inline />
+          <>
+            <CaptureCard decision={openDecision} inline terms={answerFirst.terms} />
+            {answerFirst.coworkerSays ? (
+              <p className="mt-2 text-xs text-[var(--dpf-muted)]">
+                <span className="font-semibold text-[var(--dpf-text)]">{DECISION_ANSWER_COPY.coworkerSaysLabel}</span>{" "}
+                {[answerFirst.coworkerSays.ifApproved, answerFirst.coworkerSays.ifDeclined, answerFirst.coworkerSays.limit].join(" ")}
+              </p>
+            ) : null}
+          </>
         ) : row.escalationCapture ? (
           <div className="rounded-lg border border-[var(--dpf-border)] p-3 text-sm">
             <p className="text-[var(--dpf-text)]">

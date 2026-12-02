@@ -21,6 +21,7 @@ import type { DecisionDomainClass } from "@/lib/decision-perspective/types";
 import { storeWikiPage } from "@/lib/wiki/embeddings";
 import { clusterDecisionReviewRowsSemantic } from "@/lib/decision/review-clustering";
 import { humanCaptureOutcome, humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
+import { isOpenForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   buildStandingStancePage,
   validateOrgDecisionCapture,
@@ -101,6 +102,15 @@ export async function captureOrgDecisionOutcomeAs(
   }
   if (row.humanOutcome !== null || row.escalationCapture || row.deferralCapture) {
     return { ok: true, status: "already-captured", resolvedCount: 0 };
+  }
+  // BI-713DF34D: the owner queue's own rule (ownership, task-bound and kernel
+  // exclusions, retraction) holds on write too, so a stale page or a coworker
+  // proposal cannot answer a decision the queue would not offer.
+  const organizationProfileIds = (
+    await prisma.decisionPerspectiveProfile.findMany({ where: { kind: "organization" }, select: { profileId: true } })
+  ).map((profile) => profile.profileId);
+  if (!isOpenForOwnerRuling(row, organizationProfileIds)) {
+    return { ok: false, error: "This decision is not open for your answer here: it was withdrawn, belongs to a task, or is not your business's to rule on. Nothing was recorded." };
   }
 
   // BI-6DCF772F: a structured option pick must be one of the options this gate

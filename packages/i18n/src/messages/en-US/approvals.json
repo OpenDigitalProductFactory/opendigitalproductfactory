@@ -161,7 +161,7 @@
       "effectNotEstablished": "Its effect is not established.",
       "oneRequestOnly": "This one request only.",
       "targetOneRequest": "{$target}: this one request only.",
-      "describedByCoworker": "Described by your coworker. The exact request is under Details.",
+      "coworkerSaysLabel": "In your coworker's words:",
       "undo": {
         "reversible": "Yes. It can be changed back later.",
         "bounded": "Yes. It stays inside DPF and can be corrected later.",

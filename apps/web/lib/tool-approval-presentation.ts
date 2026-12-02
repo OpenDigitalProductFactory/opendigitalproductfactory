@@ -72,12 +72,19 @@ export type ToolApprovalPresentation = {
    * described as narrower than what its parameters do.
    */
   limitWhen?: ReadonlyArray<{ param: string; equals: string | number | boolean; limit: string }>;
+  /**
+   * Exact parameters whose values are material terms of what runs (e.g. a
+   * chosen option). When present they are shown at the control, labelled by
+   * `paramLabels`, not only under Details.
+   */
+  materialParams?: ReadonlyArray<string>;
 };
 
 /**
- * The reserved input a proposal tool may accept so its proposer can say, in
- * plain words, what authorizing and declining mean for this one request
- * (BI-713DF34D). A tool opts in by declaring it in `inputSchema` and listing it
+ * The reserved input a proposal tool may accept so its proposer can explain,
+ * in plain words and attributed to it, what the request means (BI-713DF34D).
+ * It is explanation alongside the platform's own statement of effect, scope
+ * and reversibility at the control, never a replacement for it. A tool opts in by declaring it in `inputSchema` and listing it
  * in its presentation's `allowedParams`.
  *
  * Deliberately absent: reversibility. Whether a request can be undone comes
@@ -118,15 +125,51 @@ export const APPROVAL_BRIEF_INPUT_SCHEMA = {
   additionalProperties: false,
 };
 
+/** Record-id prefixes this platform issues; these are ids even when all-digit or split. */
+const PLATFORM_ID_PREFIXES = "BI|DI|EP|WC|AGT|TR|NPEL|FB|PIR|ESC|DEF|DSL|PRN|INT";
+
 /**
- * Identifiers a person should never have to parse in a plain sentence: record
- * ids (two to five capitals, a dash and six or more characters with a digit),
- * database keys, snake_case names and slash-separated slugs.
+ * Identifiers a person should never have to parse in a plain sentence, checked
+ * after normalization (see `normalizeForIdScan`):
+ * - a platform record id (BI-…, DI-…), also when split by spaces;
+ * - any other dash id whose tail mixes letters and digits (six or more), so a
+ *   standard such as ISO-27001, EN-301549 or NIST SP 800-53 is left alone;
+ * - a UUID, a database key, or a long token mixing letters and digits;
+ * - a snake_case name or a slash-separated slug.
  */
-const RAW_ID_RE = /\b[A-Z]{2,5}-(?=[A-Z0-9]*\d)[A-Z0-9]{6,}\b|\bc(?=[a-z0-9]*\d)[a-z0-9]{20,}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b[a-z]+\/[a-z0-9]+(?:-[a-z0-9]+)+/;
+const RAW_ID_RES: readonly RegExp[] = [
+  new RegExp(`\\b(?:${PLATFORM_ID_PREFIXES})-(?=[A-Z0-9]*\\d)[A-Z0-9]{4,}\\b`, "i"),
+  new RegExp(`\\b(?:${PLATFORM_ID_PREFIXES})\\s+(?=[A-Z0-9]*\\d)[A-Z0-9]{6,}\\b`),
+  /\b[A-Z]{2,5}-(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}\b/,
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+  /\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}\b/,
+  /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/,
+  /\b[a-z]+\/[a-z0-9]+(?:-[a-z0-9]+)+/,
+];
+
+/**
+ * Fold the ways an id hides from a plain pattern: compatibility forms
+ * (fullwidth letters), invisible format characters, dash look-alikes, and
+ * spaces around the dash after a capitalized prefix ("BI - 1234ABCD").
+ */
+export function normalizeForIdScan(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[\u00AD\u200B-\u200F\u2060-\u2064\uFEFF]/g, "")
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-")
+    .replace(/\b([A-Z]{2,5})\s*-\s+(?=[A-Z0-9])|\b([A-Z]{2,5})\s+-\s*(?=[A-Z0-9])/g, (_m, a, b) => `${a ?? b}-`);
+}
 
 export function containsRawId(text: string): boolean {
-  return RAW_ID_RE.test(text);
+  const normalized = normalizeForIdScan(text);
+  return RAW_ID_RES.some((re) => re.test(normalized));
+}
+
+/** The most a whole brief may say, so the owner's reading stays bounded (BI-713DF34D). */
+export const APPROVAL_BRIEF_MAX_WORDS = 60;
+
+function wordCount(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
 }
 
 /**
@@ -145,6 +188,10 @@ export function approvalBriefProblem(value: unknown): string | null {
     const [min, max] = BRIEF_BOUNDS[key];
     if (text.length < min || text.length > max) return `approvalBrief.${key} must be ${min} to ${max} characters.`;
     if (containsRawId(text)) return `approvalBrief.${key} must be plain words; move ids and record numbers out of it.`;
+  }
+  const words = keys.reduce((total, key) => total + wordCount(String(record[key])), 0);
+  if (words > APPROVAL_BRIEF_MAX_WORDS) {
+    return `approvalBrief must be ${APPROVAL_BRIEF_MAX_WORDS} words or fewer in all; it has ${words}.`;
   }
   return null;
 }
