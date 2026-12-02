@@ -463,25 +463,31 @@ def run_once(
             try:
                 manifest = fetch_manifest(origin, device_id, home, env)
             except Exception as error:  # PortalRefusal and malformed manifests
-                failure = (portal_source.transport_refusal(origin, error) if isinstance(error, OSError) else error)
-                code = getattr(failure, "code", "manifest-refused")
-                detail = str(failure)[:200]
+                if isinstance(error, portal_source.PortalRefusal):
+                    failure = error
+                elif isinstance(error, OSError):
+                    failure = portal_source.transport_refusal(origin, error)
+                else:
+                    failure = portal_source.PortalRefusal(
+                        "manifest-refused", f"{origin} manifest failed ({type(error).__name__})",
+                    )
+                code = failure.code
+                detail = failure.message[:200]
                 if code in ("tls_alert", "cert_verify_failed", "http_status"):
                     at = now if fixed_time else time.time()
                     observation = {"origin": origin, "code": code, "at": at}
-                    http_status = getattr(failure, "http_status", None)
+                    http_status = failure.http_status
                     if http_status is not None:
                         observation["httpStatus"] = http_status
                     observations.append(observation)
                     suffix = f" HTTP {http_status}" if http_status is not None else ""
                     _log(home, at, f"security-observation {code} {origin}{suffix}")
-                if code in ("unreachable", "timeout", "connection_refused", "tls_alert",
-                            "cert_verify_failed", "http_status"):
+                if code in ("timeout", "connection_refused", "tls_alert", "cert_verify_failed", "http_status"):
                     offline_detail = offline_detail or detail
                     continue
-                # A reachable origin that fails verification is not offline.
-                # Do not conceal the refusal by trying a different address.
-                return finish("needs-operator", str(code), detail)
+                # Do not conceal verification or unclassified transport
+                # failures by trying a different address.
+                return finish("needs-operator", code, detail)
             break
         else:
             return finish("offline", None, offline_detail)

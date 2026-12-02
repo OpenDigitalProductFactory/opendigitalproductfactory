@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -287,8 +288,8 @@ def _ssl_context(home: Path, env: Mapping[str, str]) -> ssl.SSLContext:
     return context
 
 
-def transport_refusal(url: str, error: OSError) -> PortalRefusal:
-    """Keep the observed HTTP, TLS and connectivity failures distinct."""
+def transport_refusal(url: str, error: Exception) -> PortalRefusal:
+    """Classify known failures and refuse unclassified transport errors."""
     if isinstance(error, urllib.error.HTTPError):
         return PortalRefusal("http_status", f"{url} answered HTTP {error.code}", http_status=error.code)
     cause = error.reason if isinstance(error, urllib.error.URLError) else error
@@ -296,26 +297,29 @@ def transport_refusal(url: str, error: OSError) -> PortalRefusal:
         code = "cert_verify_failed"
     elif isinstance(cause, ssl.SSLError):
         code = "tls_alert"
-    elif isinstance(cause, TimeoutError):
+    elif isinstance(cause, (TimeoutError, socket.timeout)):
         code = "timeout"
     elif isinstance(cause, ConnectionRefusedError):
         code = "connection_refused"
     else:
-        code = "unreachable"
+        exception_class = type(cause if isinstance(cause, BaseException) else error).__name__
+        return PortalRefusal("transport_error", f"{url} transport failed ({exception_class})")
     return PortalRefusal(code, f"cannot reach {url}: {error}")
 
 
 def fetch(url: str, limit: int, home: Path, env: Mapping[str, str]) -> bytes:
-    host = urlsplit(url).hostname or ""
-    handlers: list[Any] = [_NoRedirect(), urllib.request.HTTPSHandler(context=_ssl_context(home, env))]
-    if host in LOOPBACK_HOSTS:
-        handlers.append(urllib.request.ProxyHandler({}))
-    opener = urllib.request.build_opener(*handlers)
-    request = urllib.request.Request(url, headers={"User-Agent": "dpf-agent-toolchain-updater"})
     try:
+        host = urlsplit(url).hostname or ""
+        handlers: list[Any] = [_NoRedirect(), urllib.request.HTTPSHandler(context=_ssl_context(home, env))]
+        if host in LOOPBACK_HOSTS:
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
+        request = urllib.request.Request(url, headers={"User-Agent": "dpf-agent-toolchain-updater"})
         with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
             body = response.read(limit + 1)
-    except OSError as error:  # also HTTPError and URLError
+    except PortalRefusal:
+        raise
+    except Exception as error:
         raise transport_refusal(url, error) from error
     if len(body) > limit:
         raise PortalRefusal("too_large", f"{url} is larger than {limit} bytes")
