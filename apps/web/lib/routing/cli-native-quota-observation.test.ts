@@ -127,23 +127,20 @@ function makeRequest(overrides?: Partial<AdapterRequest>): AdapterRequest {
   };
 }
 
-function createMockProcess(stdout: string, exitCode = 0) {
-  const proc = new EventEmitter() as EventEmitter & {
-    stdout: EventEmitter;
-    stderr: EventEmitter;
-    kill: ReturnType<typeof vi.fn>;
-  };
-  proc.stdout = new EventEmitter();
-  proc.stderr = new EventEmitter();
-  proc.kill = vi.fn();
-
-  // Emit data and close async
-  setTimeout(() => {
-    proc.stdout.emit("data", Buffer.from(stdout));
-    proc.emit("close", exitCode);
-  }, 10);
-
-  return proc;
+function mockProcessOutput(stdout: string, exitCode: number) {
+  mockSpawn.mockImplementation(() => {
+    const proc = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      kill: vi.fn(),
+    });
+    // A child only emits after spawn, once the adapter has attached listeners.
+    queueMicrotask(() => {
+      proc.stdout.emit("data", Buffer.from(stdout));
+      proc.emit("close", exitCode);
+    });
+    return proc;
+  });
 }
 
 beforeEach(() => {
@@ -169,9 +166,11 @@ describe("native quota observations preserve execution uncertainty", () => {
     it.each([0, 1])("records bounded safe quota once before rejecting native exit %s", async code => {
       let release!: () => void;
       vi.mocked(recordCliRateLimit).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-      mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), code));
+      mockProcessOutput(JSON.stringify(quota), code);
       let settled = false;
       const result = cliAdapter.execute(request()).catch(error => { settled = true; return error; });
+      // Finish loading capture before timing the quota-persistence assertion.
+      await vi.dynamicImportSettled();
       await vi.waitFor(() => expect(recordCliRateLimit).toHaveBeenCalledOnce());
       expect(settled).toBe(false);
       expect(recordCliRateLimit).toHaveBeenCalledWith("claude-cli", "anthropic-sub",
@@ -187,7 +186,7 @@ describe("native quota observations preserve execution uncertainty", () => {
     });
     it.each([0, 1])("keeps the execution held if quota persistence rejects after exit %s", async code => {
       vi.mocked(recordCliRateLimit).mockRejectedValueOnce(new Error("store unavailable"));
-      mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), code));
+      mockProcessOutput(JSON.stringify(quota), code);
       await expect(cliAdapter.execute(request())).rejects.toMatchObject({ name: "NativeCliExecutionUncertainError",
         providerId: "anthropic-sub", diagnostics: { terminalResult: { hint: "quota" } } });
       expect(recordCliRateLimit).toHaveBeenCalledOnce();
@@ -201,7 +200,7 @@ describe("native quota observations preserve execution uncertainty", () => {
       JSON.stringify({ ...quota, errors: ["untrusted payload"] }),
       JSON.stringify({ ...quota, result: "Authentication failed" }),
     ])("does not turn untrusted or nonquota output into quota evidence: %s", async output => {
-      mockSpawn.mockReturnValue(createMockProcess(output, 1));
+      mockProcessOutput(output, 1);
       await expect(cliAdapter.execute(request())).rejects.toBeInstanceOf(NativeCliExecutionUncertainError);
       expect(recordCliRateLimit).not.toHaveBeenCalled();
       expect(clearCliRateLimit).not.toHaveBeenCalled();
@@ -224,9 +223,10 @@ describe("native error observations cannot establish effect settlement", () => {
     mockLedgerCount.mockResolvedValue(0);
     let release!: () => void;
     vi.mocked(recordCliRateLimit).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), code));
+    mockProcessOutput(JSON.stringify(quota), code);
     let rejected = false;
     const result = cliAdapter.execute(request("TR-SCHED-B3D332F3")).catch(error => { rejected = true; return error; });
+    await vi.dynamicImportSettled();
     await vi.waitFor(() => expect(recordCliRateLimit).toHaveBeenCalledOnce());
     expect(rejected).toBe(false);
     expect(recordCliRateLimit).toHaveBeenCalledWith("claude-cli", "anthropic-sub",
@@ -244,7 +244,7 @@ describe("native error observations cannot establish effect settlement", () => {
   it.each([0, 1])("preserves the same hold when quota recording fails after exit %s and an empty audit", async code => {
     mockLedgerCount.mockResolvedValue(0);
     vi.mocked(recordCliRateLimit).mockRejectedValueOnce(new Error("store unavailable"));
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), code));
+    mockProcessOutput(JSON.stringify(quota), code);
     const error = await cliAdapter.execute(request("TR-SCHED-B3D332F3")).catch(error => error);
     expect(error).toBeInstanceOf(NativeCliExecutionUncertainError);
     expect(error.diagnostics).toMatchObject({ exitCode: code, childProcessClosure: "unverified",
@@ -256,7 +256,7 @@ describe("native error observations cannot establish effect settlement", () => {
   });
   it("keeps a nonquota error held when no audit rows establish complete effect capture", async () => {
     mockLedgerCount.mockResolvedValue(0);
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify({ ...quota, result: "Authentication failed" }), 1));
+    mockProcessOutput(JSON.stringify({ ...quota, result: "Authentication failed" }), 1);
     const error = await cliAdapter.execute(request("TR-SCHED-B3D332F3")).catch(error => error);
     expect(error).toBeInstanceOf(NativeCliExecutionUncertainError);
     expect(error).toBe(observed.slotError);
@@ -265,11 +265,11 @@ describe("native error observations cannot establish effect settlement", () => {
   });
   it("keeps the hold when the governed ledger recorded a call", async () => {
     mockLedgerCount.mockResolvedValue(2);
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), 1));
+    mockProcessOutput(JSON.stringify(quota), 1);
     await expect(cliAdapter.execute(request("TR-SCHED-B3D332F3"))).rejects.toBeInstanceOf(NativeCliExecutionUncertainError);
   });
   it("keeps the hold without a TaskRun", async () => {
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(quota), 1));
+    mockProcessOutput(JSON.stringify(quota), 1);
     await expect(cliAdapter.execute(request())).rejects.toBeInstanceOf(NativeCliExecutionUncertainError);
     expect(mockLedgerCount).not.toHaveBeenCalled();
   });
@@ -293,7 +293,7 @@ describe("dated weekly limit on the native path (BI-783EBEE6)", () => {
   });
 
   it.each([true, false])("records the stated reset, keeps the hold and classes it rate_limit (native-mcp %s)", async (mcp) => {
-    mockSpawn.mockReturnValue(createMockProcess(JSON.stringify(weekly), 1));
+    mockProcessOutput(JSON.stringify(weekly), 1);
     const error = await cliAdapter.execute(request(mcp)).catch(e => e);
     expect(error).toBeInstanceOf(NativeCliExecutionUncertainError);
     expect(error.diagnostics.terminalResult).toMatchObject({ hint: "quota", resetAt: expect.stringMatching(/^\d{4}-11-03T16:00:00\.000Z$/) });
