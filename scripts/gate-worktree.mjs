@@ -1206,6 +1206,22 @@ export function createGateCommand(commandSpec, { cwd, env, allowStub, fullLogFil
   };
 }
 
+// Rebuild a queued gate's key only from metadata produced for this run.
+export async function deriveHydratedResumeGateKey({ repository, contentMetadata, sha, leaseId, reviewDiffDigest }) {
+  if (!reviewDiffDigest || contentMetadata?.candidateSha !== sha || contentMetadata.runLeaseId !== leaseId) return "";
+  try {
+    const { deriveGateKey } = await import("../apps/web/lib/gates/gate-run-identity.ts");
+    return deriveGateKey(createPreAdmissionGateIdentity({
+      repository,
+      plan: { headTreeSha: contentMetadata.synthesizedTreeSha, digest: contentMetadata.evidencePlan?.digest },
+      toolchainFingerprint: contentMetadata.toolchainFingerprint,
+      reviewDiffDigest,
+    }));
+  } catch {
+    return ""; // Unproven integration cannot publish a product verdict.
+  }
+}
+
 function responseData(response) {
   return response?.data ?? response ?? {};
 }
@@ -1589,6 +1605,7 @@ async function main() {
         leaseId: state.leaseId || "",
         evidenceId: state.evidenceRecordId,
         status: "passed",
+        diffDigest: state.diffDigest ?? null,
         expiresAt: evidenceValidity.expiresAt,
         leaseExpiresAt: state.leaseExpiresAt || state.expiresAt || "",
         evidenceValidity,
@@ -2794,22 +2811,19 @@ async function main() {
     sourceMetadataName: basename(metadataFile),
     sourceRefusalReason: sourceFacts?.reason,
   });
+  // A resumed partial store can read the pinned candidate's review diff only
+  // after the leased runner has hydrated its objects. Use the same binding for
+  // the queued-key recheck and for publication.
+  const reviewBinding = preAdmissionReviewBinding ?? readFailureEvidenceBinding(sha, worktreePath);
   let queuedIntegrationMismatch = false;
   if (resumeForSourcePreflight && gateKey && outcome.productEvidence && !testStubRun) {
     // Once the slot has hydrated and assembled the exact tree, prove the
     // produced evidence still belongs to the immutable queued key. A moved
     // accepted base can require a new attempt, but is not a changed candidate.
-    let actualGateKey = "";
-    try {
-      const { deriveGateKey } = await import("../apps/web/lib/gates/gate-run-identity.ts");
-      if (contentMetadata?.candidateSha === sha && contentMetadata.runLeaseId === leaseId) {
-        actualGateKey = deriveGateKey(createPreAdmissionGateIdentity({
-          repository: repositorySlugFromRemote(gitOrEmpty(gitBin, ["remote", "get-url", "origin"], worktreePath)),
-          plan: { headTreeSha: contentMetadata.synthesizedTreeSha, digest: contentMetadata.evidencePlan?.digest },
-          toolchainFingerprint: contentMetadata.toolchainFingerprint,
-        }));
-      }
-    } catch { /* unproven integration cannot publish a product verdict */ }
+    const actualGateKey = await deriveHydratedResumeGateKey({
+      repository: repositorySlugFromRemote(gitOrEmpty(gitBin, ["remote", "get-url", "origin"], worktreePath)),
+      contentMetadata, sha, leaseId, reviewDiffDigest: reviewBinding.diffDigest,
+    });
     if (actualGateKey !== gateKey) {
       queuedIntegrationMismatch = true;
       outcome = {
@@ -2920,7 +2934,7 @@ async function main() {
           ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
           : { owner: "local-ci", status: "ran" },
       gatePassed: outcome.gatePassed,
-      ...(preAdmissionReviewBinding ?? readFailureEvidenceBinding(sha, worktreePath)),
+      ...reviewBinding,
       completedAt: new Date().toISOString(),
       freshness,
       commands: [commandLabel],

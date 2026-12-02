@@ -127,11 +127,12 @@ for (const exitCode of [0, 2]) {
     writeFileSync(context.metadataFile, JSON.stringify(metadata));
     writeFileSync(context.artifactFile, JSON.stringify(metadata.productionArtifact));
     writeExecutionCheckpoint(context, exitCode);
+    const diffDigest = "d".repeat(64);
     const args = {
       provider: context.provider, externalSessionId: context.ownerSessionId, candidateBranch: context.branch,
       leaseId: context.leaseId, gateKey: context.gateKey, mode: "single-branch", status: metadata.execution.status,
       summary: "fixture only", evidence: { sha, content: metadata, buildExitCode: exitCode, gatePassed: exitCode === 0,
-        fullLogFile: log, leaseId: context.leaseId },
+        fullLogFile: log, leaseId: context.leaseId, diffDigest },
     };
     const pending = { branch: context.branch, sha, recordArgs: args };
     writeFileSync(slot.evidence.pending, JSON.stringify(pending));
@@ -172,7 +173,17 @@ for (const exitCode of [0, 2]) {
       assert.equal(state.status, metadata.execution.status);
       assert.equal(state.evidenceRecordId, "already-published");
       assert.equal(state.evidenceValidity.issuedAt, completedAt);
+      assert.equal(state.diffDigest, diffDigest, "pending evidence carries the original diff binding");
       assert.equal(calls, 1);
+      if (exitCode === 0) {
+        const alreadyPublished = await run();
+        assert.equal(alreadyPublished.code, 0, alreadyPublished.output);
+        assert.match(alreadyPublished.output, /finalized existing local-CI evidence/);
+        const refreshed = JSON.parse(readFileSync(slot.evidence.state, "utf8"));
+        assert.equal(refreshed.diffDigest, diffDigest, "finalizing a published PASS preserves its diff binding");
+        assert.equal(refreshed.evidenceRecordId, state.evidenceRecordId);
+        assert.equal(calls, 1);
+      }
       // Exclusive creation atomically proves publication removed the packet;
       // EEXIST fails the test without a separate absence check/use race.
       // A different caller still cannot replay after the original publication.
