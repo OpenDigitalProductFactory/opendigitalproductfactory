@@ -38,6 +38,10 @@ catalog:
   yaml: ^2.9.1
   zod: ^4.6.7
 overrides:
+  # GHSA-ghv9-86vm-4v8m: patched cross-spawn 7.x floor.
+  'cross-spawn@>=7 <7.1.0': '7.1.0'
+  # GHSA-6jpm-p5cq-9q44: patched terser 5.x floor.
+  'terser@>=5 <5.51.3': '5.51.3'
   # GHSA-3f7j-7jwc-fxfj (Dependabot #241): patch the platform telemetry dependency.
   'systeminformation@<5.33.16': '5.33.16'
   # Vitest declares API ^1.9.0; share the SDK 2-compatible API until
@@ -69,9 +73,11 @@ overrides:
   # stays below 18 so the catalog: specifier on our own declarations is preserved.
   'dotenv@<18': '^18.0.5'
   # GHSA-3g3m-2fjr-6pw4 (Dependabot #256): patched glob floor; rimraf consumer verified.
-  'glob@<14.0.2': '14.0.2'
+  # GHSA-qxr8-q827-836c: patched glob floor.
+  'glob@<14.0.6': '14.0.6'
   # GHSA-g3hv-75wg-m249 (Dependabot #257): patched minimatch floor.
-  'minimatch@<11.0.1': '11.0.1'
+  # GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4: patched minimatch floor.
+  'minimatch@<11.0.8': '11.0.8'
   # brace-expansion <= 5.0.8: GHSA-mh99-v99m-4gvg / CVE-2026-14257, then
   # GHSA-rgw5-rvv9-x895 / CVE-2026-69152 (unbounded intermediate arrays,
   # bypassing the 5.0.8 mitigation — found on PR #3893's OSV scan). Floor
@@ -98,7 +104,8 @@ overrides:
   # the workspace major (plan 2026-09-08 M7, BI-5265CAD0). Types-only: no
   # runtime behaviour changes; typecheck across all workspaces is the proof.
   '@types/node@<26': '^26.2.0'
-  lodash: '4.18.0'
+  # GHSA-f23m-r3pf-42rh: patched lodash floor.
+  lodash: '4.18.1'
   postcss: '^8.5.18'
   uuid: '^14.0.0'
   # mysql2 < 3.22.0: GHSA-3f6p-5ww8-9rcr auth-plugin downgrade to mysql_clear_password

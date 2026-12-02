@@ -23,9 +23,10 @@ export function parseScopeReleaseRequest(params: Record<string, unknown>): Scope
     ...(typeof params.commandId === "string" ? { commandId: params.commandId.trim() } : {}) };
 }
 
+export const SCOPE_RELEASE_EPOCH_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
 export function isScopeReleaseEpoch(value: unknown): value is string {
-  return typeof value === "string"
-    && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+  return typeof value === "string" && SCOPE_RELEASE_EPOCH_PATTERN.test(value);
 }
 
 function targetOf(value: unknown): ScopeReleaseTarget | null {

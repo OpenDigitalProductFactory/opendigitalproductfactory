@@ -728,6 +728,16 @@ activity naming the rule for every change it makes. Standing rooms
 branch, no lease and no single item, and their stalls already reach the
 workroom-stall source.
 
+Build Studio keeps exclusive stage dispatch for rooms in its custody. A
+separately bounded overseer read admits those rooms only for R1: the linked
+item is terminal and PR delivery recorded a merge for the room's exact
+repository, pull request and current authored head. A missing, unmerged or
+stale observation never authorizes this close-out. Malformed delivery records
+and unreleasable claims do not use up the scan window. Within one transaction
+the overseer locks the terminal item before the room, as acceptance does,
+then rechecks the binding and room snapshot. It releases only the original
+claim generations and records the existing delivered close-out.
+
 Rules, first match wins. Rules that resolve a room run before rules that only
 route it, so a merged duplicate is closed rather than reported:
 
@@ -746,8 +756,8 @@ completion-readiness transition, which needs evidence the overseer does not own.
 Scope is released through `releaseWorkCapsuleScope`. Both writers record their
 own activity rows; the overseer row adds the rule and the facts it read.
 
-Merge state comes from the reaper's existing sources, and the overseer and the
-reaper share one predicate. A room is merged when the verified GitHub
+For the ordinary drive scan, the overseer shares the reaper's existing
+merge predicate. A room is merged when the verified GitHub
 observation for its exact head is merged; or, because a squash or rebase merge
 leaves the recorded head off main and many rooms never had their PR bound
 (WC-A2D58814, WC-B9703CBC, WC-EC0E4382), when its bound PR, or with none bound
