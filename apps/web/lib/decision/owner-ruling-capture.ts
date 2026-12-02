@@ -105,13 +105,13 @@ export async function captureOrgDecisionOutcomeAs(
   }
   // BI-713DF34D: the other questions this answer may close are the ones the
   // server signed for this person's card on this question, nothing else.
-  const disclosure = v.disclosure === null
-    ? null
-    : verifyReviewDisclosure(v.disclosure, { actor: userId, selected: v.interactionId });
-  const disclosed = disclosure?.ok
+  // No list sent verifies as empty inside the verifier, so every answer takes
+  // the same path here.
+  const disclosure = verifyReviewDisclosure(v.disclosure, { actor: userId, selected: v.interactionId });
+  const disclosed = disclosure.ok
     ? disclosure.data.filter((question) => question.interactionId !== v.interactionId)
     : [];
-  const disclosureRefused = disclosure && !disclosure.ok ? disclosure.reason : undefined;
+  const disclosureRefused = disclosure.ok ? undefined : disclosure.reason;
 
   const row = await prisma.decisionInteraction.findUnique({
     where: { interactionId: v.interactionId },

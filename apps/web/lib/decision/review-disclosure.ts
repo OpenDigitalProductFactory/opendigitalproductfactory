@@ -49,6 +49,8 @@ export type VerifiedDisclosure = Array<{ interactionId: string; questionHash: st
 
 export type DisclosureVerification =
   | ActionSuccess<VerifiedDisclosure>
+  /** No list was sent (the decision page, a coworker's proposal): nothing else to close, and not a refusal. */
+  | (ActionSuccess<VerifiedDisclosure> & { absent: true })
   | (ActionFailure & { reason: DisclosureRefusal });
 
 const REFUSAL_MESSAGE: Record<DisclosureRefusal, string> = {
@@ -109,10 +111,11 @@ function parse(encoded: string): DisclosurePayload | null {
  * accepted: this handle kind is new and was never signed under it.
  */
 export function verifyReviewDisclosure(
-  token: string,
+  token: string | null,
   expected: { actor: string; selected: string },
   options: { now?: Date; secret?: string } = {},
 ): DisclosureVerification {
+  if (token === null) return { ...ok<VerifiedDisclosure>([]), absent: true };
   if (token.length > MAX_REVIEW_DISCLOSURE_LENGTH) return refuse("malformed");
   const separator = token.lastIndexOf(".");
   if (separator <= 0 || separator === token.length - 1) return refuse("malformed");

@@ -70,6 +70,14 @@ describe("review disclosure", () => {
     expect(verifyReviewDisclosure(sessionSigned, expected, { now: later(0) })).toMatchObject({ ok: false, reason: "signature" });
   });
 
+  // No list sent (the decision page, a coworker's proposal): not a refusal,
+  // just nothing else to close, decided inside the verifier.
+  it("reports an absent list as verified-empty, with no refusal", () => {
+    const result = verifyReviewDisclosure(null, expected, { now: later(0) });
+    expect(result).toMatchObject({ ok: true, data: [], absent: true });
+    expect(result).not.toHaveProperty("reason");
+  });
+
   it("issues nothing when no signing secret is configured", () => {
     vi.stubEnv("AUTH_SECRET", "");
     vi.stubEnv("NEXTAUTH_SECRET", "");
