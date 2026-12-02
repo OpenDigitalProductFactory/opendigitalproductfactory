@@ -1439,12 +1439,28 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
         raise portal_source.PortalRefusal("copy_recovery_refused", "Claude copy recovery staging is not a regular directory")
     needs_restore = not shared.exists() and not shared.is_symlink() and backup.is_dir()
     if needs_restore and not dry_run:
-        # Restoring the old live bytes is rollback, not permission to install.
-        # Do it even if the journal or the next repair is no longer valid.
+        # Restore the previous live bytes even if later validation refuses.
+        # Without a journal, this invocation ends at rollback.
         try:
             os.replace(backup, shared)
         except OSError:
             raise portal_source.PortalRefusal("copy_recovery_refused", "could not restore the live shared copy from its recovery backup") from None
+    recovery_path = toolchain_agent.agent_dir(home) / "claude-copy-recovery.json"
+    device = str(manifest["deviceId"])
+    recovery = _read_claude_copy_recovery(recovery_path, home, origin, device)
+    if needs_restore and recovery is None:
+        result = "preview" if dry_run else "restored"
+        action = "restore-pending" if dry_run else "restored"
+        detail = ("No recovery journal. Apply would restore only the previous shared copy." if dry_run else
+                  "No recovery journal. Restored the previous shared copy only; no new pack or registration was applied.")
+        print(detail)
+        if report_path:
+            write_json(Path(report_path), {"schemaVersion": 1, "result": result, "dryRun": dry_run,
+                                           "source": {"kind": "portal", "origin": origin},
+                                           "clients": [{"client": "shared", "scope": "copy", "action": action}],
+                                           "marketplaceAction": "not-attempted", "recoveryPending": dry_run,
+                                           "detail": detail})
+        return 0
     staged = scratch / "next"
     if staged.is_symlink() or (staged.exists() and not staged.is_dir()):
         raise portal_source.PortalRefusal("copy_recovery_refused", "Claude copy recovery staging is not a regular directory")
@@ -1452,10 +1468,7 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
     version = delivered_version(pack)
     if pack_version(pack) != manifest["packVersion"]:
         raise portal_source.PortalRefusal("copy_version_refused", "the copy-only pack version does not match the signed manifest")
-    recovery_path = toolchain_agent.agent_dir(home) / "claude-copy-recovery.json"
-    device = str(manifest["deviceId"])
-    recovery = _read_claude_copy_recovery(recovery_path, home, origin, device)
-    inspect_backup = dry_run and needs_restore and recovery is not None
+    inspect_backup = dry_run and needs_restore
     observed_shared = backup if inspect_backup else shared
     previous = installed_version(observed_shared)
     if version is None or shared.is_symlink() or previous is None:
