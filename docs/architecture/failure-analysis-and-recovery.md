@@ -61,6 +61,24 @@ The failure-analysis digest still binds the full evidence. The diff is never tri
 
 A change too large to fit on its own fails closed as `review-endpoint-ineligible`. Its summary names the next action and the owner: the author splits the change into smaller pull requests.
 
+**Recover a saved review with AI Ops (BI-65DE89EA).** Read the task and its
+immutable request digest, then call `verify_semantic_review_eligibility` with
+both. It rebuilds the current route for every required reviewer from the
+saved request, including the Workroom boundary and protected-data screening,
+and returns the effective routing requirements and individual endpoint and
+account exclusions. It does not call a reviewer or change provider settings.
+It records scoped runtime health evidence. Only complete eligible routes
+and settled checkpoints produce a passing verification. The original
+requester uses its ID and the same digest with `retry_semantic_review`.
+Admission rechecks the route, the original authority, evidence freshness and
+the task state. An expired request gets at most one bounded successor.
+
+For a public Workroom, anonymous reads of both exact matching commit trees
+can prove the server-read range public when repository visibility metadata
+is unavailable. This does not attest pasted text, private rooms, or the
+additional evidence surrounding the artifact. The normal payload screening
+and any authorized transformation still run before external routing.
+
 Measured on DEV on 2026-11-03, before this fix:
 - An 80,694-character prompt needed 42,051 tokens against the 40,960-token local reviewer, so every review was inconclusive.
 - 12,000 of those characters were the embedded gate log.

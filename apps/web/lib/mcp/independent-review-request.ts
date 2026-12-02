@@ -208,7 +208,10 @@ export async function authorizeCoworkerRequest(
   // projection below does not see (a plan that raised the build's shape), so
   // pendency is the issuer's, never the projection's: ~100 plan rooms were
   // refused "no pending review" on every dispatch until this.
-  const buildStudioIssued = buildStudioRoom
+  // PIR is issued at completion even when Build Studio retains custody of
+  // the delivery room. Keep its requester check above, but re-issue the
+  // packet through completion, not the build's pre-delivery plan gate.
+  const buildStudioIssued = buildStudioRoom && !pirRequest
     ? await (async () => {
       const result = await buildStudioOwedRoutes({ itemId: binding.itemId, capsuleId: binding.workroomRef!.workroomId, authorAgentId: BUILD_STUDIO_ASSISTANT_AGENT_ID });
       return result.routed ? result.routes.map((route) => route.requestCoworker) : [];

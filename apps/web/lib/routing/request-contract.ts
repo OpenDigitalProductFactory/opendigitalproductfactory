@@ -62,6 +62,8 @@ export interface RequestContract {
   allowedProviderConnectionIds?: string[];
   deniedProviderConnectionIds?: string[];
   residencyPolicy?: "local_only" | "approved_cloud" | "any_enabled";
+  /** The screened payload was tokenized: only subscription CLI or local routes may carry it (BI-D95E97B1). */
+  tokenizedProjection?: boolean;
   /** Account-scoped router obligations compiled by provider suitability. */
   openRouterObligations?: import("./provider-suitability/types").OpenRouterPolicyObligations;
 

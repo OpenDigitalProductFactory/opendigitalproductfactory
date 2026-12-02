@@ -1,6 +1,7 @@
 import { mocks, state, result } from "./semantic-review-background.test-fixtures";
 import { describe, expect, it } from "vitest";
 import { executePersistedSemanticReview, reconcileSemanticReviews, retryPersistedSemanticReview } from "./semantic-review-background";
+import { createSemanticReviewRequest } from "./semantic-review-request";
 import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "../routing/inference-error";
 describe("durable semantic review eligibility", () => {
   const eligibility = { sensitivity: "restricted", residencyPolicy: "local_only", excludedCount: 2,
@@ -131,5 +132,34 @@ describe("durable semantic review eligibility", () => {
     await expect(retryPersistedSemanticReview("TR-1", "user-1", true, recovery)).rejects.toThrow("eligibility-remediation-required");
     expect(state.row.status).toBe("input-required");
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("expired eligibility-blocked successors", () => {
+  it.each([true, false])("requires current eligibility before admitting one successor (eligible=%s)", async eligible => {
+    state.row.status = "input-required";
+    state.packet = createSemanticReviewRequest(state.packet.input, state.packet.actor, new Date(Date.now() - 60 * 60_000), eligible ? 1 : 2);
+    const review = (state.row.progressPayload as { semanticReview: Record<string, unknown> }).semanticReview;
+    Object.assign(review, { reason: "review-endpoint-ineligible", deadlineAt: state.packet.deadlineAt, requestDigest: state.packet.digest });
+    Object.assign(state.row.a2aMetadata as object, { attempt: 1, gateKey: state.packet.gateKey });
+    mocks.db.taskArtifact.findUnique.mockResolvedValue({ taskRunId: state.row.id, parts: [{ data: state.packet }] });
+    mocks.db.runtimeVerification.findUnique.mockResolvedValue({ kind: "health", status: "passed", workCapsuleId: "room-1",
+      runtimeTargetId: "runtime-1", command: "verify_semantic_review_eligibility", completedAt: new Date(),
+      result: { semanticReviewRecovery: { taskRunId: "TR-1", requestDigest: state.packet.digest, executionSettled: true,
+        settledNodeIds: [], eligibilityVerified: true, observation: "Verified exact branches." } } });
+    mocks.previewReview.mockResolvedValue([{ agentId: "change-reviewer", selectedEndpoint: eligible ? "current" : null }]);
+    const recovery = { expectedRequestDigest: state.packet.digest, remediationVerificationId: "RV-1" };
+    if (!eligible) {
+      await expect(retryPersistedSemanticReview("TR-1", "user-1", true, recovery)).rejects.toThrow("semantic-review-eligibility-changed");
+      expect(mocks.db.taskRun.create).not.toHaveBeenCalled();
+      expect(mocks.send).not.toHaveBeenCalled();
+      return;
+    }
+    const successor = await retryPersistedSemanticReview("TR-1", "user-1", true, recovery);
+    expect(successor).toMatchObject({ strategy: "bounded-review-successor", predecessorTaskRunId: "TR-1" });
+    await expect(retryPersistedSemanticReview("TR-1", "user-1", true, recovery)).resolves.toMatchObject({
+      newTaskRunId: successor?.newTaskRunId, reused: true });
+    expect(mocks.db.taskRun.create).toHaveBeenCalledTimes(1);
+    expect(mocks.previewReview).toHaveBeenCalledTimes(1);
   });
 });

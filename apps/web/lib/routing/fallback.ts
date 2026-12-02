@@ -44,7 +44,7 @@ import {
 } from "@/lib/inference/provider-reconciliation";
 import {
   assertInferenceDispatchScreen,
-  isEligibleForScreenedDispatch,
+  isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals, PROJECTION_ROUTE_REFUSAL,
   requiresInferenceDispatchScreen,
 } from "./inference-dispatch-guard";
 import {
@@ -330,6 +330,7 @@ export async function callWithFallbackChain(
       continue;
     }
 
+    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
     const releaseAccount = reserveProviderAccount(entry);
     try {
       // A retry or fallback can happen well after routing. Re-screen the actual
@@ -356,7 +357,7 @@ export async function callWithFallbackChain(
           : !entry.providerConnectionId || entry.providerConnectionId === `provider-default-${entry.providerId}`)
           ? previousResponseId : undefined,
         mcpSession,
-        { traceId, agentId, agentMessageId, buildId, threadId },
+        { traceId, agentId, agentMessageId, buildId, threadId, projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
       ));
 
       // EP-INF-004: Record successful request for rate tracking
@@ -764,7 +765,7 @@ export async function callWithFallbackChain(
   if (changedAccounts.length > 0) throw changedAccounts.at(-1)!;
 
   if (capacityDeferrals.length === chain.length) throw capacityDeferrals.at(-1)!;
-  if (allowanceRefusals.length === chain.length) throw allowanceRefusals.at(-1)!;
+  if (allowanceRefusals.length === chain.length) throw allowanceRefusals.at(-1)!; throwIfOnlyProjectionRefusals(decision, attempts, chain.length);
 
   if (reconciledProviders.size > 0) {
     throw new ProviderReconciliationRequiredError(reconciledProviders, attempts);

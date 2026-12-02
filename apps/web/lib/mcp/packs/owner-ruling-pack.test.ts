@@ -45,7 +45,7 @@ describe("record_owner_ruling is always put to a person", () => {
 });
 
 describe("record_owner_ruling handler", () => {
-  it("records a business review as the owner's answer, never as a standing stance", async () => {
+  it("keeps a one-off business ruling out of the standing corpus", async () => {
     findUnique.mockResolvedValue({ buildId: null, outcomeType: "escalate", escalationRoute: "human" });
     captureOrg.mockResolvedValue({ ok: true, status: "captured", resolvedCount: 1 });
     const result = await run({ interactionId: " DI-AB432BFF8956 ", answer: RULING });
@@ -54,6 +54,20 @@ describe("record_owner_ruling handler", () => {
     });
     expect(captureBuild).not.toHaveBeenCalled();
     expect(result).toMatchObject({ success: true, data: { status: "captured", resolvedCount: 1 } });
+  });
+
+  it("carries explicitly approved standing intent to the same publisher as the portal", async () => {
+    findUnique.mockResolvedValue({ buildId: null, outcomeType: "escalate", escalationRoute: "human" });
+    const standingSlug = "stances/ruling-di-test";
+    captureOrg.mockResolvedValue({ ok: true, status: "captured", resolvedCount: 1, standingSlug, standingPromoted: true });
+
+    const result = await run({ interactionId: "DI-TEST", answer: RULING, makeStanding: true });
+
+    expect(tool.inputSchema.properties).toHaveProperty("makeStanding");
+    expect(captureOrg).toHaveBeenCalledWith("owner-1", {
+      interactionId: "DI-TEST", answer: RULING, rationale: null, makeStanding: true, chosenOptionId: null,
+    });
+    expect(result).toMatchObject({ success: true, data: { standingSlug, standingPromoted: true } });
   });
 
   it("records a build review with the outcome the gate escalated it under", async () => {

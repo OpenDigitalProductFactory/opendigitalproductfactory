@@ -28,6 +28,10 @@ The surface contract `decision-governance.open-reviews` declares no act tool, wi
 - **New tool `record_owner_ruling`** (pack `owner-ruling`), declared `executionMode: "proposal"`.
   - The escalation gate's first branch (`declared-proposal`) always sends a proposal to a person, whatever the coworker's trust tier or transport. The owner confirms it with one action.
   - Inputs: `interactionId`, `answer` (the owner's words), optional `rationale`, optional `chosenOptionId`.
+  - A business proposal may also include `makeStanding: true` when the owner means the
+    ruling to apply to equivalent future decisions. The same human confirmation covers
+    the standing intent. The shared writer publishes and indexes it through the
+    portal's existing WWWD stance path. A one-off answer does not publish a stance.
 - **Attribution.** The ruling is recorded as the human the chat belongs to (`resolverUserId` = the executing user), never as the agent.
 - **One write path.** The bodies of both server actions move into a server-only module, `lib/decision/owner-ruling-capture.ts`, as functions that take the user explicitly.
   - The actions keep their own capability check and call the core.
@@ -37,7 +41,8 @@ The surface contract `decision-governance.open-reviews` declares no act tool, wi
 
 ## Not in scope
 
-- Making the ruling a standing stance. The owner keeps that option in the portal.
+- Giving the coworker authority to record or publish a ruling without approval.
+- Using corpus retrieval as authorization to perform a governed action.
 - Changing `record_decision_outcome`.
 
 ## Verification
@@ -45,3 +50,7 @@ The surface contract `decision-governance.open-reviews` declares no act tool, wi
 - Unit: the core records a business review and its cluster, and records a build review as the build owner. It refuses a gate-resolved review, an already-answered review and an option that was not offered.
 - Unit: the tool is declared a proposal, so the gate sends it to a person.
 - Live: the COO proposes the four rulings. Once the owner confirms, each review's `humanOutcome` names the owner.
+
+- For a standing business ruling, probe lexical and vector retrieval after both
+  capture paths. `wiki_query` returns the current published ruling's answer
+  separately from the preview, under the same organization corpus grant.

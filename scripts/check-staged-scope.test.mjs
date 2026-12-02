@@ -42,7 +42,7 @@ test("a path claim covers its subtree but not a sibling with the same prefix", (
 });
 
 test("derived artifacts the hook itself stages are always allowed", () => {
-  // Explicit examples rather than a sweep of ALWAYS_ALLOWED: asserting over the
+  // Explicit examples rather than a sweep of the registry: asserting over the
   // exported collection would make this a live-registry conformance test
   // (guard-conformance-marks), and the behaviour worth pinning is that a
   // regenerated artifact survives the guard, not that a constant has N entries.
@@ -55,6 +55,29 @@ test("derived artifacts the hook itself stages are always allowed", () => {
     scopePaths: ["apps/web/lib/observability"],
   });
   assert.deepEqual(out.violations, [], "refusing these would refuse the pre-commit hook's own work");
+});
+
+test("enforcing staged scope allows generated architecture counts with only the source claimed", () => {
+  const migration = "packages/db/prisma/migrations/20261201000000_fixture/migration.sql";
+  const out = classifyStagedScope({
+    stagedPaths: [migration, "docs/architecture/architecture-counts.generated.md"],
+    scopePaths: [migration],
+  });
+  assert.equal(out.active, true);
+  assert.equal(formatReport(out, { enforcing: true }).exitCode, 0, JSON.stringify(out.violations));
+});
+
+test("unclaimed source and outputs without exact freshness stay outside staged scope", () => {
+  const paths = [
+    "scripts/gen-architecture-counts.mjs",
+    "apps/web/lib/docs/unregistered.generated.json",
+    "docs/architecture/agent-client-capability-parity.md",
+    "docs/business-types/unregistered.html",
+    "sbom/baseline.json",
+  ];
+  const out = classifyStagedScope({ stagedPaths: paths, scopePaths: ["packages/db/prisma/migrations"] });
+  assert.deepEqual(out.violations, paths);
+  assert.equal(formatReport(out, { enforcing: true }).exitCode, 1);
 });
 
 test("no claimed scope reports INACTIVE and never a pass", () => {

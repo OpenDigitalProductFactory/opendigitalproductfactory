@@ -142,12 +142,14 @@ test("stale EXEMPT / DEFERRED rows for deleted files fail", () => {
   assert.match(failures.join("\n"), /also-gone-baseline\.txt: DEFERRED entry is stale/);
 });
 
-test("the LIVE repo passes the guard (the conversion actually happened)", () => {
+test("the live repo has structurally valid budget records and rosters", () => {
   const scriptsDir = dirname(fileURLToPath(import.meta.url));
   const repoRoot = join(scriptsDir, "..");
   const discovered = discoverBaselineFiles(readdirSync(scriptsDir));
   const { failures } = checkBaselineBudgets({
     discovered,
+    // This test checks structure. The CLI in the guard loop enforces expiry against real UTC time.
+    today: "0000-01-01",
     readFile: (rel) => (existsSync(join(repoRoot, rel)) ? readFileSync(join(repoRoot, rel), "utf8") : null),
   });
   assert.deepEqual(failures, []);

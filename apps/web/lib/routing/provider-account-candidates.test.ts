@@ -94,6 +94,14 @@ describe("account manifest expansion", () => {
   it("excludes disabled and foreign accounts and preserves an intentional default disable", () => {
     expect(expandProviderAccountCandidates(endpoint, [account({ status: "disabled" }), account({ providerId: "openai" }), account({ connectionId: "provider-default-anthropic", status: "disabled" })], true, {})).toEqual([]);
   });
+  it("explains disabled and unconfigured accounts without admitting them in a diagnostic route", () => {
+    const excluded = expandProviderAccountCandidates(endpoint, [
+      account({ status: "disabled" }), account({ connectionId: "provider-default-anthropic" }),
+    ], false, {}, true);
+    expect(excluded).toHaveLength(2);
+    expect(excluded.map(candidate => [candidate.providerConnectionId, getExclusionReasonV2(candidate, contract)]))
+      .toEqual([["provider-default-anthropic", "Provider account is unconfigured"], ["business", "Provider account status is 'disabled'"]]);
+  });
   it("keeps unsupported CLI isolation and expired evidence explicitly excluded", () => {
     expect(expandProviderAccountCandidates(endpoint, [account({ executionChannel: "subscription-cli" })], false, {})[0]!.eligibilityExclusionReason).toContain("isolation");
     expect(expandProviderAccountCandidates(endpoint, [account({ evidenceStatus: "expired" })], false, {})[0]!.eligibilityExclusionReason).toContain("expired");

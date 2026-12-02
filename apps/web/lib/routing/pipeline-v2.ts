@@ -55,6 +55,7 @@ import {
 } from "./execution-plan";
 import { buildRoutingConfidence } from "./route-confidence";
 import { accountCandidateExclusion, accountRuntimeKey, accountTraceProjector, bindProviderAccountExecution } from "./provider-account-candidates";
+import { tokenizedProjectionRouteExclusion } from "./tokenized-projection-route";
 import { compareAccountAllocation } from "./provider-account-allocation";
 
 // ── Stage 3: Hard filter (V2 — contract-based) ──────────────────────────────
@@ -112,6 +113,10 @@ export function getExclusionReasonV2(
   if (providerConstraintReason) return providerConstraintReason;
   const accountConstraintReason = accountCandidateExclusion(ep, contract);
   if (accountConstraintReason) return accountConstraintReason;
+  if (contract.tokenizedProjection) {
+    const projectionReason = tokenizedProjectionRouteExclusion(ep);
+    if (projectionReason) return projectionReason;
+  }
 
   // Account/transport compatibility is a hard platform fact, not a score.
   // Preserve the endpoint in the excluded trace so runtime-health previews
