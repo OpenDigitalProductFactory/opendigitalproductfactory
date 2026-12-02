@@ -83,6 +83,24 @@ describe("loadCloseAuthorisationView", () => {
     expect(view.lastRun?.closed).toBe(1);
   });
 
+  it("shows the exact persisted item IDs and authorizing decision on governed readback", async () => {
+    const { fake } = db({
+      config: {
+        ...GRANT,
+        scope: "close-allowlisted-items",
+        allowedItemIds: ["BI-A0000001", "BI-A0000002"],
+        authorizingDecisionId: "DI-A00000000001",
+      },
+    });
+
+    const view = await loadCloseAuthorisationView(fake);
+    expect(view.grant).toMatchObject({
+      allowedItemIds: ["BI-A0000001", "BI-A0000002"],
+      authorizingDecisionId: "DI-A00000000001",
+    });
+    expect(view.state).toBe("on");
+  });
+
   it("keeps the grant and shows the revocation after a revoke", async () => {
     const { fake } = db({
       config: { ...GRANT, enabled: false, revokedByUserId: "user-two", revokedAt: "2026-10-03T09:00:00.000Z", revokeReason: "Pausing to review." },

@@ -84,6 +84,37 @@ describe("runAcceptanceSweep — closing under the operator pre-authorisation", 
     expect(summary.headline).toContain("1 closed under operator pre-authorisation");
   });
 
+  it("leaves a gate-allowed out-of-scope item open in a mixed sweep", async () => {
+    const outside = item("a0000010");
+    const inside = item("a0000001");
+    const blocked = item("a0000002");
+    const statuses = new Map([outside, inside, blocked].map(({ itemId }) => [itemId, "awaiting-acceptance"]));
+    const scoped = {
+      ...ENABLED,
+      scope: "close-allowlisted-items" as const,
+      allowedItemIds: [inside.itemId, blocked.itemId],
+      authorizingDecisionId: "DI-A00000000001",
+      limit: 2,
+    };
+    const close = vi.fn(async (entry: AcceptanceSweepPageItem) => {
+      statuses.set(entry.itemId, "done");
+      return { outcome: "closed" as const, authorityDecisionId: "DI-B00000000001" };
+    });
+    const p = ports(
+      { [outside.id]: evaluation("allowed"), [inside.id]: evaluation("allowed"), [blocked.id]: evaluation("denied") },
+      { resolveCloseAuthorisation: async () => scoped, close },
+    );
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    expect(statuses.get(inside.itemId)).toBe("done");
+    expect(statuses.get(outside.itemId)).toBe("awaiting-acceptance");
+    expect(statuses.get(blocked.itemId)).toBe("awaiting-acceptance");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(summary.closing).toMatchObject({ attempted: 1, closed: [inside.itemId] });
+    expect(summary.closing.refused).toContainEqual(expect.objectContaining({ itemId: outside.itemId }));
+  });
+
   it("never closes input-required, denied (blocked) or signal-unavailable items", async () => {
     const signalUnavailable = evaluation("input-required", false, {
       unmet: [{

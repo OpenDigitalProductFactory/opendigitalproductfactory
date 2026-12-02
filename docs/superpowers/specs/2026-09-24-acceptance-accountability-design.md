@@ -229,6 +229,33 @@ recognition may therefore read `input-required` on the sweep and not be closed;
 whether the live count falls (AC-5) is to be measured on the install after
 enabling, not assumed.
 
+### 3.6.1 Bounded close grants (proposed, BI-F9A4CB56)
+
+A bounded grant uses the existing `acceptance-sweep.close-authorisation` record,
+with the distinct scope `close-allowlisted-items`. It stores a nonempty set of
+exact canonical backlog IDs (`allowedItemIds`) and the authorizing decision ID
+(`authorizingDecisionId`). Neither field is editable on a grant. Replacing the
+set requires a new grant, and revocation preserves both fields for readback.
+An absent or invalid field disables bounded closing. A reader that does not
+recognize the bounded scope must refuse it, never treat it as
+`close-when-gate-allows`.
+
+The governed grant path verifies that the cited decision authorizes this action
+and exact set for the current installation and actor. A caller-supplied ID or
+the text of a ruling does not itself grant authority (BI-27701D0B). Required
+operator and coworker authority, revocation checks, the per-run limit, and the
+transactional completion gate in §3.6 still apply. The sweep refuses a
+gate-allowed candidate outside the set before spending a closure attempt. The
+close adapter also refuses an out-of-scope ID before calling the governed
+transition, and cites the authorizing decision separately from the item's
+completion decision when it does call the transition.
+
+The existing capability-gated Admin readback shows the persisted exact set and
+decision ID, including on a revoked grant. A scope failure leaves the candidate
+open and appears in the sweep's refusal summary. The legacy scope remains
+distinct and cannot be used to apply a bounded decision. This design neither
+activates a grant nor changes the status of any item.
+
 ## 4. Research and benchmarking
 
 | System | Mechanism | DPF adopts | DPF rejects |
