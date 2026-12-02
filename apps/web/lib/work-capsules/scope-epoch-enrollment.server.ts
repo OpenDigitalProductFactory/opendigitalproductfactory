@@ -1,8 +1,9 @@
 // Shared by the portal and packaged Node commands; Node APIs enforce its runtime boundary.
 import { createHash, randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { prisma } from "@dpf/db";
+import { isPrismaConnectionPinned, prisma } from "@dpf/db";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { isRecord } from "@/lib/shared/coerce";
 import { runProcessWithBudget } from "@/lib/shared/run-process-with-budget";
@@ -21,6 +22,8 @@ export type ScopeEpochEnrollmentPorts = {
   attachRetirement: typeof attachMaintenanceEpochEvidence;
   readRun: (runId: string) => Promise<Run | null>;
   now: () => Date;
+  /** BI-729A1469: the executing process environment, read only to route a leased preview. */
+  env?: Record<string, string | undefined>;
 };
 export type ScopeEpochEnrollmentProof = { assertCurrent(tx: CapsuleDb): Promise<void> };
 const prepared = new WeakMap<object, ScopeEpochEnrollmentProof>();
@@ -47,6 +50,8 @@ const recovery = {
   "canonical-transition-active": "Wait for the governed transition to finish, then retry the claim.",
   "process-proof-unproven": "Retry the claim to prepare a fresh process-bound proof.",
   "transaction-admission-unavailable": "Report the unavailable transaction admission to the installation operator.",
+  "preview-lease-unproven": "Restart the Contributor preview through its governed lease runtime so it carries its lease, exact source and development class.",
+  "preview-database-unproven": "Point the leased preview at its disposable dev-postgres database; a preview never enrolls scope on another database.",
 } as const;
 type ProbeStep = "read-process-cgroup" | "read-process-mounts" | "identify-container" | "inspect-portal" | "parse-portal-inspect"
   | "read-image-version" | "read-source-content-hash" | "read-writer-contract" | "read-writer-source"
@@ -97,6 +102,7 @@ async function probe<T>(step: ProbeStep, run: () => T | Promise<T>): Promise<T> 
 }
 const record = (value: unknown) => isRecord(value) ? value : null;
 const brands = new WeakSet<object>();
+const previewDatabase = { hostname: "dev-postgres", port: 5432, database: "dpf" } as const;
 const currentInspect = '{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},"hostname":{{json .Config.Hostname}},"labels":{{json .Config.Labels}}}';
 
 /** Full kernel-provided container identity, never an arbitrary hostname prefix. */
@@ -110,7 +116,7 @@ export function currentScopeWriterContainerId(cgroup: string, mounts: string): s
 
 function defaults(): ScopeEpochEnrollmentPorts {
   const deadline = Date.now() + 60_000;
-  return { readFile, now: () => new Date(), attachRetirement: attachMaintenanceEpochEvidence,
+  return { readFile, now: () => new Date(), attachRetirement: attachMaintenanceEpochEvidence, env: process.env,
     readRun: runId => prisma.selfUpgradeRun.findUnique({ where: { runId }, select: {
       runId: true, status: true, targetSha: true, deployedSha: true, startedAt: true, completionEvidence: true } }),
     runDocker: async args => {
@@ -127,6 +133,9 @@ function defaults(): ScopeEpochEnrollmentPorts {
 /** Canonical identity/cohort qualification happens outside the scope transaction.
  * Its byte proof is independent of semantic, authority and retirement evidence. */
 export async function assertScopeEpochEnrollmentReady(ports: ScopeEpochEnrollmentPorts = defaults()): Promise<ScopeEpochEnrollmentProof> {
+  if (ports.env?.DPF_PREVIEW_LEASE_ID !== undefined && isPrismaConnectionPinned(previewDatabase)) {
+    return assertLeasedPreviewEnrollmentReady(ports);
+  }
   const docker = async (args: string[]) => {
     const result = await ports.runDocker(args);
     if (result.exitCode !== 0) refuse("docker-observation-unavailable");
@@ -185,18 +194,68 @@ export async function assertScopeEpochEnrollmentReady(ports: ScopeEpochEnrollmen
       || retired.after.portal.id !== containerId || canonicalJson(retired.after) !== canonicalJson(cohort.environments)
       || retired.retiredContainerIds.some((id: string) => cohort.inventory.includes(id))
       || canonicalJson(await inspect()) !== canonicalJson(current)) refuse("current-cohort-unproven");
-    const pid = process.pid, processHostname = hostname();
-    const proof: ScopeEpochEnrollmentProof = { async assertCurrent(tx) {
-      if (!brands.has(proof) || pid !== process.pid || processHostname !== hostname()) refuse("process-proof-unproven");
-      await lockScopeEpochEnrollmentAdmission(tx);
-    } };
-    Object.freeze(proof); brands.add(proof);
-    return proof;
+    return processBoundProof();
   } catch (error) {
     return refuseProbe("assemble-enrollment-proof", error);
   }
 }
 
+function processBoundProof(previewAddresses?: ReadonlySet<string>): ScopeEpochEnrollmentProof {
+  const pid = process.pid, processHostname = hostname();
+  const proof: ScopeEpochEnrollmentProof = { async assertCurrent(tx) {
+    if (!brands.has(proof) || pid !== process.pid || processHostname !== hostname()) refuse("process-proof-unproven");
+    if (previewAddresses) await assertPreviewTransactionDatabase(tx, previewAddresses);
+    await lockScopeEpochEnrollmentAdmission(tx);
+  } };
+  Object.freeze(proof); brands.add(proof);
+  return proof;
+}
+
+/** BI-729A1469: the leased Contributor preview (`dev-portal`) never holds the
+ * canonical portal's Docker access, packaged image or self-upgrade retirement.
+ * Its writes land only in its disposable `dev-postgres` database. The host
+ * lease runtime (scripts/lib/dev-preview-runtime.mjs) already fences the rest:
+ * it admits the lease for the owning session, launches only an exact clean
+ * leased commit, checks the actual container's lease, source and development
+ * class, re-verifies the source on every lease heartbeat, and stops the
+ * preview when the lease or source is lost. This path proves what the preview
+ * itself can: that declared lease, source and class, the container boundary
+ * and the disposable database; then it keeps the canonical admission locks.
+ * It is entered only for a declared lease AND the singleton's captured
+ * preview pin, and never relaxes the canonical `portal` qualification. */
+async function assertLeasedPreviewEnrollmentReady(ports: ScopeEpochEnrollmentPorts): Promise<ScopeEpochEnrollmentProof> {
+  const env = ports.env ?? {};
+  if (!/^NPEL-[A-F0-9]{10}$/.test(env.DPF_PREVIEW_LEASE_ID ?? "") || !/^[a-f0-9]{40}$/.test(env.DPF_PREVIEW_SOURCE_SHA ?? "")
+    || env.DPF_ENVIRONMENT_CLASS !== "development" || env.DPF_ENVIRONMENT !== "dev") refuse("preview-lease-unproven");
+  try {
+    const read = (step: ProbeStep, file: string) => probe(step, () => ports.readFile(file));
+    const [cgroup, mounts] = await Promise.all([
+      read("read-process-cgroup", "/proc/self/cgroup"), read("read-process-mounts", "/proc/self/mountinfo"),
+    ]);
+    // One kernel container ID proves container membership, not Compose service
+    // identity. The host lease runtime verifies the latter. This process has
+    // no Docker socket, so using that ID here would not identify the database.
+    await probe("identify-container", () => currentScopeWriterContainerId(cgroup.toString(), mounts.toString()));
+    const addresses = await lookup(previewDatabase.hostname, { all: true }).catch(() => refuse("preview-database-unproven"));
+    if (addresses.length === 0) refuse("preview-database-unproven");
+    return processBoundProof(new Set(addresses.map(({ address }) => address)));
+  } catch (error) {
+    return refuseProbe("assemble-enrollment-proof", error);
+  }
+}
+
+/** Verify the endpoint of the transaction that will write, not a second connection. */
+async function assertPreviewTransactionDatabase(tx: CapsuleDb, addresses: ReadonlySet<string>): Promise<void> {
+  if (!tx.$queryRaw) refuse("preview-database-unproven");
+  const rows = await tx.$queryRaw`SELECT host(inet_server_addr()) AS "serverAddress",
+    inet_server_port() AS "serverPort", current_database()::text AS "databaseName"`
+    .catch(() => refuse("preview-database-unproven"));
+  const endpoint = Array.isArray(rows) && rows.length === 1 ? record(rows[0]) : null;
+  if (typeof endpoint?.serverAddress !== "string" || !addresses.has(endpoint.serverAddress)
+    || endpoint.serverPort !== previewDatabase.port || endpoint.databaseName !== previewDatabase.database) {
+    refuse("preview-database-unproven");
+  }
+}
 
 /** Existing durable admission protocol, reused by the qualified scope writer. */
 export async function lockScopeEpochEnrollmentAdmission(tx: CapsuleDb): Promise<void> {
