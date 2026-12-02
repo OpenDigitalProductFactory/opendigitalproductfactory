@@ -68,6 +68,7 @@ test("scope exemption recognizes concrete checked outputs, not directories or ou
   // This output is also an input to other generators, but is not hand-owned.
   assert.equal(isScopeExemptDerivedPath("apps/web/lib/ea/route-manifest.json"), true);
   assert.equal(isScopeExemptDerivedPath("apps/web/lib/docs"), false);
+  assert.equal(isScopeExemptDerivedPath("docs/business-types/*.html"), false);
   assert.equal(isScopeExemptDerivedPath("docs/business-types/not-a-registered-output.html"), false);
   assert.equal(isScopeExemptDerivedPath("docs/user-guide/assets/diagrams/sample.svg"), false);
   assert.equal(isScopeExemptDerivedPath("docs/architecture/agent-client-capability-parity.md"), false);

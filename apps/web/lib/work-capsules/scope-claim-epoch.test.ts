@@ -228,6 +228,31 @@ describe("prospective scope epochs belong to the committed acquisition", () => {
       expect(db.workroom.update).not.toHaveBeenCalled();
     });
 
+    it("refuses a mixed request when the non-derived path overlaps a held directory", async () => {
+      const held = "docs/architecture";
+      db.workroom.findMany.mockResolvedValue([
+        otherCapsule({
+          scopeClaims: [{ kind: "path", value: held, intent: "edit",
+            recordedAt: now.toISOString(), recordedByPrincipalId: "PRN-2" }],
+        }),
+      ]);
+      db.workroom.findUnique.mockResolvedValue({
+        id: "row-1", capsuleId: "WC-MINE001", status: "working", archivedAt: null, scopeClaims: [],
+      });
+
+      await expect(claimWorkCapsuleScope({
+        db: capsuleDb(), capsuleId: "WC-MINE001", actor, now,
+        claims: [
+          { kind: "path", value: "docs/architecture/architecture-counts.generated.md", intent: "read" },
+          { kind: "path", value: "docs/architecture/orientation.md", intent: "edit" },
+        ],
+      })).rejects.toMatchObject({
+        name: "ScopeOverlapError",
+        conflicts: [{ capsuleId: "WC-OTHER01", value: held, incomingIntent: "edit" }],
+      });
+      expect(db.workroom.update).not.toHaveBeenCalled();
+    });
+
     it("refuses scope claims on an abandoned capsule (BI-95E37EA1)", async () => {
       db.workroom.findUnique.mockResolvedValueOnce({
         id: "row-stale",

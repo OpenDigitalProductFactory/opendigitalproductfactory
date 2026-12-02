@@ -81,6 +81,8 @@ COPY scripts/lib/hooks-dir.mjs ./scripts/lib/
 COPY scripts/capability-service-catalog.generated.json ./scripts/
 COPY scripts/lib/capability-service-projection.mjs ./scripts/lib/
 COPY scripts/lib/capability-state-hash.mjs ./scripts/lib/
+# The Workroom scope store uses the same derived-output registry as pre-commit.
+COPY scripts/lib/derived-artifacts-registry.mjs ./scripts/lib/
 COPY scripts/lib/transition-signing.mjs ./scripts/lib/
 COPY scripts/lib/maintenance-epoch-receipt.mjs ./scripts/lib/
 COPY scripts/lib/canonical-json.mjs ./scripts/lib/
