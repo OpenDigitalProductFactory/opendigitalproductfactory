@@ -1267,7 +1267,7 @@ def _record_matches_delivery(entry: dict[str, Any], version: Optional[str], dige
         return False
 
 
-def _replace_shared_copy_only(pack: Path, shared: Path, version: str, manifest: Mapping[str, Any]) -> None:
+def _replace_shared_copy_only(pack: Path, shared: Path, version: str, manifest: Mapping[str, Any], scratch: Path) -> None:
     import time
     import toolchain_convergence as convergence
     from installed_copy_freshness import _PER_INSTALL_DIRS, delivered_digest
@@ -1275,8 +1275,12 @@ def _replace_shared_copy_only(pack: Path, shared: Path, version: str, manifest: 
     # Stage and verify before replacing the shared copy. Per-install connector
     # descriptors are excluded from the signed delivered digest; preserve their
     # presence and bytes for all clients, including Claude's stored sign-in binding.
-    scratch = Path(tempfile.mkdtemp(prefix=".dpf-copy-only-", dir=shared.parent))
     staged, previous = scratch / "next", scratch / "previous"
+    # On retry the live path has already been restored or verified. Discard
+    # only abandoned staging from this same, fixed transaction directory.
+    for path in (staged, previous):
+        if path.exists():
+            shutil.rmtree(path)
     promoted = False
     try:
         copy_skill_pack(pack, staged, dry_run=False)
@@ -1315,9 +1319,13 @@ def _replace_shared_copy_only(pack: Path, shared: Path, version: str, manifest: 
             raise
         promoted = True
     finally:
-        # If restoration itself fails, retain the previous bytes for recovery.
+        # If restoration itself fails, retain both sides of the rename. The
+        # transaction directory also holds the registration proof, so do not
+        # remove it until the whole apply succeeds.
         if promoted or not previous.exists():
-            shutil.rmtree(scratch)
+            for path in (staged, previous):
+                if path.exists():
+                    shutil.rmtree(path)
 
 
 def _claude_copy_target(entry: dict[str, Any], home: Path) -> tuple[str, Path]:
@@ -1368,7 +1376,10 @@ def _claude_copy_records(home: Path) -> dict[tuple[str, Path], list[dict[str, An
     return records
 
 
-def _read_claude_copy_recovery(path: Path, home: Path, origin: str, device: str) -> Optional[list[tuple[str, Path]]]:
+def _read_claude_copy_recovery(
+    path: Path, home: Path, origin: str, device: str, *, proof: bool = False,
+) -> Optional[dict[tuple[str, Path], dict[str, Any]]]:
+    from installed_copy_freshness import _version_key
     from portal_source import PortalRefusal
 
     try:
@@ -1378,9 +1389,15 @@ def _read_claude_copy_recovery(path: Path, home: Path, origin: str, device: str)
         if not (data.get("schemaVersion") == 1 and data.get("origin") == origin and data.get("deviceId") == device
                 and isinstance(data.get("targets"), list)):
             raise ValueError("recovery record does not match the pinned installation")
-        targets = [_claude_copy_target(entry, home) for entry in data["targets"]]
-        if len(set(targets)) != len(targets) or sum(scope == "local" for scope, _ in targets) > 1:
+        targets = {_claude_copy_target(entry, home): entry for entry in data["targets"]}
+        if len(targets) != len(data["targets"]) or sum(scope == "local" for scope, _ in targets) > 1:
             raise ValueError("duplicate recovery targets")
+        if proof:
+            for entry in targets.values():
+                cache, version = entry.get("installPath"), entry.get("version")
+                if (not isinstance(cache, str) or "\0" in cache or not Path(cache).is_absolute()
+                        or not isinstance(version, str) or _version_key(version.split("+", 1)[0]) is None):
+                    raise ValueError("missing original registration fields")
         return targets
     except FileNotFoundError:
         return None
@@ -1416,16 +1433,29 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
     if pack_version(pack) != manifest["packVersion"]:
         raise portal_source.PortalRefusal("copy_version_refused", "the copy-only pack version does not match the signed manifest")
     shared = shared_managed_plugin_path(home)
-    previous = installed_version(shared)
+    recovery_path = toolchain_agent.agent_dir(home) / "claude-copy-recovery.json"
+    device = str(manifest["deviceId"])
+    recovery = _read_claude_copy_recovery(recovery_path, home, origin, device)
+    # A fixed directory on the same file system locates both rename operands
+    # after a process dies. The journal cannot supply a filesystem path.
+    scratch = shared.parent / ".dpf-claude-copy-recovery"
+    backup = scratch / "previous"
+    proof_path = scratch / "observed-registrations.json"
+    if any(path.is_symlink() or (path.exists() and not path.is_dir())
+           for path in (scratch, backup, scratch / "next")):
+        raise portal_source.PortalRefusal("copy_recovery_refused", "Claude copy recovery staging is not a regular directory")
+    restore_shared = recovery is not None and not shared.exists() and backup.is_dir()
+    observed_shared = backup if restore_shared else shared
+    previous = installed_version(observed_shared)
     if version is None or shared.is_symlink() or previous is None:
         raise portal_source.PortalRefusal("not_bootstrapped", "copy-only repair requires an existing shared DPF plugin copy")
     target_base = _version_key(version.split("+", 1)[0])
     previous_base = _version_key(previous.split("+", 1)[0])
     if target_base is None or previous_base is None or previous_base > target_base:
         raise portal_source.PortalRefusal("copy_version_refused", "copy-only repair does not downgrade a newer or unknown shared copy")
-    previous_digest = delivered_digest(shared)
+    previous_digest = delivered_digest(observed_shared)
     shared_stale = previous != version or previous_digest != digest
-    if shared_stale and toolchain_agent.checkout_precedence(home, manifest, toolchain_agent._git_is_ancestor):
+    if shared_stale and not restore_shared and toolchain_agent.checkout_precedence(home, manifest, toolchain_agent._git_is_ancestor):
         raise portal_source.PortalRefusal("copy_version_refused", "the checkout-delivered shared copy keeps precedence")
     marketplace = claude_marketplace_path(home)
     if marketplace.is_symlink():
@@ -1436,18 +1466,24 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
     if len(dpf) != 1 or dpf[0].get("source") != f"./plugins/{PLUGIN_NAME}":
         raise portal_source.PortalRefusal("copy_registration_refused", "copy-only repair requires the existing managed Claude marketplace entry")
     catalog_stale = dpf[0].get("version") != version
-    recovery_path = toolchain_agent.agent_dir(home) / "claude-copy-recovery.json"
-    device = str(manifest["deviceId"])
-    recovery = _read_claude_copy_recovery(recovery_path, home, origin, device)
     records = _claude_copy_records(home)
+    # A sidecar alone does not establish that an absent target was once
+    # registered. Use the separately captured live Claude rows, never derive
+    # proof from the journal, and prefer present authoritative records.
+    snapshot = _read_claude_copy_recovery(proof_path, home, origin, device, proof=True) if recovery is not None else None
+    if restore_shared and snapshot is None:
+        raise portal_source.PortalRefusal("copy_recovery_refused", "the shared copy backup has no transaction snapshot")
+    observed = snapshot or {}
+    if any(key not in records and key not in observed for key in (recovery or {})):
+        raise portal_source.PortalRefusal("copy_recovery_refused", "a missing Claude target has no prior registration proof")
     stale: list[tuple[str, Path]] = []
-    for key in dict.fromkeys([*(recovery or []), *records]):
+    for key in dict.fromkeys([*(recovery or {}), *observed, *records]):
         entries = records.get(key, [])
         if entries and all(_record_matches_delivery(entry, version, lambda: digest) for entry in entries):
             continue
         versions = [_version_key(entry["version"].split("+", 1)[0]) for entry in entries]
         if any(have is not None and have > target_base for have in versions):
-            if recovery is not None and key in recovery:
+            if recovery is not None and (key in recovery or key in observed):
                 raise portal_source.PortalRefusal("copy_version_refused", "a pending Claude registration is now newer than the signed pack")
             continue
         # Claude's local update does not prove which of several local
@@ -1460,7 +1496,7 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
     clients = []
     recovery_pending = recovery is not None
     catalog_action = "current" if not catalog_stale else "preview" if dry_run else "pending"
-    if shared_stale:
+    if shared_stale or restore_shared:
         clients.append({"client": "shared", "scope": "copy", "action": "preview" if dry_run else "pending"})
     for scope, cwd in stale:
         clients.append({"client": "claude-code", "scope": scope if scope == "user" else f"{scope}:{cwd}",
@@ -1473,15 +1509,33 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
             # Establish the approved market source before any mutation.
             reason = ("Claude CLI unavailable for existing stale records" if stale and not claude else
                       claude_marketplace_mismatch(home, claude) if claude else None)
-            if reason is None and (shared_stale or catalog_stale or stale):
+            if reason is None and (shared_stale or restore_shared or catalog_stale or stale):
                 # The native client can unregister a project before a failed
                 # install. Persist the already-admitted targets before touching
                 # any copy so that later runs can recover even a missing record.
-                write_json(recovery_path, {"schemaVersion": 1, "origin": origin, "deviceId": device,
-                                           "targets": [{"scope": scope, "projectPath": str(cwd)} for scope, cwd in stale]})
+                if proof_path.is_symlink():
+                    raise portal_source.PortalRefusal("copy_recovery_refused", "Claude registration proof is symlinked")
+                scratch.mkdir(mode=0o700, exist_ok=True)
+                identity = {"schemaVersion": 1, "origin": origin, "deviceId": device}
+                proof = dict(observed)
+                for key in stale:
+                    if key in records:
+                        entry = records[key][0]
+                        proof[key] = {"scope": key[0], "projectPath": str(key[1]),
+                                      "installPath": entry["installPath"], "version": entry["version"]}
+                toolchain_agent._write_json_atomic(proof_path, {**identity, "targets": list(proof.values())})
+                toolchain_agent._write_json_atomic(recovery_path, {**identity, "targets": [
+                    {"scope": scope, "projectPath": str(cwd)} for scope, cwd in stale
+                ]})
                 recovery_pending = True
+            if reason is None and restore_shared:
+                os.replace(backup, shared)
+                touched = True
+                clients[0]["action"] = "restored"
+                if shared_stale and toolchain_agent.checkout_precedence(home, manifest, toolchain_agent._git_is_ancestor):
+                    raise portal_source.PortalRefusal("copy_version_refused", "the restored checkout-delivered shared copy keeps precedence")
             if reason is None and shared_stale:
-                _replace_shared_copy_only(pack, shared, version, manifest)
+                _replace_shared_copy_only(pack, shared, version, manifest, scratch)
                 touched = True
                 clients[0]["action"] = "copied"
             if reason is None and catalog_stale:
@@ -1494,7 +1548,7 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
                 write_json(marketplace, catalog)
                 catalog_action = "updated"
             if reason is None and claude:
-                for (scope, cwd), row in zip(stale, clients[int(shared_stale):]):
+                for (scope, cwd), row in zip(stale, clients[int(shared_stale or restore_shared):]):
                     touched = True
                     reason = _refresh_existing_claude_copy(home, claude, scope, cwd, missing=(scope, cwd) not in records)
                     if reason is None:
@@ -1514,6 +1568,8 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
                         reason = "a repaired Claude registration changed before final readback"
                         break
                 if reason is None:
+                    if scratch.exists():
+                        shutil.rmtree(scratch)
                     recovery_path.unlink()
                     recovery_pending = False
         except portal_source.PortalRefusal as refusal:
@@ -1525,6 +1581,7 @@ def claude_copy_only(home: Path, pack: Path, manifest: Mapping[str, Any],
             if recovery is None and recovery_pending and not touched:
                 try:
                     if shared.is_dir() and installed_version(shared) == previous and delivered_digest(shared) == previous_digest:
+                        shutil.rmtree(scratch)
                         recovery_path.unlink()
                         recovery_pending = False
                 except OSError:
