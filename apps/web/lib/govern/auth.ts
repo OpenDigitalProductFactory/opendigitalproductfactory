@@ -1,4 +1,5 @@
 // apps/web/lib/auth.ts
+import type { UserType } from "./auth-session-types";
 import NextAuth, { type NextAuthResult } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
@@ -65,23 +66,7 @@ async function ensureSocialAuthCredentials(): Promise<void> {
   await syncSocialAuthCredentials();
 }
 
-export type UserType = "admin" | "customer";
-
-export type DpfSession = {
-  user: {
-    id: string;
-    principalId?: string | null;
-    email: string;
-    type: UserType;
-    // Admin fields
-    platformRole: string | null;
-    isSuperuser: boolean;
-    // Customer fields
-    accountId: string | null;
-    accountName: string | null;
-    contactId: string | null;
-  };
-};
+export type { DpfSession, UserType } from "./auth-session-types";
 
 // Session cookie isolation for runtimes sharing a browser hostname.
 //

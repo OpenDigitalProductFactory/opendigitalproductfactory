@@ -1,3 +1,4 @@
+import { provisionContributorPreviewFixture } from "./contributor-preview-auth";
 import { describe, it, expect, vi } from "vitest";
 import { withSanitizedCursorBatches } from "./sanitized-clone-batches";
 import {
@@ -25,7 +26,6 @@ import {
   createSanitizedCloneInsertWriter,
   resolveCompatibleCopyColumns,
   sanitizeConfidentialRow,
-  provisionContributorPreviewFixture,
 } from "./sanitized-clone";
 
 describe("obfuscation", () => {
