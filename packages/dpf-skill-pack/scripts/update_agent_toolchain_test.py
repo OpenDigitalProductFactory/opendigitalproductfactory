@@ -1036,6 +1036,51 @@ class ClaudeCopyOnlyTest(unittest.TestCase):
                 self.assertFalse(json.loads(report.read_text())["recoveryPending"])
                 native.assert_not_called()
 
+    def test_lost_recovery_journal_previews_and_applies_restore_only(self) -> None:
+        class Interrupted(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home, shared, _version, _digest, report, args = self._signed_copy_fixture(Path(tmp))
+            (shared / "claude.mcp.json").write_bytes(b'{"fixture":"keep old live copy"}\n')
+            before = {path.relative_to(shared): path.read_bytes() for path in shared.rglob("*") if path.is_file()}
+            marketplace = updater.claude_marketplace_path(home)
+            catalog_bytes = marketplace.read_bytes()
+            journal = home / ".dpf/toolchain-agent/claude-copy-recovery.json"
+            replace = os.replace
+
+            def interrupt_promotion(source, destination):
+                if Path(source).name == "next" and Path(destination) == shared:
+                    self.assertFalse(shared.exists())
+                    raise Interrupted()
+                return replace(source, destination)
+
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary"
+            ) as native:
+                with patch("os.replace", side_effect=interrupt_promotion), self.assertRaises(Interrupted):
+                    updater._main(args)
+                journal.unlink()
+                interrupted = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+                with self.subTest(step="preview"):
+                    self.assertEqual(updater._main(args + ["--dry-run"]), 0)
+                    preview = json.loads(report.read_text())
+                    self.assertEqual(preview["result"], "preview")
+                    self.assertTrue(preview["recoveryPending"])
+                    self.assertEqual(preview["clients"], [{"client": "shared", "scope": "copy", "action": "restore-pending"}])
+                    self.assertFalse(shared.exists())
+                    self.assertEqual({p: p.read_bytes() for p in home.rglob("*") if p.is_file()}, interrupted)
+                with self.subTest(step="apply"):
+                    self.assertEqual(updater._main(args), 0)
+                    applied = json.loads(report.read_text())
+                    self.assertEqual(applied["result"], "restored")
+                    self.assertEqual(applied["clients"], [{"client": "shared", "scope": "copy", "action": "restored"}])
+                    self.assertFalse(applied["recoveryPending"])
+                    self.assertEqual({p.relative_to(shared): p.read_bytes() for p in shared.rglob("*") if p.is_file()}, before)
+                    self.assertEqual(marketplace.read_bytes(), catalog_bytes)
+                    self.assertFalse(journal.exists())
+                native.assert_not_called()
+
     def test_edited_recovery_plan_cannot_add_an_unobserved_project(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
