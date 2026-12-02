@@ -13,6 +13,7 @@
 
 import type { RegisteredToolDefinition, ToolResult } from "@/lib/mcp-tool-types";
 import type { ToolPack } from "../tool-pack";
+import { APPROVAL_BRIEF_INPUT_SCHEMA, APPROVAL_BRIEF_PARAM } from "@/lib/tool-approval-presentation";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
 
 const definitions: RegisteredToolDefinition[] = [
@@ -25,6 +26,7 @@ const definitions: RegisteredToolDefinition[] = [
       + "The ruling is recorded as the owner's answer (attributed to them), closes the review, and for a business review also closes the other open wordings of the same question. "
       + "For an organization business ruling that the owner intended to apply beyond this decision, propose makeStanding=true to publish it in the organization wiki. Omit it for one-off answers. "
       + "Use record_decision_outcome instead only to report what was done with a principle_decide recommendation. "
+      + "Include approvalBrief so the owner can answer in seconds: in plain words, what they are saying yes to, what happens if they authorize, what happens if they decline or do not answer, and what it is limited to (e.g. 'This incident only.'). "
       + "Refusals are answers, not errors to retry: the review is unknown, was resolved by the gate, already has an answer, the option was not offered, or a build review belongs to someone else's build.",
     inputSchema: {
       type: "object",
@@ -49,8 +51,33 @@ const definitions: RegisteredToolDefinition[] = [
           type: "string",
           description: "Optional: when the owner picked one of the review's scored options, that option's id.",
         },
+        [APPROVAL_BRIEF_PARAM]: APPROVAL_BRIEF_INPUT_SCHEMA,
       },
       required: ["interactionId", "answer"],
+    },
+    // BI-713DF34D: the card leads with the owner's own words, quoted exactly.
+    approvalPresentation: {
+      question: "Record your answer on this decision?",
+      quote: { param: "answer", lead: "Record your answer:" },
+      what: "Saves this as your answer, attributed to you, and closes the review.",
+      impact: "Only by a new decision.",
+      whyDefault: "Your coworker is carrying an answer you gave in conversation, so you do not have to enter it again.",
+      declineDoes: "Nothing is recorded; the review stays open for your answer.",
+      limit: "This decision only.",
+      limitWhen: [{
+        param: "makeStanding", equals: true,
+        limit: "This decision, and also published as a standing answer for equivalent future decisions.",
+      }],
+      reversibility: "authority",
+      allowedParams: ["interactionId", "answer", "rationale", "makeStanding", "chosenOptionId", APPROVAL_BRIEF_PARAM],
+      paramLabels: {
+        interactionId: { label: "Decision" },
+        answer: { label: "Your answer" },
+        rationale: { label: "Your reason" },
+        makeStanding: { label: "Standing answer", valueLabels: { true: "Yes, publish for equivalent decisions", false: "No, this decision only" } },
+        chosenOptionId: { label: "Chosen option" },
+        [APPROVAL_BRIEF_PARAM]: { label: "Your coworker's plain-words summary" },
+      },
     },
     workroomAccess: "outside-workroom",
     requiredCapability: "view_platform",

@@ -13,10 +13,14 @@ import { useRouter } from "next/navigation";
 
 import { captureOrgDecisionOutcome } from "@/lib/actions/org-decision-capture";
 import { LocalTime } from "@/components/ui/LocalTime";
+import { DECISION_ANSWER_COPY } from "@/lib/decision/decision-answer-first";
 
 export type OpenOrgDecision = {
   interactionId: string;
+  /** One plain sentence: what the owner is deciding. */
   question: string;
+  /** The recorded wording when it differs from the plain sentence (BI-713DF34D). */
+  fullQuestion?: string;
   riskTier: string | null;
   outcomeType: string;
   /** ISO timestamp; rendered in the viewer's timezone via LocalTime. */
@@ -32,7 +36,13 @@ export type OpenOrgDecision = {
   variantQuestions?: string[];
 };
 
-function CaptureCard({ decision }: { decision: OpenOrgDecision }) {
+/**
+ * One open decision's answer. As a list item it states the question first; on
+ * the decision's own page (`inline`) the page has already stated it, so only
+ * the answer form renders (BI-713DF34D).
+ */
+export function CaptureCard({ decision, inline = false }: { decision: OpenOrgDecision; inline?: boolean }) {
+  const Shell = inline ? "div" : "li";
   const router = useRouter();
   const [answer, setAnswer] = useState("");
   const [chosenOptionId, setChosenOptionId] = useState<string>(decision.recommendedOptionId ?? "");
@@ -70,7 +80,7 @@ function CaptureCard({ decision }: { decision: OpenOrgDecision }) {
 
   if (done) {
     return (
-      <li className="rounded-md border border-[var(--dpf-border)] bg-[var(--dpf-surface-1)] p-3">
+      <Shell className="rounded-md border border-[var(--dpf-border)] bg-[var(--dpf-surface-1)] p-3">
         <p className="text-sm text-[var(--dpf-success)]">
           Answer recorded for {done.resolvedCount === 1 ? "this item" : `${done.resolvedCount} matching items`}
           {done.standing ? " — and saved as your standing answer for cases like this." : "."}
@@ -80,13 +90,13 @@ function CaptureCard({ decision }: { decision: OpenOrgDecision }) {
             {done.warning}
           </p>
         )}
-      </li>
+      </Shell>
     );
   }
 
   return (
-    <li className="rounded-md border border-[var(--dpf-border)] bg-[var(--dpf-surface-1)] p-3">
-      <div className="flex items-center gap-2 flex-wrap mb-2">
+    <Shell className="rounded-md border border-[var(--dpf-border)] bg-[var(--dpf-surface-1)] p-3">
+      {!inline && <div className="flex items-center gap-2 flex-wrap mb-2">
         <span className="text-sm font-medium text-[var(--dpf-text)] min-w-0 flex-1">
           {decision.question}
         </span>
@@ -99,7 +109,13 @@ function CaptureCard({ decision }: { decision: OpenOrgDecision }) {
           </span>
         )}
         <LocalTime value={decision.createdAt} mode="date" className="text-xs text-[var(--dpf-muted)] shrink-0" />
-      </div>
+      </div>}
+      {!inline && decision.fullQuestion && (
+        <details className="mb-2">
+          <summary className="cursor-pointer text-xs text-[var(--dpf-muted)]">{DECISION_ANSWER_COPY.fullQuestion}</summary>
+          <p className="mt-1 text-xs text-[var(--dpf-muted)] whitespace-pre-wrap">{decision.fullQuestion}</p>
+        </details>
+      )}
       {decision.variantQuestions && decision.variantQuestions.length > 0 && (
         <details className="mb-2">
           <summary className="cursor-pointer text-xs text-[var(--dpf-muted)]">
@@ -169,7 +185,7 @@ function CaptureCard({ decision }: { decision: OpenOrgDecision }) {
           </label>
         </div>
       </form>
-    </li>
+    </Shell>
   );
 }
 

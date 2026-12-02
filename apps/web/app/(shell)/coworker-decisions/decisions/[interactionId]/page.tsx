@@ -21,6 +21,9 @@ import {
 import { presentProposal } from "@/lib/decision/proposal-presentation";
 import { getOpenProposalForInteraction, type ProposalClient } from "@/lib/decision/resolution-proposal-store";
 import { ProposalCard } from "./proposal-card";
+import { CaptureCard, type OpenOrgDecision } from "@/components/wiki/OrgDecisionCaptureList";
+import { humanCaptureOutcome } from "@/lib/decision-perspective/human-escalation";
+import { DECISION_ANSWER_COPY, presentDecisionAnswerFirst } from "@/lib/decision/decision-answer-first";
 import {
   buildOptionConsequences,
   consequencesByOption,
@@ -152,195 +155,69 @@ export default async function DecisionRecordPage({ params }: { params: Params })
       : null,
   ].filter((p): p is string => p !== null);
 
+  // Answer-first (BI-713DF34D): one plain sentence, what answering and not
+  // answering do, whether it can be undone, then the answer box on this page.
+  // Everything else on the record stays under a closed Details.
+  const withdrawn = isWithdrawnHumanOutcome(row.humanOutcome);
+  const awaitingAnswer = tier === "wwwd"
+    && !row.buildId
+    && !contextMissing
+    && !withdrawn
+    && row.humanOutcome === null
+    && !row.escalationCapture
+    && !row.deferralCapture
+    && humanCaptureOutcome(row) !== null;
+  const answerFirst = presentDecisionAnswerFirst({
+    question: row.question,
+    outcomePayload: row.outcomePayload,
+    awaitingAnswer,
+  });
+  const openDecision: OpenOrgDecision = {
+    interactionId: row.interactionId,
+    question: answerFirst.ask,
+    riskTier: row.riskTier,
+    outcomeType: row.outcomeType,
+    createdAt: row.createdAt.toISOString(),
+    scoredOptions: parseScoredOptions(row.scoredOptions)
+      .filter((option): option is typeof option & { description: string } => typeof option.description === "string")
+      .map(({ id, description }) => ({ id, description })),
+    recommendedOptionId,
+    occurrenceCount: 1,
+  };
+
   return (
     <div className="max-w-3xl mx-auto py-6 px-4">
-      <header className="mb-6">
+      <header className="mb-4">
         <Link href="/coworker-decisions/decisions" className="text-sm text-[var(--dpf-accent)] hover:underline">
           ← Decision log
         </Link>
-        <div className="mt-2 flex items-center gap-2 flex-wrap">
-          <StatusBadge
-            intent={tier === "wwmd" ? "info" : tier === "wwwd" ? "accent" : "neutral"}
-            label={`${tierLabel.code} — ${tierLabel.expansion}`}
-            variant="soft"
-          />
-          <StatusBadge domain="decisionOutcome" status={row.outcomeType} />
-          <StatusBadge domain="decisionRisk" status={row.riskTier} variant="soft" />
-          {row.principleConflict ? (
-            <StatusBadge intent="danger" label="principle conflict" variant="soft" />
-          ) : null}
-          {insufficientSignal ? (
-            <StatusBadge intent="warning" label="insufficient signal" variant="soft" />
-          ) : null}
-        </div>
         <h1 className="mt-3 text-xl font-semibold text-[var(--dpf-text)]">
-          {row.question || "Incomplete record"}
+          {contextMissing ? "Incomplete record" : answerFirst.ask}
         </h1>
-        <p className="mt-1 text-xs text-[var(--dpf-muted)]">
-          <LocalTime value={row.createdAt} /> · {row.profile?.name ?? row.profileId} ·{" "}
-          {row.routeContext ?? "—"} · {row.domainClass} · {row.interactionId}
-        </p>
-        {callerParts.length > 0 ? (
-          <p className="mt-1 text-xs text-[var(--dpf-muted)]">
-            Caller: {callerParts.join(" · ")}
-          </p>
-        ) : null}
-      </header>
-
-      {/* Where this came from — the work behind the question (BI-6700AF66). */}
-      <section className="mb-6">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
-          {originCopy.heading}
-        </h2>
-        {originCopy.unresolved ? (
-          <p className="text-sm text-[var(--dpf-muted)]">{originCopy.unresolved}</p>
-        ) : (
-          <dl className="rounded-lg border border-[var(--dpf-border)] p-3 text-sm">
-            {originCopy.lines.map((line) => (
-              <div key={line.label} className="flex gap-2 py-0.5">
-                <dt className="w-40 shrink-0 text-xs text-[var(--dpf-muted)]">{line.label}</dt>
-                <dd className="min-w-0 text-[var(--dpf-text)]">
-                  {line.href ? (
-                    <Link href={line.href} className="text-[var(--dpf-accent)] hover:underline">
-                      {line.value}
-                    </Link>
-                  ) : (
-                    line.value
-                  )}
-                </dd>
+        {answerFirst.rows.length > 0 ? (
+          <dl className="mt-3 grid gap-1.5 text-sm">
+            {answerFirst.rows.map((line) => (
+              <div key={line.label} className="grid gap-x-3 sm:grid-cols-[11rem_minmax(0,1fr)]">
+                <dt className="text-[var(--dpf-muted)]">{line.label}</dt>
+                <dd className="min-w-0 text-[var(--dpf-text)]">{line.text}</dd>
               </div>
             ))}
           </dl>
-        )}
-        {originCopy.basis ? (
-          <p className="mt-1 text-xs text-[var(--dpf-muted)]">{originCopy.basis}</p>
         ) : null}
-        {originCopy.recurrence ? (
-          <p className="mt-1 text-xs text-[var(--dpf-warning)]">{originCopy.recurrence}</p>
+        {answerFirst.note && !contextMissing ? (
+          <p className="mt-2 text-xs text-[var(--dpf-muted)]">{answerFirst.note}</p>
         ) : null}
-      </section>
+      </header>
 
-      {/* Options weighed */}
-      <section className="mb-6">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
-          Options weighed
-        </h2>
-        {options.length === 0 ? (
-          <p className="text-sm text-[var(--dpf-muted)]">No options recorded.</p>
-        ) : (
-          <ul className="space-y-2">
-            {options.map((optionId) => {
-              const description = optionDescriptions[optionId];
-              const isRecommended = optionId === recommendedOptionId;
-              return (
-                <li
-                  key={optionId}
-                  className={`rounded-lg border p-3 ${
-                    isRecommended
-                      ? "border-[var(--dpf-accent)] bg-[var(--dpf-surface-2)]"
-                      : "border-[var(--dpf-border)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm text-[var(--dpf-text)]">{optionId}</span>
-                    {isRecommended ? (
-                      <StatusBadge intent="success" label="recommended" variant="soft" />
-                    ) : null}
-                  </div>
-                  {typeof description === "string" && description ? (
-                    <p className="mt-1 text-xs text-[var(--dpf-muted)]">{description}</p>
-                  ) : null}
-                  {(() => {
-                    // Only present when the gate scored real feature vectors
-                    // AND the option separates from the field. Otherwise the
-                    // option renders exactly as it did before.
-                    const c = consequences.get(optionId);
-                    if (!c) return null;
-                    return (
-                      <div className="mt-2 flex flex-col gap-1 text-xs">
-                        {c.strengths.length > 0 ? (
-                          <p className="text-[var(--dpf-muted)]">
-                            <span className="text-[var(--dpf-success)]">
-                              {CONSEQUENCE_LABELS.strengths}
-                            </span>
-                            {`: ${c.strengths.join("; ")}.`}
-                          </p>
-                        ) : null}
-                        {c.costs.length > 0 ? (
-                          <p className="text-[var(--dpf-muted)]">
-                            <span className="text-[var(--dpf-warning)]">
-                              {CONSEQUENCE_LABELS.costs}
-                            </span>
-                            {`: ${c.costs.join("; ")}.`}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })()}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Why */}
-      <section className="mb-6">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
-          Why
-        </h2>
-        <p className="text-sm text-[var(--dpf-text)] whitespace-pre-wrap">
-          {row.rationale || "No rationale recorded."}
-        </p>
-        {insufficientSignal ? (
-          <p className="mt-2 text-sm text-[var(--dpf-warning)]">
-            No option was actually scored: every principle contribution was
-            zero, so no recommendation stands. This usually means the consult
-            was submitted without per-option feature values. The decision
-            needs an owner decision — or a re-run with scoreable options.
-          </p>
-        ) : null}
-        {contributors.length > 0 ? (
-          <div className="mt-3 rounded-lg border border-[var(--dpf-border)] overflow-hidden">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-[var(--dpf-muted)] border-b border-[var(--dpf-border)]">
-                  <th className="px-3 py-2 font-medium">Principle</th>
-                  <th className="px-3 py-2 font-medium">Tier</th>
-                  <th className="px-3 py-2 font-medium text-right">Contribution</th>
-                </tr>
-              </thead>
-              <tbody>
-                {contributors.map((c) => (
-                  <tr key={c.principleId} className="border-b border-[var(--dpf-border)] last:border-0">
-                    <td className="px-3 py-2 text-[var(--dpf-text)]">{c.principleName}</td>
-                    <td className="px-3 py-2 text-[var(--dpf-muted)]">{c.tier}</td>
-                    <td
-                      className={`px-3 py-2 text-right font-mono ${
-                        c.contribution < 0 ? "text-[var(--dpf-error)]" : "text-[var(--dpf-text)]"
-                      }`}
-                    >
-                      {c.contribution.toFixed(3)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-      </section>
-
-      {/* Human resolution */}
-      <section className="mb-6">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
-          Employee review
-        </h2>
+      <section className="mb-6" aria-label="Your answer">
         {proposal ? (
           <div className="mb-3">
             <ProposalCard proposal={proposal} />
           </div>
         ) : null}
-        {row.escalationCapture ? (
+        {awaitingAnswer ? (
+          <CaptureCard decision={openDecision} inline />
+        ) : row.escalationCapture ? (
           <div className="rounded-lg border border-[var(--dpf-border)] p-3 text-sm">
             <p className="text-[var(--dpf-text)]">
               {row.escalationCapture.answer ?? "(resolved without an answer text)"}
@@ -377,7 +254,7 @@ export default async function DecisionRecordPage({ params }: { params: Params })
               hasBuild: Boolean(row.buildId),
               resolved: row.humanOutcome !== null,
               contextMissing,
-              withdrawn: isWithdrawnHumanOutcome(row.humanOutcome),
+              withdrawn,
               origin: { interactionId: row.interactionId, domainClass: row.domainClass },
             });
             const needsAction = help.steps.length > 0;
@@ -409,6 +286,181 @@ export default async function DecisionRecordPage({ params }: { params: Params })
           })()
         )}
       </section>
+
+      <details className="rounded-lg border border-[var(--dpf-border)] p-3">
+        <summary className="cursor-pointer text-sm text-[var(--dpf-muted)]">{DECISION_ANSWER_COPY.details}</summary>
+        <div className="mt-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <StatusBadge
+              intent={tier === "wwmd" ? "info" : tier === "wwwd" ? "accent" : "neutral"}
+              label={`${tierLabel.code} — ${tierLabel.expansion}`}
+              variant="soft"
+            />
+            <StatusBadge domain="decisionOutcome" status={row.outcomeType} />
+            <StatusBadge domain="decisionRisk" status={row.riskTier} variant="soft" />
+            {row.principleConflict ? (
+              <StatusBadge intent="danger" label="principle conflict" variant="soft" />
+            ) : null}
+            {insufficientSignal ? (
+              <StatusBadge intent="warning" label="insufficient signal" variant="soft" />
+            ) : null}
+          </div>
+          {!contextMissing && !answerFirst.askIsWholeQuestion ? (
+            <p className="mt-3 text-sm text-[var(--dpf-text)] whitespace-pre-wrap">{row.question}</p>
+          ) : null}
+          <p className="mt-2 text-xs text-[var(--dpf-muted)]">
+            <LocalTime value={row.createdAt} /> · {row.profile?.name ?? row.profileId} ·{" "}
+            {row.routeContext ?? "—"} · {row.domainClass} · {row.interactionId}
+          </p>
+          {callerParts.length > 0 ? (
+            <p className="mt-1 mb-6 text-xs text-[var(--dpf-muted)]">
+              Caller: {callerParts.join(" · ")}
+            </p>
+          ) : null}
+          {/* Where this came from — the work behind the question (BI-6700AF66). */}
+          <section className="mb-6">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
+              {originCopy.heading}
+            </h2>
+            {originCopy.unresolved ? (
+              <p className="text-sm text-[var(--dpf-muted)]">{originCopy.unresolved}</p>
+            ) : (
+              <dl className="rounded-lg border border-[var(--dpf-border)] p-3 text-sm">
+                {originCopy.lines.map((line) => (
+                  <div key={line.label} className="flex gap-2 py-0.5">
+                    <dt className="w-40 shrink-0 text-xs text-[var(--dpf-muted)]">{line.label}</dt>
+                    <dd className="min-w-0 text-[var(--dpf-text)]">
+                      {line.href ? (
+                        <Link href={line.href} className="text-[var(--dpf-accent)] hover:underline">
+                          {line.value}
+                        </Link>
+                      ) : (
+                        line.value
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {originCopy.basis ? (
+              <p className="mt-1 text-xs text-[var(--dpf-muted)]">{originCopy.basis}</p>
+            ) : null}
+            {originCopy.recurrence ? (
+              <p className="mt-1 text-xs text-[var(--dpf-warning)]">{originCopy.recurrence}</p>
+            ) : null}
+          </section>
+
+          {/* Options weighed */}
+          <section className="mb-6">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
+              Options weighed
+            </h2>
+            {options.length === 0 ? (
+              <p className="text-sm text-[var(--dpf-muted)]">No options recorded.</p>
+            ) : (
+              <ul className="space-y-2">
+                {options.map((optionId) => {
+                  const description = optionDescriptions[optionId];
+                  const isRecommended = optionId === recommendedOptionId;
+                  return (
+                    <li
+                      key={optionId}
+                      className={`rounded-lg border p-3 ${
+                        isRecommended
+                          ? "border-[var(--dpf-accent)] bg-[var(--dpf-surface-2)]"
+                          : "border-[var(--dpf-border)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-sm text-[var(--dpf-text)]">{optionId}</span>
+                        {isRecommended ? (
+                          <StatusBadge intent="success" label="recommended" variant="soft" />
+                        ) : null}
+                      </div>
+                      {typeof description === "string" && description ? (
+                        <p className="mt-1 text-xs text-[var(--dpf-muted)]">{description}</p>
+                      ) : null}
+                      {(() => {
+                        // Only present when the gate scored real feature vectors
+                        // AND the option separates from the field. Otherwise the
+                        // option renders exactly as it did before.
+                        const c = consequences.get(optionId);
+                        if (!c) return null;
+                        return (
+                          <div className="mt-2 flex flex-col gap-1 text-xs">
+                            {c.strengths.length > 0 ? (
+                              <p className="text-[var(--dpf-muted)]">
+                                <span className="text-[var(--dpf-success)]">
+                                  {CONSEQUENCE_LABELS.strengths}
+                                </span>
+                                {`: ${c.strengths.join("; ")}.`}
+                              </p>
+                            ) : null}
+                            {c.costs.length > 0 ? (
+                              <p className="text-[var(--dpf-muted)]">
+                                <span className="text-[var(--dpf-warning)]">
+                                  {CONSEQUENCE_LABELS.costs}
+                                </span>
+                                {`: ${c.costs.join("; ")}.`}
+                              </p>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* Why */}
+          <section className="mb-6">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--dpf-muted)] mb-2">
+              Why
+            </h2>
+            <p className="text-sm text-[var(--dpf-text)] whitespace-pre-wrap">
+              {row.rationale || "No rationale recorded."}
+            </p>
+            {insufficientSignal ? (
+              <p className="mt-2 text-sm text-[var(--dpf-warning)]">
+                No option was actually scored: every principle contribution was
+                zero, so no recommendation stands. This usually means the consult
+                was submitted without per-option feature values. The decision
+                needs an owner decision — or a re-run with scoreable options.
+              </p>
+            ) : null}
+            {contributors.length > 0 ? (
+              <div className="mt-3 rounded-lg border border-[var(--dpf-border)] overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[var(--dpf-muted)] border-b border-[var(--dpf-border)]">
+                      <th className="px-3 py-2 font-medium">Principle</th>
+                      <th className="px-3 py-2 font-medium">Tier</th>
+                      <th className="px-3 py-2 font-medium text-right">Contribution</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {contributors.map((c) => (
+                      <tr key={c.principleId} className="border-b border-[var(--dpf-border)] last:border-0">
+                        <td className="px-3 py-2 text-[var(--dpf-text)]">{c.principleName}</td>
+                        <td className="px-3 py-2 text-[var(--dpf-muted)]">{c.tier}</td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono ${
+                            c.contribution < 0 ? "text-[var(--dpf-error)]" : "text-[var(--dpf-text)]"
+                          }`}
+                        >
+                          {c.contribution.toFixed(3)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </section>
+        </div>
+      </details>
     </div>
   );
 }

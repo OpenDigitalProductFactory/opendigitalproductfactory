@@ -271,3 +271,50 @@ describe("evaluate_org_business_decision — scope admission (BI-13C38318)", () 
     expect(result.error).toBe("invalid_params");
   });
 });
+
+describe("evaluate_org_business_decision — plain-words brief (BI-713DF34D)", () => {
+  const call = (extra: Record<string, unknown>) => orgDecisionPack.handlers.evaluate_org_business_decision!({
+    question: "Under ruling DI-0000AAAA1111, may a coworker close BI-0000AA01 and BI-0000AA02 on the owner's behalf?",
+    options: ["allow", "decline"], domainClass: "risk-assessment", riskTier: "medium", decisionScope: "wwwd", ...extra,
+  }, "user-1");
+  const brief = {
+    ask: "May a coworker close two finished test items on your behalf?",
+    ifApproved: "The coworker marks those two items accepted. Nothing else changes.",
+    ifDeclined: "Both items stay open until a person accepts them.",
+    limit: "These two test items only.",
+  };
+  beforeEach(() => {
+    gateMock.mockResolvedValue({ interactionId: "DI-1", allowed: false, orgProfileSelected: true,
+      evaluation: { outcomeType: "recommend", rationale: "Needs a person", confidenceScore: 0.5, recommendedOptionId: null } });
+  });
+
+  it("offers the brief in the schema and tells callers to keep ids out of it", () => {
+    const tool = orgDecisionPack.definitions.find((d) => d.name === "evaluate_org_business_decision")!;
+    expect((tool.inputSchema as { properties: Record<string, unknown> }).properties.approvalBrief).toBeDefined();
+    expect(tool.description).toMatch(/approvalBrief/);
+  });
+
+  it("records a usable brief with the decision", async () => {
+    const result = await call({ approvalBrief: brief });
+    expect(result.success).toBe(true);
+    expect(gateMock).toHaveBeenCalledWith(expect.objectContaining({ approvalBrief: brief }));
+  });
+
+  it.each([
+    ["a record id in the ask", { ...brief, ask: "May a coworker close BI-0000AA01 on your behalf?" }],
+    ["a database key", { ...brief, ifApproved: "Receipt cmx0000000000000000000002 becomes closure evidence." }],
+    ["an over-long ask", { ...brief, ask: `${"Plain words ".repeat(20)}?` }],
+    ["a missing field", { ask: brief.ask, ifApproved: brief.ifApproved, ifDeclined: brief.ifDeclined }],
+  ])("refuses a brief with %s before recording anything", async (_label, bad) => {
+    const result = await call({ approvalBrief: bad });
+    expect(result).toMatchObject({ success: false, error: "invalid_params" });
+    expect(result.message).toMatch(/approvalBrief/);
+    expect(gateMock).not.toHaveBeenCalled();
+  });
+
+  it("still records a decision without a brief (older callers)", async () => {
+    const result = await call({});
+    expect(result.success).toBe(true);
+    expect(gateMock.mock.calls[0]![0]).not.toHaveProperty("approvalBrief");
+  });
+});

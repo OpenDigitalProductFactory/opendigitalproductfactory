@@ -23,6 +23,7 @@ import {
   OrgDecisionCaptureList,
   type OpenOrgDecision,
 } from "@/components/wiki/OrgDecisionCaptureList";
+import { presentDecisionAnswerFirst } from "@/lib/decision/decision-answer-first";
 import { GapAnswerForm } from "./gap-answer-form";
 import { WeightProposalForm } from "./weight-proposal-form";
 import { listOpenWeightAdjustmentProposals } from "@/lib/decision-perspective/weight-proposal-store";
@@ -195,6 +196,7 @@ export default async function DecisionReviewPage({
           createdAt: true,
           scoredOptions: true,
           recommendedOptionId: true,
+          outcomePayload: true,
         },
       }),
       // Live kernel commandment corpus — the input the golden-decision drift
@@ -268,7 +270,12 @@ export default async function DecisionReviewPage({
   const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(openOrgRows);
   const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => ({
     interactionId: row.interactionId,
-    question: row.question,
+    // BI-713DF34D: the card leads with one plain sentence; the recorded
+    // wording, ids and evidence included, stays one disclosure away.
+    ...(() => {
+      const ask = presentDecisionAnswerFirst({ question: row.question, outcomePayload: row.outcomePayload, awaitingAnswer: true }).ask;
+      return { question: ask, fullQuestion: ask === row.question.trim() ? undefined : row.question };
+    })(),
     riskTier: row.riskTier,
     outcomeType: row.outcomeType,
     createdAt: row.createdAt.toISOString(),

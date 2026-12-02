@@ -1,4 +1,4 @@
-import { SOURCE_CATALOG, DEFAULT_LOCALE, formatSource } from "@dpf/i18n";
+import { SOURCE_CATALOG, formatSource } from "@dpf/i18n";
 import type { ToolConsequence } from "@dpf/validators/gpp/tool-facts";
 import {
   formatPresentationParam,
@@ -241,7 +241,7 @@ export function proposedFields(
   return shown;
 }
 
-function stringParam(params: Record<string, unknown>, key: string): string | null {
+export function stringParam(params: Record<string, unknown>, key: string): string | null {
   const value = params[key];
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -606,7 +606,7 @@ function consequencePosture(decision: EnvelopeDecisionSummary, fallback: Approva
 }
 
 /** Human presentation only. The original proposal remains the execution binding. */
-export function envelopePrimaryDecision(decision: EnvelopeDecisionSummary, locale: string = DEFAULT_LOCALE) {
+export function primaryDecisionCore(decision: EnvelopeDecisionSummary, locale: string) {
   let params: Record<string, unknown> = {};
   let hasOriginal = false;
   try {

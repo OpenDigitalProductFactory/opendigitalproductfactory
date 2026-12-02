@@ -18,13 +18,15 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Surface } from "@/components/ui/Surface";
+import { StatusBadge } from "@/components/ui/report-kit";
 import { EnvelopeDecisionButtons } from "./EnvelopeDecisionButtons";
 import { OnBehalfDecision, decidedOnBehalfText } from "./OnBehalfDecision";
 import type { AttentionEnvelopeApproval } from "@/lib/attention/types";
+import type { OwnerAttentionEntry } from "@/lib/attention/owner-projection";
 import { envelopeInboxRoute, envelopeResultRoute, envelopeStandingRulingRoute, envelopeStatusRoute } from "@/lib/coworker/envelope-routes";
 import { SOURCE_CATALOG } from "@dpf/i18n";
 import { useMessagesContext } from "@/lib/i18n/messages-context";
-import { envelopePrimaryDecision } from "@/lib/attention/coworker-envelope-decision";
+import { envelopePrimaryDecision } from "@/lib/attention/envelope-answer-first";
 
 const COPY = SOURCE_CATALOG.approvals.card;
 const EXPIRED = SOURCE_CATALOG.approvals.expiredUnanswered;
@@ -45,10 +47,16 @@ export function CoworkerEnvelopeApproval({
   approval,
   technicalDetail,
   builderLinks,
+  tags,
+  byline,
 }: {
   approval: AttentionEnvelopeApproval;
   technicalDetail?: ReactNode;
   builderLinks?: Array<{ label: string; href: string }>;
+  /** Impact tags from the owner projection, shown beside the posture badge. */
+  tags?: OwnerAttentionEntry["card"]["tags"];
+  /** AI attribution, shown after the control (BI-713DF34D). */
+  byline?: string;
 }) {
   const router = useRouter();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -225,101 +233,128 @@ export function CoworkerEnvelopeApproval({
       ? decision.whyAPerson
       : null;
 
+  const heading = approval.expiredUnanswered ? EXPIRED.label : primary.title;
+  const control = approval.expiredUnanswered ? (
+      <div className="space-y-2">
+        <p className="text-xs text-[var(--dpf-text)]" role="note">
+          {reraised ? EXPIRED.asked : EXPIRED.explanation}
+        </p>
+        {reraised ? null : (
+          <Button size="sm" variant="secondary" disabled={pending || !approval.reraiseHref} onClick={() => void askAgain()}>
+            {pending ? EXPIRED.asking : EXPIRED.askAgain}
+          </Button>
+        )}
+      </div>
+    ) : outcome ? (
+      <div className="space-y-1" role="status">
+        <p className="text-xs font-semibold text-[var(--dpf-text)]">
+          {recorded ? `${recorded.label}. ${recorded.nextAction}` : outcomeMessage(outcome, execution)}
+        </p>
+        {onBehalfNote ? <p className="text-xs text-[var(--dpf-muted)]">{onBehalfNote}</p> : null}
+        {standingNote ? <p className="text-xs text-[var(--dpf-muted)]">{standingNote}</p> : null}
+        {standingRecorded ? (
+          <Button size="sm" variant="secondary" disabled={pending} onClick={() => void withdrawStanding()}>
+            {COPY.standingUndo}
+          </Button>
+        ) : null}
+      </div>
+    ) : unknown ? (
+      <div role="alert" className="space-y-1 text-xs text-[var(--dpf-error)]">
+        <p>{COPY.unknownResult}</p>
+        <a className="font-semibold text-[var(--dpf-accent)] hover:opacity-80" href={envelopeResultRoute(approval.envelopeId)}>
+          {COPY.unknownLink}
+        </a>
+      </div>
+    ) : approval.actionable && approval.onBehalf ? (
+      <OnBehalfDecision
+        ownerLabel={approval.onBehalf.ownerLabel}
+        pending={pending}
+        onDecide={(choice, reason) => void decide(choice, reason)}
+      />
+    ) : approval.actionable ? (
+      <div className="space-y-2">
+      {approval.standingRulingOffered ? (
+        <label className="flex items-start gap-2 text-dpf-body text-dpf-text">
+          <input
+            type="checkbox"
+            className="mt-1 accent-[var(--dpf-accent)]"
+            checked={makeStanding}
+            disabled={pending}
+            onChange={(event) => setMakeStanding(event.target.checked)}
+          />
+          <span>
+            {COPY.standingChoice}
+            <span className="block text-dpf-caption text-dpf-muted">{approval.manifestActionId === "manage_provider_account" ? COPY.providerStandingHint : COPY.standingHint}</span>
+          </span>
+        </label>
+      ) : null}
+      <EnvelopeDecisionButtons
+        pending={pending}
+        onAuthorize={() => void decide("approve")}
+        onDecline={() => void decide("decline")}
+      />
+      </div>
+    ) : (
+      <p className="text-xs text-[var(--dpf-muted)]">
+        This request is closed. Your coworker can ask again.
+      </p>
+    );
+
+  // BI-713DF34D: ask → what each answer does → control. Context the owner may
+  // want follows the control; provenance stays in Details.
   return (
     <div className="space-y-3">
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="min-w-0 break-words text-dpf-title font-dpf-medium text-dpf-text">{heading}</h3>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!approval.expiredUnanswered ? (
+            <StatusBadge
+              domain="approvalPosture"
+              status={primary.posture}
+              label={COPY.primary.posture[primary.posture]}
+              variant="soft"
+              textTone="body"
+              size="md"
+              uppercase={false}
+            />
+          ) : null}
+          {tags?.map((tag) => <StatusBadge key={`${tag.kind}:${tag.label}`} domain="ownerDecisionImpact" status={tag.kind} label={tag.label} variant="soft" textTone="body" size="md" uppercase={false} />)}
+        </div>
+      </header>
       <section className="space-y-2.5 break-words text-dpf-body text-dpf-text">
-        {primary.target ? <p className="text-dpf-caption text-dpf-muted">{primary.target}</p> : null}
         <dl className="space-y-2 border-y border-dpf-border py-2.5">
-          <SummaryRow label={COPY.primary.whatLabel} value={primary.description} />
-          {primary.why ? <SummaryRow label={COPY.primary.whyLabel} value={primary.why} /> : null}
-          <SummaryRow label={COPY.primary.impactLabel} value={primary.consequence} />
+          <SummaryRow label={COPY.primary.ifAuthorizeLabel} value={primary.ifApproved} />
+          <SummaryRow label={COPY.primary.ifDeclineLabel} value={primary.ifDeclined} />
+          <SummaryRow label={COPY.primary.undoLabel} value={primary.undo} />
+          <SummaryRow label={COPY.primary.limitLabel} value={primary.limit} />
         </dl>
-        {primary.recommendation ? (
-          primary.unresolved ? (
-            <p className="rounded-dpf-md border border-dpf-border bg-dpf-surface-2 px-3 py-2 text-dpf-caption text-dpf-text">
-              {primary.recommendation}
-            </p>
-          ) : (
-            <p className="text-dpf-caption text-dpf-muted">{primary.recommendation}</p>
-          )
+        {primary.describedByCoworker ? (
+          <p className="text-dpf-caption text-dpf-muted">{COPY.primary.describedByCoworker}</p>
+        ) : null}
+        {primary.unresolved && primary.recommendation ? (
+          <p className="rounded-dpf-md border border-dpf-border bg-dpf-surface-2 px-3 py-2 text-dpf-caption text-dpf-text">
+            {primary.recommendation}
+          </p>
         ) : null}
         {primary.facts.length > 0 ? <dl className="grid gap-2 sm:grid-cols-2">
           {primary.facts.map((fact, index) => <Fact key={`${fact.label}-${index}`} label={fact.label} value={fact.value} wide />)}
         </dl> : null}
       </section>
-      {approval.expiredUnanswered ? (
-        <div className="space-y-2">
-          <p className="text-xs text-[var(--dpf-text)]" role="note">
-            {reraised ? EXPIRED.asked : EXPIRED.explanation}
-          </p>
-          {reraised ? null : (
-            <Button size="sm" variant="secondary" disabled={pending || !approval.reraiseHref} onClick={() => void askAgain()}>
-              {pending ? EXPIRED.asking : EXPIRED.askAgain}
-            </Button>
-          )}
-        </div>
-      ) : outcome ? (
-        <div className="space-y-1" role="status">
-          <p className="text-xs font-semibold text-[var(--dpf-text)]">
-            {recorded ? `${recorded.label}. ${recorded.nextAction}` : outcomeMessage(outcome, execution)}
-          </p>
-          {onBehalfNote ? <p className="text-xs text-[var(--dpf-muted)]">{onBehalfNote}</p> : null}
-          {standingNote ? <p className="text-xs text-[var(--dpf-muted)]">{standingNote}</p> : null}
-          {standingRecorded ? (
-            <Button size="sm" variant="secondary" disabled={pending} onClick={() => void withdrawStanding()}>
-              {COPY.standingUndo}
-            </Button>
-          ) : null}
-        </div>
-      ) : unknown ? (
-        <div role="alert" className="space-y-1 text-xs text-[var(--dpf-error)]">
-          <p>{COPY.unknownResult}</p>
-          <a className="font-semibold text-[var(--dpf-accent)] hover:opacity-80" href={envelopeResultRoute(approval.envelopeId)}>
-            {COPY.unknownLink}
-          </a>
-        </div>
-      ) : approval.actionable && approval.onBehalf ? (
-        <OnBehalfDecision
-          ownerLabel={approval.onBehalf.ownerLabel}
-          pending={pending}
-          onDecide={(choice, reason) => void decide(choice, reason)}
-        />
-      ) : approval.actionable ? (
-        <div className="space-y-2">
-        {approval.standingRulingOffered ? (
-          <label className="flex items-start gap-2 text-dpf-body text-dpf-text">
-            <input
-              type="checkbox"
-              className="mt-1 accent-[var(--dpf-accent)]"
-              checked={makeStanding}
-              disabled={pending}
-              onChange={(event) => setMakeStanding(event.target.checked)}
-            />
-            <span>
-              {COPY.standingChoice}
-              <span className="block text-dpf-caption text-dpf-muted">{approval.manifestActionId === "manage_provider_account" ? COPY.providerStandingHint : COPY.standingHint}</span>
-            </span>
-          </label>
-        ) : null}
-        <EnvelopeDecisionButtons
-          pending={pending}
-          onAuthorize={() => void decide("approve")}
-          onDecline={() => void decide("decline")}
-        />
-        {primary.declineDoes ? (
-          <p className="text-dpf-caption text-dpf-muted">{primary.declineDoes}</p>
-        ) : null}
-        </div>
-      ) : (
-        <p className="text-xs text-[var(--dpf-muted)]">
-          This request is closed. Your coworker can ask again.
-        </p>
-      )}
+      {control}
 
       {error ? (
         <p className="text-xs text-[var(--dpf-error)]" role="alert">
           {error}
         </p>
+      ) : null}
+      {primary.why || (!primary.unresolved && primary.recommendation) || byline ? (
+        <div className="space-y-1 text-dpf-caption text-dpf-muted">
+          {primary.why ? (
+            <p><span className="font-semibold text-dpf-text">{COPY.primary.whyLabel}</span> {primary.why}</p>
+          ) : null}
+          {!primary.unresolved && primary.recommendation ? <p>{primary.recommendation}</p> : null}
+          {byline ? <p>{byline}</p> : null}
+        </div>
       ) : null}
       <details className="border-t border-dpf-border pt-2">
         <summary className="cursor-pointer py-1.5 text-dpf-caption text-dpf-muted">{COPY.technicalEvidence}</summary>
@@ -432,8 +467,8 @@ function isConcreteTarget(target: string | undefined): boolean {
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-[4.75rem_minmax(0,1fr)] sm:items-baseline">
-      <dt className="text-dpf-caption font-semibold uppercase tracking-wider text-dpf-muted">
+    <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-baseline">
+      <dt className="text-dpf-caption font-semibold text-dpf-muted">
         {label}
       </dt>
       <dd className="min-w-0 break-words text-dpf-body text-dpf-text">{value}</dd>
@@ -472,15 +507,6 @@ function validUntilLabel(expiresAtIso: string | null): string {
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(expiresAt);
 }
 
-function Effects({ decision }: { decision: AttentionEnvelopeApproval["decision"] }) {
-  return (
-    <dl className="mt-3 grid gap-y-2">
-      <Fact label={COPY.ifAuthorize} value={decision.authorizeDoes} wide />
-      <Fact label={COPY.ifDecline} value={decision.declineDoes} wide />
-    </dl>
-  );
-}
-
 /**
  * A room handover in plain words: who takes over which room, what changes and
  * what does not. The exact call stays one click away for anyone who needs it,
@@ -506,7 +532,6 @@ function HandoverDecision({ approval, decision, handover }: {
         {handover.nextStep ? (
           <p className="mt-2 text-xs text-[var(--dpf-text)]">{COPY.nextStep}: {handover.nextStep}</p>
         ) : null}
-        <Effects decision={decision} />
       </section>
       <div className="border-t border-dpf-border pt-3">
         <p className="text-dpf-caption font-semibold uppercase tracking-wider text-[var(--dpf-muted)]">{COPY.auditRecord}</p>

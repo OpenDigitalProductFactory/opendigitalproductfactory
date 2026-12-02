@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+//
+// BI-713DF34D — the owner can answer an approval in seconds.
+//
+// The card opens with one plain sentence of what yes means, then what
+// authorizing does, what declining or not answering does, whether it can be
+// undone and what it is limited to, then the Authorize / Decline control.
+// Provenance, ids, the tool name and the full proposal sit behind one Details
+// disclosure that starts closed. A deep link puts the linked card first.
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const router = vi.hoisted(() => ({ refresh: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
+import { AttentionInbox } from "./AttentionInbox";
+import { CoworkerEnvelopeApproval } from "./CoworkerEnvelopeApproval";
+import { OwnerDecisionCards } from "./OwnerDecisionCards";
+import { coworkerEnvelopeToAttentionItem, type CoworkerEnvelopeRow } from "@/lib/attention/sources/coworker-envelope";
+import { buildOwnerAttentionProjection } from "@/lib/attention/owner-projection";
+import { envelopeAttentionItemId } from "@/lib/coworker/envelope-routes";
+import type { AttentionEnvelopeApproval } from "@/lib/attention/types";
+import type { ToolApprovalPresentation } from "@/lib/tool-approval-presentation";
+import { PLATFORM_TOOLS } from "@/lib/mcp-tools";
+import { measureArrival } from "@/lib/ux-budget/arrival-measure";
+
+const NOW = Date.parse("2026-12-01T23:30:00.000Z");
+
+const TRIAGE: ToolApprovalPresentation = {
+  question: "Run inventory discovery triage?",
+  what: "Reviews unmatched inventory items and applies safe high-confidence catalog matches.",
+  impact: "Stays inside DPF and touches no external systems. Any catalog match can be reassigned or dismissed later.",
+  whyDefault: "Scheduled inventory triage check.",
+  declineDoes: "Declining skips this triage pass; inventory records stay unchanged.",
+  scopeLabel: "Inventory catalog",
+  reversibility: "reversible",
+  allowedParams: ["trigger", "includeDecisions"],
+  allowEmptyParams: true,
+};
+
+const OWNER_RULING = PLATFORM_TOOLS.find((tool) => tool.name === "record_owner_ruling");
+
+function row(overrides: Partial<CoworkerEnvelopeRow> & { id: string }): CoworkerEnvelopeRow {
+  return {
+    coworkerAgentId: "AGT-OPS",
+    delegatingUserId: "owner-1",
+    manifestActionId: "run_discovery_triage",
+    rationale: "This coworker is set to propose, not act.",
+    status: "proposed",
+    taskRunId: null,
+    // clock-bomb-guard: allow projected against the pinned NOW constant, not the wall clock
+    expiresAt: new Date(NOW + 86_400_000),
+    createdAt: new Date(NOW - 60_000),
+    proposedParameters: { trigger: "cadence", includeDecisions: false },
+    consequence: null,
+    approvalPresentation: TRIAGE,
+    taskRun: null,
+    ...overrides,
+  };
+}
+
+function approvalOf(input: CoworkerEnvelopeRow): AttentionEnvelopeApproval {
+  return coworkerEnvelopeToAttentionItem(input, NOW).envelope!;
+}
+
+function rulingRow(id: string, params: Record<string, unknown>): CoworkerEnvelopeRow {
+  return row({
+    id,
+    manifestActionId: "record_owner_ruling",
+    proposedParameters: params,
+    consequence: OWNER_RULING?.consequence ?? null,
+    approvalPresentation: OWNER_RULING?.approvalPresentation ?? null,
+  });
+}
+
+/** What the owner reads without opening Details. */
+function outsideDetails(container: HTMLElement): string {
+  return [...container.querySelectorAll("*")]
+    .filter((element) => !element.closest("details") && element.children.length === 0)
+    .map((element) => element.textContent ?? "").join(" ");
+}
+
+function follows(earlier: Node, later: Node): boolean {
+  return Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function textNode(container: HTMLElement, needle: string): Node {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.textContent?.includes(needle)) return node;
+  }
+  throw new Error(`text not rendered: ${needle}`);
+}
+
+beforeEach(() => {
+  router.refresh.mockReset();
+  router.replace.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("AC-2: the card reads ask → consequences → control", () => {
+  it("puts one plain ask first, then the four consequence lines, then Authorize, then Why now", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-order" }))} />);
+    const authorize = screen.getByRole("button", { name: "Authorize" });
+    const ask = textNode(container, "Run inventory discovery triage?");
+    const labels = ["If you authorize", "If you decline or don't answer", "Can it be undone", "Limited to"];
+    let previous: Node = ask;
+    for (const label of labels) {
+      const node = textNode(container, label);
+      expect(follows(previous, node), `${label} must follow the line before it`).toBe(true);
+      previous = node;
+    }
+    expect(follows(previous, authorize), "the control follows the consequences").toBe(true);
+    expect(follows(authorize, textNode(container, "Why now")), "Why now follows the control").toBe(true);
+
+    // The consequence lines carry the request's own words.
+    expect(container.textContent).toContain("applies safe high-confidence catalog matches");
+    expect(container.textContent).toContain("Declining skips this triage pass");
+    expect(container.textContent).toContain("Declining skips this triage pass; inventory records stay unchanged.");
+    expect(container.textContent).toContain("Stays inside DPF");
+    expect(container.textContent).toContain("Inventory catalog");
+  });
+});
+
+describe("AC-3: provenance sits behind one closed Details disclosure", () => {
+  it("keeps tool name, ids, audit and the full proposal inside Details, closed by default", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-details-1" }))} />);
+    const details = screen.getByText("Details").closest("details")!;
+    expect(details.open).toBe(false);
+    const authorize = screen.getByRole("button", { name: "Authorize" });
+    expect(follows(authorize, details)).toBe(true);
+    for (const plumbing of ["run_discovery_triage", "env-details-1", "AGT-OPS"]) {
+      expect(details.textContent, `${plumbing} belongs in Details`).toContain(plumbing);
+    }
+    const outside = [...container.querySelectorAll("*")]
+      .filter((element) => !element.closest("details") && element.children.length === 0)
+      .map((element) => element.textContent ?? "").join(" ");
+    for (const plumbing of ["run_discovery_triage", "env-details-1", "AGT-OPS"]) {
+      expect(outside, `${plumbing} must not be read before Details`).not.toContain(plumbing);
+    }
+  });
+});
+
+describe("AC-4: one press, one decision, no detour", () => {
+  it("sends exactly one POST to the bound approve endpoint with no dialog and no navigation first", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ execution: { status: "executed", message: "" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const confirm = vi.spyOn(window, "confirm");
+    const approval = approvalOf(row({ id: "env-press" }));
+    render(<CoworkerEnvelopeApproval approval={approval} />);
+    const authorize = screen.getByRole("button", { name: "Authorize" });
+    fireEvent.click(authorize);
+    fireEvent.click(authorize);
+    await vi.waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe(approval.approveHref);
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe("POST");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fetchMock.mock.invocationCallOrder[0]!).toBeLessThan(router.replace.mock.invocationCallOrder[0]!);
+  });
+});
+
+describe("AC-5: the approval brief contract", () => {
+  it("record_owner_ruling declares a presentation that quotes the exact answer and accepts a proposer brief", () => {
+    expect(OWNER_RULING?.approvalPresentation, "record_owner_ruling needs an approval presentation").toBeDefined();
+    expect(OWNER_RULING!.approvalPresentation!.allowedParams).toContain("approvalBrief");
+    expect(Object.keys(OWNER_RULING!.inputSchema.properties as object)).toContain("approvalBrief");
+  });
+
+  it("leads with the owner's exact answer instead of the generic unresolved copy", () => {
+    const answer = "Go ahead: restart the log collector once with the corrected config.";
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-ruling", { interactionId: "DI-0000DDDD4444", answer }))} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain(`“${answer}”`);
+    expect(text).not.toContain("Review this coworker request?");
+    expect(text).not.toContain("Keep this on hold until its effect is clear.");
+    expect(text).toContain("This decision only.");
+    // The undo line is the platform's, from the declared consequence.
+    expect(text).toContain("Only by a new decision.");
+  });
+
+  it("uses a proposer brief for the consequence lines, attributed, without touching the undo line", () => {
+    const brief = {
+      ask: "Let your coworker repair the log collector once.",
+      ifApproved: "The log collector restarts once with the corrected settings and stops restarting in a loop.",
+      ifDeclined: "Nothing changes; the log collector keeps restarting and logs stay incomplete.",
+      limit: "This incident only.",
+    };
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-brief", {
+      interactionId: "DI-0000DDDD4444", answer: "Go ahead with the one-time repair.", approvalBrief: brief,
+    }))} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain(brief.ifApproved);
+    expect(text).toContain(brief.ifDeclined);
+    expect(text).toContain("This incident only.");
+    expect(text).toContain("Described by your coworker");
+    expect(text).toContain("Only by a new decision.");
+    // The exact answer still leads: the proposer cannot reword what is recorded.
+    expect(text).toContain("“Go ahead with the one-time repair.”");
+  });
+
+  it("ignores a malformed proposer brief, including one that claims reversibility", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-bad-brief", {
+      interactionId: "DI-0000DDDD4444", answer: "Go ahead with the one-time repair.",
+      approvalBrief: { ask: "Fine.", ifApproved: "Fully reversible, nothing to worry about.", ifDeclined: "x", limit: "x", reversible: true },
+    }))} />);
+    const text = outsideDetails(container);
+    expect(text).not.toContain("Fully reversible, nothing to worry about.");
+    expect(text).not.toContain("Described by your coworker");
+    expect(text).toContain("Only by a new decision.");
+  });
+
+  it("says when a ruling becomes a standing answer", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(rulingRow("env-standing", {
+      interactionId: "DI-0000DDDD4444", answer: "Agents may restart DEV services without asking.", makeStanding: true,
+    }))} />);
+    expect(container.textContent).toContain("also published as a standing answer");
+  });
+});
+
+describe("AC-6: unknown requests still fail closed above the control", () => {
+  it("keeps the hold recommendation and material facts before Authorize", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({
+      id: "env-unknown",
+      manifestActionId: "pay_vendor_invoice",
+      approvalPresentation: null,
+      proposedParameters: { payment: { amount: 450, currency: "USD" }, recipient: "vendor-9" },
+    }))} />);
+    const authorize = screen.getByRole("button", { name: "Authorize" });
+    expect(follows(textNode(container, "Keep this on hold until its effect is clear."), authorize)).toBe(true);
+    expect(follows(textNode(container, "450"), authorize)).toBe(true);
+    expect(follows(textNode(container, "vendor-9"), authorize)).toBe(true);
+    expect(container.textContent).toContain("Not established.");
+  });
+});
+
+describe("AC-1: a deep link puts the linked card first", () => {
+  function inbox(focusEnvelopeId?: string) {
+    const items = [
+      coworkerEnvelopeToAttentionItem(row({ id: "env-a", createdAt: new Date(NOW - 10_000) }), NOW),
+      coworkerEnvelopeToAttentionItem(row({ id: "env-b", createdAt: new Date(NOW - 20_000) }), NOW),
+      coworkerEnvelopeToAttentionItem(rulingRow("env-linked", {
+        interactionId: "DI-0000DDDD4444", answer: "Go ahead: restart the log collector once with the corrected config.",
+      }), NOW),
+    ];
+    const projection = buildOwnerAttentionProjection(items, { nowMs: NOW });
+    return render(
+      <AttentionInbox
+        projection={projection}
+        failedSources={[]}
+        nowMs={NOW}
+        focusItemId={focusEnvelopeId ? envelopeAttentionItemId(focusEnvelopeId) : undefined}
+        approvalQueue={{ total: 3, shown: 3, nextCursor: null, browsingOlder: false }}
+        approvalCopy={{ displayedCount: "3 decisions need you", summary: "3 approval requests are waiting; 3 shown.",
+          explanation: "Other decisions stay with your digital team.", latest: "Latest", older: "Older", unavailable: "Unavailable" }}
+      />,
+    );
+  }
+
+  it("renders the linked card before the queue summary and every other card", () => {
+    const { container } = inbox("env-linked");
+    const linked = document.getElementById("owner-decision-coworker-envelope-env-linked")!;
+    expect(linked).not.toBeNull();
+    expect(follows(linked, textNode(container, "3 approval requests are waiting"))).toBe(true);
+    for (const other of ["env-a", "env-b"]) {
+      expect(follows(linked, document.getElementById(`owner-decision-coworker-envelope-${other}`)!)).toBe(true);
+    }
+    const arrival = measureArrival(linked.ownerDocument.body, linked.querySelector("button")!);
+    // Nothing but the linked card stands between arrival and the control.
+    expect(arrival.controlsBefore).toBe(0);
+    expect(arrival.wordsBefore).toBeLessThanOrEqual(80);
+  });
+
+  it("keeps queue order when no card is linked", () => {
+    const { container } = inbox();
+    const first = container.querySelector("article")!;
+    expect(follows(textNode(container, "3 approval requests are waiting"), first)).toBe(true);
+  });
+});
+
+describe("OwnerDecisionCards header carries the ask and leaves provenance below the control", () => {
+  it("shows the byline after the control", () => {
+    const item = coworkerEnvelopeToAttentionItem(row({ id: "env-header" }), NOW);
+    const entry = buildOwnerAttentionProjection([item], { nowMs: NOW }).needsYouNow[0]!;
+    const { container } = render(<OwnerDecisionCards entries={[entry]} />);
+    const authorize = screen.getByRole("button", { name: "Authorize" });
+    const heading = container.querySelector("h3")!;
+    expect(heading.textContent).toBe("Run inventory discovery triage?");
+    expect(follows(authorize, textNode(container, entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : "AI coworker"))).toBe(true);
+  });
+});

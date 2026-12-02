@@ -7,7 +7,6 @@ import { ownerDecisionCardDomId } from "@/lib/attention/owner-decision-dom-id";
 import type { OwnerAttentionEntry } from "@/lib/attention/owner-projection";
 import { CollapsibleList, ExpandableCard, StatusBadge } from "@/components/ui/report-kit";
 import { Surface } from "@/components/ui/Surface";
-import { envelopePrimaryDecision } from "@/lib/attention/coworker-envelope-decision";
 import { SOURCE_CATALOG } from "@dpf/i18n";
 import { CoworkerEnvelopeApproval } from "./CoworkerEnvelopeApproval";
 import { CoworkerProposalActions } from "./CoworkerProposalActions";
@@ -61,30 +60,16 @@ export function OwnerDecisionCards({
         const disclosureId = ownerDecisionCardDomId(entry.item.id);
         const open = openId === entry.item.id;
         if (entry.item.envelope) {
-          const primary = envelopePrimaryDecision(entry.item.envelope.decision);
+          // BI-713DF34D: the card owns its own order (ask, consequences,
+          // control, then context), so the header lives inside it.
           return (
-            <Surface as="article" key={entry.item.id} id={disclosureId} className="scroll-mt-4 space-y-3">
-              <header>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <h3 className="text-dpf-title font-dpf-medium text-dpf-text">{entry.item.envelope.expiredUnanswered ? SOURCE_CATALOG.approvals.expiredUnanswered.label : primary.title}</h3>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!entry.item.envelope.expiredUnanswered ? (
-                      <StatusBadge
-                        domain="approvalPosture"
-                        status={primary.posture}
-                        label={SOURCE_CATALOG.approvals.card.primary.posture[primary.posture]}
-                        variant="soft"
-                        textTone="body"
-                        size="md"
-                        uppercase={false}
-                      />
-                    ) : null}
-                    {entry.card.tags.map((tag) => <StatusBadge key={`${tag.kind}:${tag.label}`} domain="ownerDecisionImpact" status={tag.kind} label={tag.label} variant="soft" textTone="body" size="md" uppercase={false} />)}
-                  </div>
-                </div>
-                <p className="mt-1 break-words text-dpf-caption text-dpf-muted">{entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : SOURCE_CATALOG.approvals.card.coworkerByline}</p>
-              </header>
-              <CoworkerEnvelopeApproval approval={entry.item.envelope} builderLinks={entry.card.technical.builderActions} />
+            <Surface as="article" key={entry.item.id} id={disclosureId} className="scroll-mt-4">
+              <CoworkerEnvelopeApproval
+                approval={entry.item.envelope}
+                builderLinks={entry.card.technical.builderActions}
+                tags={entry.card.tags}
+                byline={entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : SOURCE_CATALOG.approvals.card.coworkerByline}
+              />
             </Surface>
           );
         }

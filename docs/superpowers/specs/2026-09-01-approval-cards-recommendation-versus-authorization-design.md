@@ -492,3 +492,77 @@ GOV.UK / WAI-ARIA benchmarks:
   [2026-11-28-decision-first-approval-card-prototype.html](2026-11-28-decision-first-approval-card-prototype.html)
   and ordered implementation plan at
   [2026-11-28-decision-first-approval-card.md](../plans/2026-11-28-decision-first-approval-card.md).
+
+## Answer-first approvals and business decisions — BI-713DF34D, 2026-12-01
+
+### Observed problem
+
+An owner answering two requests the same evening reported that it took a lot
+of click-through and boilerplate to reach what needed a yes, and that the
+consequences were hard to understand. Measured on fixtures built from those
+requests:
+
+- **Inbox card (deep link).** 83 words sat above Authorize, none of which said
+  what was being approved. The words being approved (the owner's own recorded
+  answer) were inside a closed disclosure. The owner gave up on the card and
+  answered on a second screen.
+- **Decision record page.** The headline was the caller's whole question,
+  about 170 words of record ids, receipts and negative clauses, under tier,
+  outcome and risk chips and above caller/token metadata. There was no answer
+  control on the page: 211 words and then a link to a second screen.
+
+### Decision
+
+Answer-first, recorded as `DI-DDC19ECBF795` (`answer-first-bounded-brief`,
+over `platform-copy-only` and `required-plain-question`):
+
+1. **Order.** One plain sentence (the ask), then four lines: if you authorize
+   (or say yes), if you decline or don't answer, can it be undone, limited to.
+   Then the control. Why now, recommendation and byline follow the control.
+   Ids, tool names, parameters, provenance, caller, token, options and
+   doctrine sit in one `<details>` (**Details**) that is closed on arrival,
+   including on a deep link. A deep link renders the linked card first.
+2. **Who writes the ask.** Exact parameters win: a registry descriptor may
+   name a `quote` parameter (for `record_owner_ruling`, the owner's own
+   answer) that becomes the ask verbatim, and a `limitWhen` rule that widens
+   the limit line from an exact parameter (a standing answer). Otherwise a
+   caller may supply `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`,
+   bounded per field, with no raw ids. It is shown attributed ("Described by
+   your coworker"). It is ignored whole on the card when malformed, and
+   refused at the boundary by `evaluate_org_business_decision`.
+3. **What a caller never writes.** The undo line and the posture badge come
+   from the registry and declared consequence only. A brief cannot change
+   them. This keeps the rule above: no model-written summary substitutes for
+   exact consequences. The brief may restate them, the exact request stays
+   one disclosure away, and the platform still states reversibility.
+4. **Fallback for a decision without a usable brief.** If the question's first
+   sentence is short and plain, it is the ask. Otherwise the page says "Your
+   coworker needs your answer on a business question" and points to Details.
+   It never headlines a wall of ids. Review & adjust uses the same ask, with
+   the recorded wording under **Full question**.
+5. **Answer on the same page.** A WWWD decision waiting for a human answer
+   renders the existing capture form on its own record page. It uses the same
+   server action and the same `humanCaptureOutcome` admission, so no new
+   authority is added.
+
+Labels stay **Authorize** and **Decline** on coworker requests (this spec's
+rule that neither stage is called approval).
+
+### After (same fixtures)
+
+| Surface | Words before control | Controls before | Clicks to approved words | Screens |
+| --- | --- | --- | --- | --- |
+| Inbox card, deep link (before → after) | 83 → 74 | 0 → 0 | 1 → 0 | 2 → 1 |
+| Decision page, with brief | 211 → 87 | 1 → 1 (back link) | n/a | 2 → 1 |
+| Decision page, no brief | 211 → 70 | 1 → 1 (back link) | n/a | 2 → 1 |
+
+No raw ids appear before the control on either surface. Human comprehension
+time is unmeasured until an operator trial runs.
+
+### Non-goals
+
+No change to authority, binding, fingerprints, expiry, on-behalf or
+standing-ruling behaviour. Nothing is auto-approved. The `question` field of
+the decision tool is unchanged: it still carries context for scoring.
+Requiring a brief would break existing callers, so a missing brief degrades
+to the fallback.

@@ -16,6 +16,12 @@ import { getErrorMessage } from "@/lib/shared/get-error-message";
 // and gives the bundler a second copy of the same chunk to place.
 import { admitToOrgBusinessGate, DECISION_SCOPE_PICK_LIST } from "@/lib/decision-perspective/decision-scope-admission";
 import { TOOL_CONSEQUENCES, type ToolConsequence } from "@/lib/tool-consequence";
+import {
+  APPROVAL_BRIEF_INPUT_SCHEMA,
+  APPROVAL_BRIEF_PARAM,
+  approvalBriefProblem,
+  parseProposerApprovalBrief,
+} from "@/lib/tool-approval-presentation";
 
 const definitions: RegisteredToolDefinition[] = [
   {
@@ -50,7 +56,7 @@ const definitions: RegisteredToolDefinition[] = [
   {
     name: "evaluate_org_business_decision",
     description:
-      "Weigh a business decision against your organization's recorded stance and record its evaluation and escalation route. Damaging decisions require a person; unresolved non-damaging decisions require independent review. Platform fallback is advisory when the organization has no applicable stance. Declare known consequences and configured threshold crossings so they remain visible even when evaluation fails.",
+      "Weigh a business decision against your organization's recorded stance and record its evaluation and escalation route. Damaging decisions require a person; unresolved non-damaging decisions require independent review. Platform fallback is advisory when the organization has no applicable stance. Declare known consequences and configured threshold crossings so they remain visible even when evaluation fails. When a person may have to answer, include approvalBrief: they read its one-sentence ask first, so keep ids, record numbers and evidence in question, not in the brief.",
     inputSchema: {
       type: "object",
       properties: {
@@ -82,6 +88,7 @@ const definitions: RegisteredToolDefinition[] = [
             + DECISION_SCOPE_PICK_LIST.map(({ ref, definition }) => `${ref}: ${definition}`).join(" ")
             + " If no scope is declared, the tool returns decision_scope_required with a pick list. Consult the owning scope and re-call with the explicit choice. The tool does not infer scope from the question wording.",
         },
+        [APPROVAL_BRIEF_PARAM]: APPROVAL_BRIEF_INPUT_SCHEMA,
       },
       required: ["question", "options", "domainClass", "riskTier"],
     },
@@ -148,6 +155,16 @@ async function evaluateOrgBusinessDecision(
     };
   }
 
+  // The person who may have to answer reads the brief's ask first. A brief
+  // that is given but unusable is refused here, so the caller fixes it instead
+  // of the person parsing ids (BI-713DF34D).
+  const rawBrief = params[APPROVAL_BRIEF_PARAM];
+  const briefProblem = rawBrief === undefined || rawBrief === null ? null : approvalBriefProblem(rawBrief);
+  if (briefProblem) {
+    return { success: false, error: "invalid_params", message: briefProblem };
+  }
+  const approvalBrief = rawBrief === undefined || rawBrief === null ? undefined : parseProposerApprovalBrief(rawBrief) ?? undefined;
+
   const parsedFeatures = parseOptionFeatures(options, params["optionFeatures"]);
   if (!parsedFeatures.ok) {
     return { success: false, error: "invalid_params", message: parsedFeatures.message };
@@ -189,6 +206,7 @@ async function evaluateOrgBusinessDecision(
     routeContext: context?.routeContext ?? "/coworker-business",
     triggeredByUserId: userId,
     caller: callerFromContext(context),
+    ...(approvalBrief ? { approvalBrief } : {}),
   });
 
   const rationale = decision.evaluation.rationale;
