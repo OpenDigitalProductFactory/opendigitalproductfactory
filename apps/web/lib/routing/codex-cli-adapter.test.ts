@@ -63,6 +63,8 @@ function makeMockProcess(): MockProcess {
 }
 
 
+const captureReviewLaunch = vi.hoisted(() => vi.fn(async (_request: unknown, _adapter: string, sandbox: string) => sandbox));
+vi.mock("./native-review-closure.server", () => ({ captureSharedNativeReviewLaunch: captureReviewLaunch }));
 const mockSpawn = vi.fn();
 const mockExecAsync = vi.fn();
 
@@ -139,6 +141,17 @@ function makeRequest(overrides?: Partial<AdapterRequest>): AdapterRequest {
 }
 
 // ── writeContainerFileViaStdin ────────────────────────────────────────────────
+
+it("fails closed on a native review capture failure before auth, home or CLI preparation", async () => {
+  vi.clearAllMocks();
+  captureReviewLaunch.mockRejectedValueOnce(new Error("native-review-launch-capture-failed"));
+  mockExecAsync.mockRejectedValue(new Error("private home must not be prepared"));
+  const { codexCliAdapter } = await import("./codex-cli-adapter");
+  await expect(codexCliAdapter.execute(makeRequest())).rejects.toMatchObject({ name: "NativeCliExecutionUncertainError" });
+  expect(captureReviewLaunch).toHaveBeenCalledOnce();
+  expect(mockExecAsync).not.toHaveBeenCalled();
+  expect(mockSpawn).not.toHaveBeenCalled();
+});
 
 describe("writeContainerFileViaStdin", () => {
   beforeEach(() => {

@@ -156,12 +156,13 @@ export async function writeContainerFileViaStdin(
   b64Data: string,
   destPath: string,
   mode = "644",
+  sandboxContainer = SANDBOX_CONTAINER,
 ): Promise<void> {
   const spawn = lazyChildProcess().spawn;
   await new Promise<void>((resolve, reject) => {
     const proc = spawn(
       "docker",
-      ["exec", "-i", SANDBOX_CONTAINER, "sh", "-c", `base64 -d > ${destPath} && chmod ${mode} ${destPath}`],
+      ["exec", "-i", sandboxContainer, "sh", "-c", `base64 -d > ${destPath} && chmod ${mode} ${destPath}`],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
 
@@ -202,14 +203,14 @@ export async function writeContainerFileViaStdin(
  * credential the driver cannot resolve is an auth failure the fallback chain
  * moves past.
  */
-async function stageCodexAuth(providerId: string, authHome: string, connectionId?: string, expectedExecutionVersion?: string): Promise<void> {
+async function stageCodexAuth(sandboxContainer: string, providerId: string, authHome: string, connectionId?: string, expectedExecutionVersion?: string): Promise<void> {
   let auth: CodexAuth;
   try {
     auth = await resolveCodexAuth(providerId, connectionId ? { connectionId, ...(expectedExecutionVersion ? { expectedExecutionVersion } : {}) } : undefined);
   } catch (error) {
     throw new InferenceError((error as Error).message, "auth", providerId);
   }
-  await writeContainerFileViaStdin(Buffer.from(codexAuthJson(auth)).toString("base64"), `${authHome}/auth.json`, "600");
+  await writeContainerFileViaStdin(Buffer.from(codexAuthJson(auth)).toString("base64"), `${authHome}/auth.json`, "600", sandboxContainer);
 }
 
 // ─── Codex CLI adapter ─────────────────────────────────────────────────────
@@ -226,6 +227,11 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
     const nativeReads = Boolean(request.mcpSession?.readOnlyToolNames);
     const poolIdentity = request.plan.providerConnectionId ? { providerId, providerConnectionId: request.plan.providerConnectionId } : undefined;
     const startMs = Date.now();
+    const sandboxContainer = await import("./native-review-closure.server")
+      .then(({ captureSharedNativeReviewLaunch }) => captureSharedNativeReviewLaunch(request, "codex-cli", SANDBOX_CONTAINER))
+      .catch(() => {
+        throw new NativeCliExecutionUncertainError(providerId);
+      });
 
     const authHome = `/tmp/dpf-codex-auth-${randomUUID()}`;
     const imageInput = codexImageInput(messages, authHome);
@@ -293,18 +299,18 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
     let containerDispatchStarted = false;
 
     try {
-      await execAsync(`docker exec ${SANDBOX_CONTAINER} sh -c 'mkdir -p ${authHome} && chmod 700 ${authHome}'`, { timeout: 5_000 });
-      await stageCodexAuth(providerId, authHome, request.plan.providerConnectionId, request.plan.providerConnectionVersion);
+      await execAsync(`docker exec ${sandboxContainer} sh -c 'mkdir -p ${authHome} && chmod 700 ${authHome}'`, { timeout: 5_000 });
+      await stageCodexAuth(sandboxContainer, providerId, authHome, request.plan.providerConnectionId, request.plan.providerConnectionVersion);
       // Write prompt via stdin to avoid the POSIX ARG_MAX limit (BI-2685C1E5).
       // See writeContainerFileViaStdin for full rationale.
       const promptB64 = Buffer.from(prompt).toString("base64");
-      await writeContainerFileViaStdin(promptB64, promptFile);
-      for (const image of imageInput.images) await writeContainerFileViaStdin(image.base64, image.path, "600");
+      await writeContainerFileViaStdin(promptB64, promptFile, "644", sandboxContainer);
+      for (const image of imageInput.images) await writeContainerFileViaStdin(image.base64, image.path, "600", sandboxContainer);
 
       if (nativeReads) {
         const { codexReadMcpConfig } = await import("./codex-read-mcp");
         const config = await codexReadMcpConfig(request.mcpSession!, tools ?? [], process.env.INTERNAL_PORTAL_URL ?? "http://portal:3000");
-        await writeContainerFileViaStdin(Buffer.from(config).toString("base64"), `${authHome}/config.toml`);
+        await writeContainerFileViaStdin(Buffer.from(config).toString("base64"), `${authHome}/config.toml`, "644", sandboxContainer);
       }
 
       // 4. Build runner script
@@ -314,7 +320,7 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
         home: authHome, cwd: authHome, promptFile, timeoutMs: CLI_TIMEOUT_MS, env: { CODEX_HOME: authHome } });
 
       const scriptB64 = Buffer.from(script).toString("base64");
-      await writeContainerFileViaStdin(scriptB64, runnerScript, "755");
+      await writeContainerFileViaStdin(scriptB64, runnerScript, "755", sandboxContainer);
 
       // 5. Spawn the CLI process
       console.log(`[codex-cli-adapter] Dispatching: thread=${request.mcpSession?.threadId ?? "—"}, model=${modelId}, provider=${providerId}, messages=${messages.length}`);
@@ -325,7 +331,7 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
       // block cleans up the regular temp file. Keep the last 20 to bound
       // disk use.
       await execAsync(
-        `docker exec ${SANDBOX_CONTAINER} sh -c 'mkdir -p /tmp/codex-dispatch-archive && cp ${promptFile} /tmp/codex-dispatch-archive/${slug}.txt && ls -1t /tmp/codex-dispatch-archive/*.txt 2>/dev/null | tail -n +21 | xargs -r rm -f'`,
+        `docker exec ${sandboxContainer} sh -c 'mkdir -p /tmp/codex-dispatch-archive && cp ${promptFile} /tmp/codex-dispatch-archive/${slug}.txt && ls -1t /tmp/codex-dispatch-archive/*.txt 2>/dev/null | tail -n +21 | xargs -r rm -f'`,
         { timeout: 5_000 },
       ).catch(() => {});
 
@@ -336,7 +342,7 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
       // outside the slot so slots turn over on real inference, not prep.
       const { stdout, diagnostics } = await withCliSlot(() => new Promise<{ stdout: string; diagnostics: NativeCliDiagnostics }>((resolve, reject) => {
         const proc = spawnCb("docker", [
-          "exec", SANDBOX_CONTAINER, "node", runnerScript,
+          "exec", sandboxContainer, "node", runnerScript,
         ]);
         containerDispatchStarted = true;
 
@@ -468,7 +474,7 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
     } finally {
       // Clean up temp files (fire-and-forget)
       if (!containerDispatchStarted) await execAsync(
-        `docker exec ${SANDBOX_CONTAINER} sh -c 'rm -rf ${authHome}'`, { timeout: 5_000 },
+        `docker exec ${sandboxContainer} sh -c 'rm -rf ${authHome}'`, { timeout: 5_000 },
       ).catch(() => {});
     }
   },

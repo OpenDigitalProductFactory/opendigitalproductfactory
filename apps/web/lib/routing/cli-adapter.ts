@@ -56,6 +56,13 @@ export const cliAdapter: ExecutionAdapterHandler = {
     const { providerId, modelId, messages, systemPrompt, tools, mcpSession } = request;
     const poolIdentity = request.plan.providerConnectionId ? { providerId, providerConnectionId: request.plan.providerConnectionId } : undefined;
     const startMs = Date.now();
+    const sandboxContainer = await import("./native-review-closure.server")
+      .then(({ captureSharedNativeReviewLaunch }) => captureSharedNativeReviewLaunch(request, "claude-cli", SANDBOX_CONTAINER))
+      .catch(() => {
+        // An earlier turn of the original may have effects. Do not fall back
+        // when this turn cannot establish its capture boundary.
+        throw new NativeCliExecutionUncertainError(providerId);
+      });
 
     // 1. Resolve auth through the Claude driver (one resolver for every Claude path).
     const connectionId = request.plan.providerConnectionId;
@@ -203,15 +210,15 @@ export const cliAdapter: ExecutionAdapterHandler = {
     let containerDispatchStarted = false;
 
     try {
-      await execAsync(`docker exec ${SANDBOX_CONTAINER} sh -c 'mkdir -p ${authHome} && chmod 700 ${authHome} && chown node:node ${authHome}'`, { timeout: 5_000 });
+      await execAsync(`docker exec ${sandboxContainer} sh -c 'mkdir -p ${authHome} && chmod 700 ${authHome} && chown node:node ${authHome}'`, { timeout: 5_000 });
       // Write prompt and system prompt to sandbox. Content is streamed via the
       // child's stdin (writeSandboxFile → dockerExecWriteStdin), NOT embedded in
       // the docker exec command — so secrets staged this way (the OAuth token /
       // mcp-config JWT below) never enter argv, a `ps` listing, or an exec log
       // (BI-AFEF038A).
       const writes: Promise<unknown>[] = [
-        writeSandboxFile({ containerId: SANDBOX_CONTAINER, path: promptFile, content: prompt, mode: "600", chownNodeUser: true, timeoutMs: 5_000 }),
-        writeSandboxFile({ containerId: SANDBOX_CONTAINER, path: systemFile, content: fullSystemPrompt, mode: "600", chownNodeUser: true, timeoutMs: 5_000 }),
+        writeSandboxFile({ containerId: sandboxContainer, path: promptFile, content: prompt, mode: "600", chownNodeUser: true, timeoutMs: 5_000 }),
+        writeSandboxFile({ containerId: sandboxContainer, path: systemFile, content: fullSystemPrompt, mode: "600", chownNodeUser: true, timeoutMs: 5_000 }),
       ];
 
       if (mcpJwt) {
@@ -231,7 +238,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
         };
         writes.push(
           writeSandboxFile({
-            containerId: SANDBOX_CONTAINER,
+            containerId: sandboxContainer,
             path: mcpConfigFile,
             content: JSON.stringify(mcpConfig),
             chownNodeUser: true,
@@ -247,7 +254,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
       const credential = claudeCredential(auth);
       if (auth.mode === "oauth") {
         try {
-          await writeSandboxFile({ containerId: SANDBOX_CONTAINER, path: tokenFile, content: credential.value, chownNodeUser: true, mode: "600", timeoutMs: 5_000 });
+          await writeSandboxFile({ containerId: sandboxContainer, path: tokenFile, content: credential.value, chownNodeUser: true, mode: "600", timeoutMs: 5_000 });
         } catch {
           // BI-1291B677 / BI-AFEF038A: the token now streams via stdin so it no
           // longer enters the command surface, but keep this belt-and-suspenders
@@ -257,7 +264,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
           throw new Error("Failed to stage the CLI OAuth token into the sandbox.");
         }
       } else {
-        await writeSandboxFile({ containerId: SANDBOX_CONTAINER, path: tokenFile, content: credential.value, chownNodeUser: true, mode: "600", timeoutMs: 5_000 });
+        await writeSandboxFile({ containerId: sandboxContainer, path: tokenFile, content: credential.value, chownNodeUser: true, mode: "600", timeoutMs: 5_000 });
       }
 
       // Build the CLI command.
@@ -293,7 +300,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
         home: authHome, cwd: authHome, promptFile, systemPromptFile: systemFile, timeoutMs: CLI_TIMEOUT_MS,
         env: { CLAUDE_CONFIG_DIR: authHome }, secretFile: { path: tokenFile, variable: credential.envVar } });
 
-      await writeSandboxFile({ containerId: SANDBOX_CONTAINER, path: runnerScript, content: script, mode: "755", timeoutMs: 5_000 });
+      await writeSandboxFile({ containerId: sandboxContainer, path: runnerScript, content: script, mode: "755", timeoutMs: 5_000 });
 
       // 6. Spawn the CLI process
       console.log(
@@ -309,7 +316,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
       // slot so slots turn over on real inference, not setup.
       const { stdout, diagnostics } = await withCliSlot(() => new Promise<{ stdout: string; diagnostics: NativeCliDiagnostics }>((resolve, reject) => {
         const proc = spawnCb("docker", [
-          "exec", "--user", "node", SANDBOX_CONTAINER, "node", runnerScript,
+          "exec", "--user", "node", sandboxContainer, "node", runnerScript,
         ]);
         containerDispatchStarted = true;
 
@@ -459,7 +466,7 @@ export const cliAdapter: ExecutionAdapterHandler = {
       // so a leaked sandbox shell can't dump the bearer from disk after the
       // call returns.
       if (!containerDispatchStarted) await execAsync(
-        `docker exec ${SANDBOX_CONTAINER} sh -c 'rm -rf ${authHome}'`, { timeout: 5_000 },
+        `docker exec ${sandboxContainer} sh -c 'rm -rf ${authHome}'`, { timeout: 5_000 },
       ).catch(() => {});
     }
   },

@@ -71,9 +71,14 @@ function decision(alternative?: string): RouteDecision {
     excludedCount: 0, excludedReasons: [], policyRulesApplied: [], taskType: "build-review",
     sensitivity: "internal", timestamp: new Date() };
 }
+async function drainCliTimers() {
+  // The first adapter invocation may still be loading its capture module.
+  await vi.dynamicImportSettled();
+  await vi.runAllTimersAsync();
+}
 async function settle<T>(promise: Promise<T>) {
   const result = promise.then(value => ({ value }), error => ({ error }));
-  await vi.runAllTimersAsync();
+  await drainCliTimers();
   return result;
 }
 beforeEach(() => {
@@ -101,11 +106,11 @@ it("records stdout quota capacity before the fallback can dispatch", async () =>
   mocks.poolLimit.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
   const pending = callWithFallbackChain(decision("local"), request.messages, request.systemPrompt)
     .then(value => ({ value }), error => ({ error }));
-  await vi.runAllTimersAsync();
+  await drainCliTimers();
   expect(mocks.poolLimit).toHaveBeenCalledOnce();
   expect(mocks.callProvider.mock.calls.some(call => call[0] === "local")).toBe(false);
   release();
-  await vi.runAllTimersAsync();
+  await drainCliTimers();
   expect(await pending).toMatchObject({ value: { providerId: "local" } });
 });
 it.each(["codex", "local"])("fails over from actual Claude adapter to eligible %s", async alternative => {
