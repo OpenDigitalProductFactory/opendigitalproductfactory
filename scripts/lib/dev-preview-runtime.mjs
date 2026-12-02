@@ -250,6 +250,7 @@ export function previewLeaseEventSummary(event, startupTiming) {
   else if (reason === 'preview_process_unavailable') category = 'process-unavailable';
   else if (reason === 'preview_owned_fence_unverified') category = 'owned-cleanup';
   else if (['preview_startup_exceeded_budget', 'preview_init_not_running',
+    'preview_init_status_unverified', 'preview_init_exceeded_ceiling',
     'preview_init_progress_stalled', 'preview_serve_startup_exceeded_budget'].includes(reason)) category = 'startup-liveness';
   else if (/timed out|ETIMEDOUT/i.test(reason)) category = 'transport-timeout';
   else if (/ECONNRESET|ECONNREFUSED/i.test(reason)) category = 'transport-connection';
@@ -300,16 +301,28 @@ export async function stopOwnedPreviewContainers({ runner, leaseId, projectName,
   if (failures.length) throw new AggregateError(failures, 'preview_owned_cleanup_failed');
 }
 
-// Keep a local no-progress fence, independent of the server's contended hold
-// and native TTL. Preparation or initialization must not consume readiness time.
+// BI-E95458DE: an unchecked initializer renewed for ~86 minutes before a
+// portal existed. Keep both a local inactivity budget and an absolute init
+// ceiling (two default idle windows). Write activity is not proof of committed
+// clone progress. Neither budget changes the server's contended hold or TTL,
+// and initialization must not consume readiness time.
 export const PREVIEW_STARTUP_BUDGET_MS = 20 * 60_000;
+export const PREVIEW_INIT_CEILING_MS = 2 * PREVIEW_STARTUP_BUDGET_MS;
 export const PREVIEW_READY_BUDGET_MS = 120_000;
 // `compose run` may not have created the init container by the first renewal.
 export const PREVIEW_INIT_GRACE_MS = 30_000;
 
 export function previewStartupBudgetMs(env = process.env) {
-  const minutes = Number(env.DPF_DEV_PORTAL_STARTUP_BUDGET_MINUTES);
-  return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : PREVIEW_STARTUP_BUDGET_MS;
+  return configuredBudgetMs(env.DPF_DEV_PORTAL_STARTUP_BUDGET_MINUTES, PREVIEW_STARTUP_BUDGET_MS);
+}
+
+export function previewInitCeilingMs(env = process.env) {
+  return configuredBudgetMs(env.DPF_DEV_PORTAL_INIT_MAX_MINUTES, PREVIEW_INIT_CEILING_MS);
+}
+
+function configuredBudgetMs(value, fallback) {
+  const ms = Number(value) * 60_000;
+  return Number.isFinite(ms) && ms > 0 ? ms : fallback;
 }
 
 /** Why renewal must stop during startup, or null while startup is still live. */
@@ -349,6 +362,46 @@ export function createPreviewCloneProgress(read) {
     previous = sample;
     return progressed;
   };
+}
+
+function previewInitCeilingHold(startup, nowMs, initCeilingMs) {
+  return startup.phase === 'init' && nowMs - startup.phaseStartedAtMs >= initCeilingMs
+    ? { success: false, error: 'preview_init_exceeded_ceiling' } : null;
+}
+
+export async function checkPreviewStartupRenewal({ startup, observeInit, observeCloneProgress, budgetMs,
+  initCeilingMs = PREVIEW_INIT_CEILING_MS, now = () => performance.now() }) {
+  const ceilingHold = () => previewInitCeilingHold(startup, now(), initCeilingMs);
+  let hold = ceilingHold();
+  if (hold) return hold;
+  let running;
+  if (startup.phase === 'init') {
+    try { running = await observeInit(); } catch {}
+    hold = ceilingHold();
+    if (hold) return hold;
+    if (startup.phase === 'init' && typeof running !== 'boolean') {
+      // Unreachable Docker is not a stopped container. Retry only within the
+      // last native authority interval, with no authority renewal on this read.
+      return { success: false, error: 'preview_init_status_unverified', data: { retryable: true } };
+    }
+  }
+  if (running && startup.phase === 'init' && startup.sanitizeAt != null && startup.sanitizeFinishedAt == null
+      && await observeCloneProgress() && startup.phase === 'init' && startup.sanitizeFinishedAt == null) {
+    startup.lastInitProgressAtMs = now();
+  }
+  hold = ceilingHold();
+  if (hold) return hold;
+  const stalled = previewStartupLiveness({ ...startup, nowMs: now(), budgetMs, initRunning: running });
+  return stalled ? { success: false, error: stalled } : null;
+}
+
+export async function verifyPreviewHealth({ body, sha, leaseId, inspect, deadline, signal, now = () => performance.now() }) {
+  if (body?.status !== 'ok' || signal?.aborted) return false;
+  // Preserved feature commits may predate the optional identity response.
+  // The owned container and source are always verified independently.
+  if (body.preview && (body.preview.sourceSha !== sha || body.preview.leaseId !== leaseId)) throw new Error('preview_served_identity_mismatch');
+  await inspect();
+  return !signal?.aborted && now() < deadline;
 }
 
 export async function runPreviewLifecycle({ compose, inspect, verifySource, stopOwned, ready, wait, active, signal, onPhase = () => {}, onInitEvent = () => {} }) {
@@ -496,10 +549,12 @@ async function runAdmittedPreview(env, cleanupState) {
       cleanupState.supervised = true;
       const startup = { phase: 'prepare', phaseStartedAtMs: performance.now() };
       const budgetMs = previewStartupBudgetMs(env);
+      const initCeilingMs = previewInitCeilingMs(env);
       const observedCloneProgress = createPreviewCloneProgress(() => probePreviewCloneProgress({ compose, runner,
         projectName: state.composeProjectName || 'dpf' }));
-      const initRunning = async () => {
-        try { return (await runner.run(['inspect', '--format', '{{.State.Running}}', initName], { timeoutMs: 5000 })) === 'true'; } catch { return false; }
+      const observeInit = async () => {
+        const running = await runner.run(['inspect', '--format', '{{.State.Running}}', initName], { timeoutMs: 5000 });
+        return running === 'true' ? true : running === 'false' ? false : null;
       };
       let readyForAttestation = false;
       const attestAfterRenewal = createPreviewDatabaseAttestationTrigger({
@@ -535,13 +590,7 @@ async function runAdmittedPreview(env, cleanupState) {
                 body = response.ok ? await response.json() : null;
               } catch {}
               if (stopped.signal.aborted) return false;
-              if (body?.status === 'ok') {
-                // Preserved feature commits may predate the optional identity
-                // health payload. Actual binding is checked independently.
-                if (body.preview && (body.preview.sourceSha !== sha || body.preview.leaseId !== leaseId)) throw new Error('preview_served_identity_mismatch');
-                await inspect();
-                if (stopped.signal.aborted) return false;
-                if (performance.now() >= deadline) continue;
+              if (await verifyPreviewHealth({ body, sha, leaseId, inspect, deadline, signal: stopped.signal }) && !stopped.signal.aborted) {
                 readyForAttestation = true;
                 console.log(`Contributor preview bound to ${branch} @ ${sha}; initialization complete.`);
                 return true;
@@ -578,13 +627,13 @@ async function runAdmittedPreview(env, cleanupState) {
             if (error?.message === 'preview_process_unavailable') throw error;
             return { success: false, error: 'preview_binding_changed' };
           }
-          const running = startup.phase === 'init' && await initRunning();
-          if (running && startup.phase === 'init' && startup.sanitizeAt != null && startup.sanitizeFinishedAt == null
-              && await observedCloneProgress() && startup.phase === 'init') startup.lastInitProgressAtMs = performance.now();
-          const stalled = previewStartupLiveness({ ...startup, nowMs: performance.now(), budgetMs, initRunning: running });
-          if (stalled) return { success: false, error: stalled };
+          const startupHold = await checkPreviewStartupRenewal({ startup, observeInit, observeCloneProgress: observedCloneProgress,
+            budgetMs, initCeilingMs });
+          if (startupHold) return startupHold;
           const hostPressure = await sampleLocalCiHostPressure({ rootPath: worktree, evidenceIsolationHealthy: true });
           if (stopped.signal.aborted) return;
+          const ceilingHold = previewInitCeilingHold(startup, performance.now(), initCeilingMs);
+          if (ceilingHold) return ceilingHold;
           const renewed = await call('renew_nonprod_environment_lease', { leaseId, ownerSessionId, ttlMinutes: 2, hostPressure });
           void attestAfterRenewal(readyForAttestation, renewed);
           return renewed;
