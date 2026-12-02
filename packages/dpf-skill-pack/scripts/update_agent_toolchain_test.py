@@ -1063,6 +1063,75 @@ class ClaudeCopyOnlyTest(unittest.TestCase):
                 native.assert_not_called()
                 self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
 
+    def test_registration_proof_cannot_add_a_recovery_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, shared, _version, _digest, report, args = self._signed_copy_fixture(root)
+            registered, unrelated = root / "registered", root / "unrelated"
+            registered.mkdir()
+            unrelated.mkdir()
+            row = {"scope": "project", "projectPath": str(registered), "installPath": str(shared), "version": "0.2.22"}
+            updater.write_json(updater.claude_installed_plugins_path(home), {"plugins": {updater.CLAUDE_PLUGIN_ID: [row]}})
+            scratch = shared.parent / ".dpf-claude-copy-recovery"
+            proof_path = scratch / "observed-registrations.json"
+            journal = home / ".dpf/toolchain-agent/claude-copy-recovery.json"
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary", return_value="/fake/claude"
+            ), patch.object(updater, "claude_marketplace_mismatch", return_value=None), patch.object(
+                updater, "_refresh_existing_claude_copy", return_value="synthetic interrupted refresh"
+            ) as native:
+                self.assertEqual(updater._main(args), 1)
+                journal_bytes = journal.read_bytes()
+                proof = json.loads(proof_path.read_text())
+                proof["targets"].append({**row, "projectPath": str(unrelated)})
+                updater.write_json(proof_path, proof)
+                native.reset_mock()
+                self.assertEqual(updater._main(args + ["--dry-run"]), 0)
+                clients = json.loads(report.read_text())["clients"]
+                self.assertEqual([item["scope"] for item in clients], [f"project:{registered}"])
+                self.assertEqual(journal.read_bytes(), journal_bytes)
+                native.assert_not_called()
+
+    def test_apply_restores_interrupted_shared_copy_before_invalid_journal_refusal(self) -> None:
+        class Interrupted(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, shared, _version, _digest, report, args = self._signed_copy_fixture(root)
+            project = root / "registered"
+            project.mkdir()
+            updater.write_json(updater.claude_installed_plugins_path(home), {"plugins": {updater.CLAUDE_PLUGIN_ID: [
+                {"scope": "project", "projectPath": str(project), "installPath": str(shared), "version": "0.2.22"},
+            ]}})
+            (shared / "claude.mcp.json").write_bytes(b'{"fixture":"restore these bytes"}\n')
+            before = {path.relative_to(shared): path.read_bytes() for path in shared.rglob("*") if path.is_file()}
+            replace = os.replace
+
+            def interrupt_promotion(source, destination):
+                if Path(source).name == "next" and Path(destination) == shared:
+                    self.assertFalse(shared.exists())
+                    raise Interrupted()
+                return replace(source, destination)
+
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary", return_value="/fake/claude"
+            ), patch.object(updater, "claude_marketplace_mismatch", return_value=None), patch.object(
+                updater, "_refresh_existing_claude_copy"
+            ) as native:
+                with patch("os.replace", side_effect=interrupt_promotion), self.assertRaises(Interrupted):
+                    updater._main(args)
+                self.assertFalse(shared.exists())
+                project.rmdir()
+                self.assertEqual(updater._main(args + ["--dry-run"]), 3)
+                self.assertFalse(shared.exists())
+                self.assertEqual(updater._main(args), 3)
+                self.assertEqual(json.loads(report.read_text())["refusal"]["code"], "copy_recovery_refused")
+                self.assertTrue(shared.is_dir())
+                self.assertEqual({path.relative_to(shared): path.read_bytes()
+                                  for path in shared.rglob("*") if path.is_file()}, before)
+                native.assert_not_called()
+
     def test_failed_project_refresh_is_visible_and_resumes_the_missing_registration(self) -> None:
         import shutil
         from installed_copy_freshness import delivered_digest
