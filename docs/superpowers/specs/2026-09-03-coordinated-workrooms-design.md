@@ -729,10 +729,12 @@ branch, no lease and no single item, and their stalls already reach the
 workroom-stall source.
 
 Build Studio keeps exclusive stage dispatch for rooms in its custody. An
-independent bounded settlement read matches a room's bound repository, PR
-number and URL, and authored head to the verified provider merge observation.
-This includes custody rooms, even when the item remains open for later slices.
-The PR delivery summary and a branch/time match are not proof. No trusted
+independent bounded settlement read requires a verified provider merge with
+the same repository and authored head. A bound room also needs its PR number
+and URL to match. A fully unbound room needs the same branch as well as the
+exact head. A partial binding is withheld. This includes custody rooms, even
+when the item remains open for later slices. The PR delivery summary and a
+branch/time match are not proof. No trusted
 patch-equivalence record is currently read by this rule, so a head mismatch
 leaves the room held.
 
@@ -740,8 +742,10 @@ In one transaction the overseer locks the linked item before the room, rechecks
 the source and exact scope snapshot, settles only EDIT generations recorded
 before the merge, and records the rule. An edit issued or refreshed at or
 after the merge is newer or uncertain and is not released. R1 archives only
-when the item is terminal and no newer edit would be displaced. Otherwise R6
-settles scope without archiving. A fully settled exact PR no longer blocks the
+when the item is terminal and no newer edit would be displaced. Ordinary
+unbound rooms can still close under R2/R5 with a proven delivered branch and
+no newer edit displaced by exact-PR closeout. Otherwise R6 settles scope
+without archiving. A fully settled exact PR no longer blocks the
 next item's source attempt through its old lease or 24-hour resume grace. The
 stored observation applies only while the room still names the same authored
 head and has no edit claims. It is not authority to reap the room.
@@ -765,10 +769,12 @@ completion-readiness transition, which needs evidence the overseer does not own.
 Scope is released through `releaseWorkCapsuleScope`. Both writers record their
 own activity rows; the overseer row adds the rule and the facts it read.
 
-For ordinary non-PR branch closeout the overseer uses positive local trunk
-reachability. An open provider observation still informs routing, but the
-reaper's broader branch/time fallback is not used for the overseer's bound-PR
-writes. Missing or mismatched bound-PR proof cannot free edit scope or close the room.
+Ordinary unbound rooms may prove delivery through an exact provider merge or
+positive local trunk reachability. The exact provider proof preserves R2/R5
+for squash merges and runtimes without a checkout. An open provider
+observation still informs routing. The reaper's broader branch/time fallback
+is never proof for the overseer's scope writes. Missing or mismatched bound-PR
+proof cannot free edit scope or close the room.
 
 R4 derives what it can. When the item has no size and the room declares a
 delivery shape, the size the shape implies (`DELIVERY_SHAPE_SIZE`) is recorded

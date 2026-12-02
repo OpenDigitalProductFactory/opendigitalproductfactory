@@ -50,7 +50,7 @@ describe.skipIf(!url)("Build Studio closeout on PostgreSQL", () => {
       CREATE TABLE "BacklogItem" ("id" text PRIMARY KEY, "itemId" text, "status" text);
       CREATE TABLE "WorkCapsule" ("id" text PRIMARY KEY, "executorKind" text, "archivedAt" timestamptz,
         "status" text, "idempotencyKey" text, "scopeClaims" jsonb, "workspaceState" jsonb, "repositoryFullName" text,
-        "pullRequestNumber" int, "pullRequestUrl" text, "headSha" text, "baseSha" text, "backlogItemId" text, "updatedAt" timestamptz);
+        "pullRequestNumber" int, "pullRequestUrl" text, "headSha" text, "baseSha" text, "backlogItemId" text, "updatedAt" timestamptz, "headBranch" text);
     `);
     await writer.query('INSERT INTO "BacklogItem" VALUES ($1,$2,$3)', [item.id, item.itemId, item.status]);
     await insertRooms(room.id, 1, now, room.scopeClaims);
@@ -63,14 +63,16 @@ describe.skipIf(!url)("Build Studio closeout on PostgreSQL", () => {
     }
   });
 
-  function insertRooms(prefix: string, count: number, time: Date, claims: unknown[], overrides: { head?: string; item?: string; pr?: number } = {}) {
+  function insertRooms(prefix: string, count: number, time: Date, claims: unknown[], overrides: { head?: string; item?: string; pr?: number | null; branch?: string; url?: string | null } = {}) {
     return writer.query(`
       INSERT INTO "WorkCapsule"
       SELECT CASE WHEN $2::integer = 1 THEN $1 ELSE $1 || '-' || n END,
-        'build-studio', NULL, 'working', NULL, $3::jsonb, $4::jsonb, $5, $11, $6, $7, $8, $9, $10
+        'build-studio', NULL, 'working', NULL, $3::jsonb, $4::jsonb, $5, $11, $6, $7, $8, $9, $10, $12
       FROM generate_series(1, $2::integer) AS n
-    `, [prefix, count, JSON.stringify(claims), JSON.stringify({}), repository, prUrl,
-      overrides.head ?? head, room.baseSha, overrides.item ?? item.itemId, time, overrides.pr ?? 8]);
+    `, [prefix, count, JSON.stringify(claims), JSON.stringify({}), repository,
+      overrides.url === undefined ? (overrides.pr === null ? null : prUrl) : overrides.url,
+      overrides.head ?? head, room.baseSha, overrides.item ?? item.itemId, time,
+      overrides.pr === undefined ? 8 : overrides.pr, overrides.branch ?? room.headBranch]);
   }
 
   it("selects exact merged/done and nonterminal custody without filling the window with unsafe claims or other source", async () => {
@@ -83,9 +85,11 @@ describe.skipIf(!url)("Build Studio closeout on PostgreSQL", () => {
     await insertRooms("invalid-claim-time", 201, earlier, [{ ...claim, recordedAt: "2026-99-99T12:00:00Z" }]);
     await insertRooms("wrong-head", 201, earlier, [], { head: "f".repeat(40) });
     await insertRooms("wrong-pr", 201, earlier, [], { pr: 9 });
+    await insertRooms("wrong-unbound-branch", 201, earlier, [], { pr: null, branch: "fix/other" });
+    await insertRooms("partial-pr-binding", 201, earlier, [], { url: null });
     await insertRooms("post-merge-claim", 201, earlier, [{ ...claim, recordedAt: now.toISOString() }]);
     await writer.query('INSERT INTO "BacklogItem" VALUES ($1,$2,$3)', ["slice-row", "BI-SLICE", "awaiting-acceptance"]);
-    await insertRooms("valid-generation", 1, now, [claim], { item: "BI-SLICE" });
+    await insertRooms("valid-generation", 1, now, [claim], { item: "BI-SLICE", pr: null });
     const select = vi.fn(async (_args: unknown) => []);
     await loadOverseerRooms({ $queryRaw: queryWith(writer), workroom: { findMany: select }, contributorInventorySyncRun: inventory } as never, [], now);
     expect(select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

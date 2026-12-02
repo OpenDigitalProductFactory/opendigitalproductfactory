@@ -71,7 +71,9 @@ describe("backlog Workroom ownership", () => {
   it.each([
     { liveLease: false, changed: "none", held: false },
     { liveLease: true, changed: "none", held: false },
+    { liveLease: false, changed: "unbound", held: false },
     { liveLease: false, changed: "head", held: true },
+    { liveLease: true, changed: "head-refreshed-unbound", held: true },
     { liveLease: true, changed: "new-edit", held: true },
     { liveLease: false, changed: "fingerprint", held: true },
   ])("admits successors only for an unchanged settled source (%j)", async ({ liveLease, changed, held }) => {
@@ -84,7 +86,9 @@ describe("backlog Workroom ownership", () => {
       providerUpdatedAt: mergedAt, observedAt: mergedAt,
     });
     const baseline = room({
-      headSha: changed === "head" ? "f".repeat(40) : headSha, baseSha: "a".repeat(40), pullRequestUrl: url, pullRequestNumber: 8,
+      headSha: changed === "head" || changed === "head-refreshed-unbound" ? "f".repeat(40) : headSha,
+      baseSha: "a".repeat(40), pullRequestUrl: changed.endsWith("unbound") ? null : url,
+      pullRequestNumber: changed.endsWith("unbound") ? null : 8,
       scopeClaims: changed === "new-edit" ? [{ kind: "path", value: "new.ts", intent: "edit", recordedAt: now.toISOString(),
         recordedByPrincipalId: "fixture-principal", releaseEpoch: "00000000-0000-4000-8000-000000000001" }] : [],
       workspaceState: { exactMergedPrScope: changed === "fingerprint"

@@ -74,7 +74,7 @@ export type OverseerState = {
 export const EMPTY_OVERSEER_STATE: OverseerState = { version: 1, attention: null, needsResume: null, holdConclusion: null };
 
 export type MergedPrSettlement = {
-  itemRowId: string;
+  itemRowId: string | null;
   proof: import("@/lib/work-capsules/exact-merged-pr-scope").ExactMergedPrObservation;
   hasEditsToRelease: boolean;
   canClose: boolean;
@@ -111,6 +111,7 @@ export type OverseerRoom = {
   /** The separate settlement scan never opts a room into ordinary drive rules. */
   settlementOnly?: boolean;
   hasBoundPr?: boolean;
+  exactPrObserved?: boolean;
   mergedPrSettlement?: MergedPrSettlement;
 };
 
@@ -185,13 +186,19 @@ function terminalItemClose(room: OverseerRoom): OverseerAction | null {
     summary: `Overseer R1: ${room.itemKey ?? "the item"} is ${room.itemStatus} and ${because}; the room is closed and its scope released.` };
 }
 
-function mergedPrRule(room: OverseerRoom): OverseerAction | null {
+function mergedPrRule(room: OverseerRoom, now: Date, liveRoomsByItem: ReadonlyMap<string, number>): OverseerAction | null {
   const settlement = room.mergedPrSettlement;
   if (!settlement) return null;
   const facts = { ...closeFacts(room), mergeProof: settlement.proof };
   if (settlement.canClose && room.itemStatus && OVERSEER_TERMINAL_ITEM_STATUSES.includes(room.itemStatus)) {
     return { kind: "close", rule: "R1", room, facts,
       summary: `Overseer R1: ${prLabel(room)} merged at the recorded head and the item is ${room.itemStatus}; close the room and settle its edit scope.` };
+  }
+  // An unbound ordinary branch still owns R2/R5. Use exact provider proof to
+  // reach those rules in source-free/squash cases, with the same epoch fence.
+  if (settlement.canClose && !room.hasBoundPr && !room.settlementOnly && isDeliveryShapeKey(room.shapeKey)) {
+    const ordinary = closeRule(room, now, liveRoomsByItem);
+    if (ordinary?.kind === "close" && ordinary.rule !== "R1") return { ...ordinary, facts: { ...ordinary.facts, ...facts } };
   }
   if (settlement.hasEditsToRelease || (settlement.canClose && !settlement.alreadySettled)) {
     return { kind: "release", rule: "R6", room, facts,
@@ -299,8 +306,8 @@ export function planOverseerDuty(rooms: readonly OverseerRoom[], now: Date): Ove
   const actions: OverseerAction[] = [];
   for (const room of rooms) {
     if (!room.inScan || TERMINAL_ROOM_STATUSES.has(room.status) || isStandingRoom(room)) continue;
-    const action = mergedPrRule(room) ?? (!room.settlementOnly && isDeliveryShapeKey(room.shapeKey)
-      ? closeRule(room, now, perItem) ?? routeRule(room, now) ?? clearRule(room, now) : null);
+    const action = mergedPrRule(room, now, perItem) ?? (!room.settlementOnly && isDeliveryShapeKey(room.shapeKey)
+      ? (room.exactPrObserved ? null : closeRule(room, now, perItem)) ?? routeRule(room, now) ?? clearRule(room, now) : null);
     if (!action) continue;
     actions.push(action);
     // A closed room no longer counts as a live duplicate for the rooms after it.

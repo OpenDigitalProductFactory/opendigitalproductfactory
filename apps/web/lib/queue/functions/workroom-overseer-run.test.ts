@@ -360,6 +360,23 @@ describe("the drive cycle runs the duty first", () => {
       expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
     });
 
+    it("settles fully unbound custody against verified repository/branch and exact authored head", async () => {
+      const world = custodyEstate({ unbound: true, itemStatus: "awaiting-acceptance", providerMerge: true, noDelivery: true });
+      const result = await world.tick();
+      expect(result.overseer?.fired.R6).toBe(1);
+      expect(world.room.scopeClaims).toEqual([]);
+      expect(world.room.status).toBe("working");
+      expect(world.room.workspaceState).toHaveProperty("exactMergedPrScope.headSha", world.room.headSha);
+    });
+
+    it("keeps unbound generic R2 closeout when exact provider head proves a squash merge", async () => {
+      const world = custodyEstate({ unbound: true, custodyLost: true, shaped: true, itemStatus: "in-progress" });
+      const result = await world.tick([world.room.id]);
+      expect(result.overseer?.fired).toMatchObject({ R2: 1, R3: 0 });
+      expect(world.room.scopeClaims).toEqual([expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
+      expect(world.room.status).toBe("archived");
+    });
+
     it("discovers and closes exact merged/done custody outside the generic drive, releasing its original claim once", async () => {
       const world = custodyEstate();
       const first = await world.tick();

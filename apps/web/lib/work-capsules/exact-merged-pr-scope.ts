@@ -10,6 +10,7 @@ type Source = {
   repositoryFullName?: string | null;
   pullRequestNumber?: number | null;
   pullRequestUrl?: string | null;
+  headBranch?: string | null;
   headSha?: string | null;
   baseSha?: string | null;
 };
@@ -19,13 +20,14 @@ function asMerge(pr: PullRequestObservation | null): ExactMergedPrObservation | 
   return pr?.state === "merged" && pr.mergedAt ? pr as ExactMergedPrObservation : null;
 }
 
-/** Only the observed final head can settle a bound PR. Branch names, timing
- * and the PR-delivery summary cannot establish patch equivalence. */
+/** Head equality is mandatory. A fully unbound room uses branch to locate
+ * the source, not to infer delivery. A partial PR binding remains withheld. */
 export function matchesExactMergedPr(room: Source, pr: ExactMergedPrObservation): boolean {
-  return room.repositoryFullName?.toLowerCase() === pr.repositoryFullName.toLowerCase()
-    && room.pullRequestNumber === pr.number
-    && room.pullRequestUrl?.toLowerCase() === pr.url.toLowerCase()
-    && authoredHeadSha(room)?.toLowerCase() === pr.headSha.toLowerCase();
+  if (room.repositoryFullName?.toLowerCase() !== pr.repositoryFullName.toLowerCase()
+    || authoredHeadSha(room)?.toLowerCase() !== pr.headSha.toLowerCase()) return false;
+  return room.pullRequestNumber == null && room.pullRequestUrl == null
+    ? room.headBranch === pr.headBranch
+    : room.pullRequestNumber === pr.number && room.pullRequestUrl?.toLowerCase() === pr.url.toLowerCase();
 }
 
 export function verifiedMergeObservations(payloads: readonly unknown[]): ExactMergedPrObservation[] {
@@ -42,7 +44,10 @@ export function verifiedMergeObservations(payloads: readonly unknown[]): ExactMe
       byPr.set(key, pr);
     }
   }
-  return [...byPr.values()].filter((pr): pr is ExactMergedPrObservation => pr !== null);
+  // A head may have merged more than once. Use its earliest exact proof as
+  // the conservative cutoff when the room did not record a PR binding.
+  return [...byPr.values()].filter((pr): pr is ExactMergedPrObservation => pr !== null)
+    .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt) || a.number - b.number);
 }
 
 export function exactMergeScope(room: RoomScope, pr: ExactMergedPrObservation) {

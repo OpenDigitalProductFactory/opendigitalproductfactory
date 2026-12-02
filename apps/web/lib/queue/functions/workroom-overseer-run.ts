@@ -114,7 +114,8 @@ type ItemRow = { id: string; itemId: string; status: string; effortSize: string 
 export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<ReaperCapsuleRow, "deliveredSignal" | "pullRequestObservation">,
   inScan: boolean, proof?: ExactMergedPrObservation, settlementOnly = row.executorKind === "build-studio"): OverseerRoom {
   const drive = isRecord(row.workspaceState) && isRecord(row.workspaceState.workroomDrive) ? row.workspaceState.workroomDrive : null;
-  const scope = item && proof ? exactMergeScope(row, proof) : null;
+  const exactPrObserved = !!proof && matchesExactMergedPr(row, proof);
+  const scope = proof && (item || !row.backlogItemId) ? exactMergeScope(row, proof) : null;
   const hasBoundPr = row.pullRequestNumber != null || row.pullRequestUrl != null;
   return {
     id: row.id, capsuleId: row.capsuleId, status: row.status, idempotencyKey: row.idempotencyKey,
@@ -123,7 +124,7 @@ export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<R
     itemKey: item?.itemId ?? row.backlogItemId, itemStatus: item?.status ?? null, itemEffortSize: item?.effortSize ?? null,
     leaseExpiresAt: row.leaseExpiresAt,
     // A loose branch hint cannot be upgraded to a positive bound-PR result.
-    merged: proof && matchesExactMergedPr(row, proof) ? true
+    merged: exactPrObserved ? true
       : hasBoundPr && merge.deliveredSignal?.merged ? null : merge.deliveredSignal?.merged ?? null,
     openPullRequest: merge.pullRequestObservation?.state === "open",
     pullRequestNumber: row.pullRequestNumber,
@@ -133,9 +134,9 @@ export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<R
     driveReason: typeof drive?.reason === "string" ? drive.reason : null,
     assigneePrincipalRef: overseerAssigneeOf(row),
     overseer: readOverseerState(row.workspaceState),
-    inScan, settlementOnly, hasBoundPr,
-    ...(scope && item && proof ? { mergedPrSettlement: {
-      itemRowId: item.id, proof, hasEditsToRelease: scope.claims.length > 0,
+    inScan, settlementOnly, hasBoundPr, exactPrObserved,
+    ...(scope && proof ? { mergedPrSettlement: {
+      itemRowId: item?.id ?? null, proof, hasEditsToRelease: scope.claims.length > 0,
       canClose: scope.canClose, alreadySettled: !!readSettledMergedPr(row),
     } } : {}),
   };
@@ -154,6 +155,7 @@ async function loadMergedPrSettlementIds(db: OverseerDb, proofs: ExactMergedPrOb
   if (!db.$queryRaw) return [];
   const bindings = proofs.map(pr => ({
     repository: pr.repositoryFullName.toLowerCase(), pr_number: pr.number, url: pr.url.toLowerCase(),
+    branch: pr.headBranch,
     head: pr.headSha.toLowerCase(), cutoff: pr.mergedAt, fingerprint: pr.observationFingerprint,
   }));
   const rows = await db.$queryRaw`
@@ -161,11 +163,16 @@ async function loadMergedPrSettlementIds(db: OverseerDb, proofs: ExactMergedPrOb
     FROM "WorkCapsule" room
     JOIN "BacklogItem" item ON item."id" = room."backlogItemId" OR item."itemId" = room."backlogItemId"
     CROSS JOIN LATERAL (SELECT room."workspaceState"->${EXACT_MERGED_PR_SCOPE_KEY}::text AS value) receipt
-    LEFT JOIN jsonb_to_recordset(${JSON.stringify(bindings)}::jsonb)
-      AS proof(repository text, pr_number int, url text, head text, cutoff timestamptz, fingerprint text)
-      ON lower(room."repositoryFullName") = proof.repository
-      AND room."pullRequestNumber" = proof.pr_number AND lower(room."pullRequestUrl") = proof.url
-      AND lower(btrim(room."headSha")) = proof.head
+    LEFT JOIN LATERAL (
+      SELECT candidate.* FROM jsonb_to_recordset(${JSON.stringify(bindings)}::jsonb)
+        AS candidate(repository text, pr_number int, url text, branch text, head text, cutoff timestamptz, fingerprint text)
+      WHERE lower(room."repositoryFullName") = candidate.repository
+        AND lower(btrim(room."headSha")) = candidate.head
+        AND ((room."pullRequestNumber" = candidate.pr_number AND lower(room."pullRequestUrl") = candidate.url)
+          OR (room."pullRequestNumber" IS NULL AND room."pullRequestUrl" IS NULL
+            AND room."headBranch" = candidate.branch))
+      ORDER BY candidate.cutoff ASC, candidate.pr_number ASC LIMIT 1
+    ) proof ON true
     WHERE room."archivedAt" IS NULL AND room."status" <> ALL(${TERMINAL_ROOM_STATUSES}::text[])
       AND (room."idempotencyKey" IS NULL OR room."idempotencyKey" NOT LIKE 'standing-room:%')
       AND lower(btrim(room."headSha")) IS DISTINCT FROM lower(btrim(room."baseSha"))
@@ -177,8 +184,10 @@ async function loadMergedPrSettlementIds(db: OverseerDb, proofs: ExactMergedPrOb
         OR (item."status" = ANY(${OVERSEER_TERMINAL_ITEM_STATUSES}::text[])
           AND receipt.value->>'state' = 'merged'
           AND lower(receipt.value->>'repositoryFullName') = lower(room."repositoryFullName")
-          AND receipt.value->>'number' = room."pullRequestNumber"::text
-          AND lower(receipt.value->>'url') = lower(room."pullRequestUrl")
+          AND ((receipt.value->>'number' = room."pullRequestNumber"::text
+              AND lower(receipt.value->>'url') = lower(room."pullRequestUrl"))
+            OR (room."pullRequestNumber" IS NULL AND room."pullRequestUrl" IS NULL
+              AND receipt.value->>'headBranch' = room."headBranch"))
           AND lower(receipt.value->>'headSha') = lower(btrim(room."headSha"))))
       AND (NOT room."scopeClaims" @> '[{"intent":"edit"}]'::jsonb OR EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(room."scopeClaims") = 'array'
@@ -224,8 +233,10 @@ export async function loadOverseerRooms(db: OverseerDb, roomIds: readonly string
   if (selectedIds.length === 0) return [];
   const selected = (await db.workroom.findMany({ where: { id: { in: selectedIds } }, select: ROOM_SELECT })) as RoomRow[];
   const proofByRoom = new Map(selected.map(row => {
-    const observed = proofs.find(pr => pr.number === row.pullRequestNumber
-      && pr.repositoryFullName.toLowerCase() === row.repositoryFullName?.toLowerCase());
+    const observed = row.pullRequestNumber != null
+      ? proofs.find(pr => pr.number === row.pullRequestNumber
+        && pr.repositoryFullName.toLowerCase() === row.repositoryFullName?.toLowerCase())
+      : proofs.find(pr => matchesExactMergedPr(row, pr));
     return [row.id, observed
       ? (matchesExactMergedPr(row, observed) ? observed : undefined)
       : readSettledMergedPr(row) ?? undefined] as const;
@@ -251,8 +262,9 @@ export async function loadOverseerRooms(db: OverseerDb, roomIds: readonly string
   const annotated: Array<ReaperCapsuleRow & Pick<RoomRow, "id">> = rows.map(({ row }) => ({ ...row, deliveredSignal: null, pullRequestObservation: null }));
   const generic = annotated.filter((row) => driveIds.has(row.id) && row.executorKind !== "build-studio");
   if (generic.length > 0) {
-    // The reaper's branch/time fallback is not authority here. Use its PR
-    // observations only for open-state routing and local git for unbound branches.
+    // The reaper's branch/time signal is not authority here. The independent
+    // exact proof is retained for both bound and unbound rooms. Local git
+    // remains a fallback for unbound branches.
     await annotateProviderDeliverySignals(generic, provider.payloads, now, provider.confirmedAt);
     for (const row of generic) if (row.deliveredSignal?.merged) row.deliveredSignal = null;
     await annotateDeliveredSignals(generic.filter((row) => row.pullRequestNumber == null && row.pullRequestUrl == null));
@@ -277,14 +289,16 @@ export function createOverseerEffects(loadDb: () => Promise<OverseerDb>): Overse
         if (settlement) {
           if (!tx.$queryRaw) return null;
           // Same lock order as acceptance and governed claims.
-          const items = await tx.$queryRaw`
-            SELECT "id", "itemId", "status" FROM "BacklogItem"
-            WHERE "id" = ${settlement.itemRowId}
-            FOR SHARE
-          `;
-          lockedItem = Array.isArray(items) ? items[0] : undefined;
-          if (!lockedItem || lockedItem.id !== settlement.itemRowId
-            || (action.kind === "close" && !OVERSEER_TERMINAL_ITEM_STATUSES.includes(lockedItem.status))) return null;
+          if (settlement.itemRowId) {
+            const items = await tx.$queryRaw`
+              SELECT "id", "itemId", "status" FROM "BacklogItem"
+              WHERE "id" = ${settlement.itemRowId}
+              FOR SHARE
+            `;
+            lockedItem = Array.isArray(items) ? items[0] : undefined;
+            if (!lockedItem || lockedItem.id !== settlement.itemRowId) return null;
+          }
+          if (action.rule === "R1" && (!lockedItem || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(lockedItem.status))) return null;
         } else if (action.kind === "release") return null;
         if (tx.$queryRaw) await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${action.room.id} FOR UPDATE`;
         const current = await tx.workroom.findUnique({ where: { id: action.room.id } });
@@ -295,7 +309,11 @@ export function createOverseerEffects(loadDb: () => Promise<OverseerDb>): Overse
         let claims;
         let recordSettlement = false;
         if (settlement) {
-          if (!lockedItem || (current.backlogItemId !== lockedItem.id && current.backlogItemId !== lockedItem.itemId)) return null;
+          if (lockedItem
+            ? current.backlogItemId !== lockedItem.id && current.backlogItemId !== lockedItem.itemId
+            : current.backlogItemId != null) return null;
+          if (action.kind === "close" && action.rule !== "R1"
+            && (current.executorKind === "build-studio" || current.pullRequestNumber != null || current.pullRequestUrl != null)) return null;
           const scope = exactMergeScope(current, settlement.proof);
           if (!scope || (action.kind === "close" && !scope.canClose)) return null;
           claims = scope.claims;
