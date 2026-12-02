@@ -88,7 +88,7 @@ export async function defaultLoadMergedRepairSource(args: {
     return { kind: "unavailable", reason: "merged-delivery-not-found",
       nextAction: merged.kind === "not-found"
         ? `No Workroom is live and the trunk carries no standing commit that delivered ${item.itemId}. A post-implementation review reviews merged work; merge the repair first.`
-        : "No Workroom is live and the merge-through-gates signal could not read the trunk here, so the merged repair cannot be identified. Point DPF_HOST_SOURCE_ROOT at a source checkout, then retry." };
+        : "No Workroom is live and the merge-through-gates signal could not read the trunk here, so the merged repair cannot be identified. Check the dedicated mirror configured by DPF_MERGE_SIGNAL_ROOT, then retry." };
   }
   const commits = (merged.kind === "found" ? [merged.commit] : merged.commits)
     .map((commit) => ({ sha: commit.sha, parentSha: commit.parentSha }));

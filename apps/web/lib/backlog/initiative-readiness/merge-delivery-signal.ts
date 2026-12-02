@@ -4,13 +4,14 @@
 // the PR the platform itself recorded as delivering the item.
 
 import { execFile } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 
 import { prisma } from "@dpf/db";
 
 import { extractDeliveredBacklogItemIds, isDocPullRequest, PR_SUBMIT_ACTUATOR } from "@/lib/backlog/pr-submit-awaiting-acceptance";
 import { readImplementationChange, requiresImplementationChange } from "@/lib/backlog/implementation-change";
-import { isReachableFromTrunk, refreshTrunkRef, trunkHasMergedPullRequest, trunkRefCommittedAt, trunkRefExists, trustedGitArgs } from "@/lib/work-capsules/git-scanner";
+import { isReachableFromTrunk, refreshTrunkRef, trunkHasMergedPullRequest, trunkRefCommittedAt, trunkRefExists, trustedGitArgs, type TrunkRefreshResult } from "@/lib/work-capsules/git-scanner";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,56 +46,75 @@ export type ResolveMergeDelivery = (args: {
   workType?: string | null;
 }) => Promise<MergeDeliverySignal>;
 
-/**
- * Candidate source roots the merge signal probes, in order. Reachability stays
- * LOCAL and procedural — no GitHub API, no LLM
- * (platform-function-never-depends-on-a-client). The first root whose trunk ref
- * resolves wins.
- *
- * `/host-dpf` is listed because a source install mounts its checkout there. A
- * CONSUMER install legitimately has no checkout at all — there, `/host-dpf` is the
- * runtime directory and no root resolves, which is precisely the case that must
- * report `signal-unavailable` instead of a silent `false` (BI-043946C5). An
- * operator who wants the signal on such a host points `DPF_HOST_SOURCE_ROOT` at a
- * real checkout.
+/** Local checkouts for exact source artifacts and *served* deployment SHAs.
+ * These can hold unmerged/private commits that must not enter the trunk mirror.
+ * They are not refresh targets or sources of the merge-through-gates signal.
  */
-export function mergeSignalRoots(): string[] {
+export function repositoryReadRoots(): string[] {
   const roots = [
     process.env.DPF_REPO_ROOT,
     process.env.DPF_HOST_SOURCE_ROOT,
-    // The runtime's own source root. On a consumer install this is the Build
-    // Studio workspace volume (`/sandbox-workspace`), which docker-entrypoint.sh
-    // makes a real repo and `start_build` points at the upstream — so the signal
-    // works with NO operator configuration on exactly the installs that have no
-    // host checkout. It was simply never asked (BI-043946C5).
     process.env.PROJECT_ROOT,
     "/host-dpf",
     process.cwd(),
   ];
-  return [...new Set(roots.filter((r): r is string => Boolean(r)))];
+  return [...new Set(roots.filter((root): root is string => Boolean(root)))];
 }
 
-/**
- * Refresh the trunk the merge signal will read, BEFORE the completion
- * transaction opens (BI-DC2758DE, founder decision on DI-B26D16D64C62).
- *
- * The signal runs inside the terminal transaction, whose default timeout is
- * seconds, so it must never touch the network itself. This runs just ahead of
- * it: one bounded fetch of origin/main in the first root that is a real clone.
- * The scheduled code-graph job keeps the same clone current between
- * completions. A failed fetch changes nothing, and a stale negative still reads
- * as "signal-unavailable", never as "not merged".
+function configuredMergeSignalRoots(): string[] {
+  const root = process.env.DPF_MERGE_SIGNAL_ROOT?.trim();
+  return root ? [root] : [];
+}
+
+type MergeSignalMirror =
+  | { kind: "mirror"; root: string }
+  | { kind: "signal-unavailable"; reason: "mirror-not-configured" | "mirror-unavailable" };
+
+async function readMergeSignalMirror(roots: readonly string[]): Promise<MergeSignalMirror> {
+  if (roots.length === 0) return { kind: "signal-unavailable", reason: "mirror-not-configured" };
+  const root = roots[0];
+  // git -C alone would still honor a process-level Git directory override.
+  // Refuse those overrides so validation, fetch and subsequent reads agree.
+  const redirectsGit = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES"].some((key) => process.env[key] !== undefined);
+  if (roots.length === 1 && root && isAbsolute(root) && !redirectsGit) {
+    try {
+      // Check the directory itself, never a checkout found by upward Git
+      // discovery. A host checkout, its .git directory, and linked worktrees
+      // are not bare mirrors. No trunk ref is required on first refresh.
+      const { stdout } = await execFileAsync("git", trustedGitArgs(root, [
+        "--git-dir=.", "rev-parse", "--is-bare-repository", "--is-shallow-repository",
+      ]), { timeout: 5000, windowsHide: true });
+      if (stdout.trim().split(/\s+/).join(" ") === "true false") return { kind: "mirror", root };
+    } catch { /* Missing mount, invalid repository, or Git unavailable. */ }
+  }
+  return { kind: "signal-unavailable", reason: "mirror-unavailable" };
+}
+
+/** The only product-configured root from which to read trunk delivery. */
+export async function mergeSignalRoots(): Promise<string[]> {
+  const mirror = await readMergeSignalMirror(configuredMergeSignalRoots());
+  return mirror.kind === "mirror" ? [mirror.root] : [];
+}
+
+export type MergeSignalRefreshResult =
+  | { kind: "refreshed"; root: string }
+  | Exclude<MergeSignalMirror, { kind: "mirror" }>
+  | { kind: "signal-unavailable"; reason: "refresh-failed" };
+
+/** Refresh the product's mirror before the completion transaction opens.
+ * Do not fetch into any of the source, Build Studio, or current-directory roots.
  */
 export async function refreshMergeSignalTrunk(
-  roots: readonly string[] = mergeSignalRoots(),
-  refresh: (root: string) => Promise<unknown> = (root) => refreshTrunkRef(root, { timeoutMs: 15_000 }),
-): Promise<string | null> {
-  for (const root of roots) {
-    if (!(await trunkRefExists(root))) continue;
-    await refresh(root);
-    return root;
-  }
-  return null;
+  roots: readonly string[] = configuredMergeSignalRoots(),
+  refresh: (root: string) => Promise<TrunkRefreshResult> = (root) => refreshTrunkRef(root, { timeoutMs: 15_000 }),
+): Promise<MergeSignalRefreshResult> {
+  const mirror = await readMergeSignalMirror(roots);
+  if (mirror.kind !== "mirror") return mirror;
+  const result = await refresh(mirror.root);
+  return result.status === "refreshed"
+    ? { kind: "refreshed", root: mirror.root }
+    : { kind: "signal-unavailable", reason: "refresh-failed" };
 }
 
 /**
@@ -102,13 +122,8 @@ export async function refreshMergeSignalTrunk(
  * counting as a measurement. Positives are unaffected: reachability is monotone,
  * so a stale trunk can only ever miss a merge, never invent one.
  *
- * This exists because the roots above are not guaranteed to be fetched. The
- * Build Studio workspace is refreshed at `start_build`, not on the completion
- * path, and was observed ten days behind on a live install — old enough to
- * report merged work as unmerged with total confidence, which is the exact
- * failure BI-043946C5 set out to remove. Reading the ref is local and cheap;
- * fetching here is deliberately NOT done, because the completion path must not
- * depend on the network.
+ * A refresh can fail or not have run yet. Keep reads local and distinguish
+ * an old negative from a measurement against a current trunk (BI-043946C5).
  */
 const TRUNK_FRESHNESS_WINDOW_MS = (() => {
   const raw = Number(process.env.DPF_MERGE_SIGNAL_MAX_TRUNK_AGE_MS);
@@ -121,11 +136,10 @@ const TRUNK_FRESHNESS_WINDOW_MS = (() => {
  * changes it. Surfaced through `requirementReasons`, which `requirementNextAction`
  * puts at the FRONT of the next action.
  */
-export function mergeSignalUnavailableReason(roots: readonly string[]): string {
-  const probed = roots.length > 0 ? roots.join(", ") : "no candidate roots";
+export function mergeSignalUnavailableReason(): string {
   return "The merge-through-gates signal could not run on this runtime, so whether this work "
-    + `landed on the trunk is UNKNOWN here, not answered "no" (probed: ${probed}). `
-    + "Point DPF_HOST_SOURCE_ROOT at a source checkout to enable it.";
+    + 'landed on the trunk is UNKNOWN here, not answered "no". '
+    + "Check that DPF_MERGE_SIGNAL_ROOT points to the dedicated bare mirror with a current origin/main.";
 }
 
 /** Pull-request numbers named by an item's evidence links (`.../pull/123`). */
@@ -312,7 +326,7 @@ export async function resolveMergeDeliveryFromDb(
       attestedPullRequests: deliveryAttemptPullRequests(transitions),
       item: { itemId, workType: workType ?? null },
       deliveredAfter: latestReopenAt(transitions),
-      roots: options.roots ?? mergeSignalRoots(),
+      roots: options.roots ?? await mergeSignalRoots(),
       ...(options.now ? { now: options.now } : {}),
       ...(options.readTrunkCommittedAt ? { readTrunkCommittedAt: options.readTrunkCommittedAt } : {}),
     });
@@ -602,7 +616,7 @@ export async function resolveMergedDeliveryCommitFromDb(
       select: { kind: true, payload: true, recordedAt: true },
       take: 200,
     });
-    for (const root of options.roots ?? mergeSignalRoots()) {
+    for (const root of options.roots ?? await mergeSignalRoots()) {
       if (!(await trunkRefExists(root))) continue;
       const commits = await findMergedDeliveryCommits(root, { itemId: args.itemId, workType: args.workType }, {
         roomPullRequests: args.roomPullRequests,

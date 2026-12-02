@@ -69,7 +69,7 @@ export async function resolveLandedPrevention(input: {
   pullRequest: number;
   after: Date | null;
 }): Promise<string | null> {
-  for (const root of mergeSignalRoots()) {
+  for (const root of await mergeSignalRoots()) {
     const commit = await readTrunkPullRequestCommit(root, input.pullRequest);
     if (!commit || (input.after && commit.committedAt <= input.after)) continue;
     // Exact declaration on the immutable squash. A PR number or the fix PR

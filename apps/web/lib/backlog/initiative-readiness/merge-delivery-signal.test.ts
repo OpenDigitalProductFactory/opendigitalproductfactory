@@ -18,9 +18,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { createRealGitFixture, REAL_GIT_SETUP_HOOK_MS, type RealGitFixture } from "@/lib/testing/real-git-fixture";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { refreshMergeSignalTrunk, resolveMergeSignalFromRefs } from "./merge-delivery-signal";
+import { mergeSignalRoots, refreshMergeSignalTrunk, resolveMergeDeliveryFromDb, resolveMergeSignalFromRefs } from "./merge-delivery-signal";
 import { refreshTrunkRef } from "@/lib/work-capsules/git-scanner";
 
 const execFileAsync = promisify(execFile);
@@ -262,16 +262,65 @@ describe("merge-delivery signal against real repositories (BI-043946C5)", () => 
     expect((await git(repo.root, "rev-parse", "origin/main")).stdout.trim()).toBe(before);
   });
 
-  it("refreshes only the first root that is a real clone, before the signal reads it", async () => {
-    const refreshed: string[] = [];
-    await expect(refreshMergeSignalTrunk([notARepo, repo.root, "/also-a-repo"], async (root) => {
-      refreshed.push(root);
-    })).resolves.toBe(repo.root);
-    expect(refreshed).toEqual([repo.root]);
-    await expect(refreshMergeSignalTrunk([notARepo], async () => {
-      throw new Error("must not be called");
-    })).resolves.toBeNull();
+  it("does not fetch into the configured shared source checkout when the mirror is absent", async () => {
+    vi.stubEnv("DPF_REPO_ROOT", repo.root);
+    vi.stubEnv("DPF_MERGE_SIGNAL_ROOT", undefined);
+    const fetch = vi.fn(async (_root: string) => ({ status: "refreshed" } as const));
+    try {
+      const result = await refreshMergeSignalTrunk(undefined, fetch);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(result).toEqual({ kind: "signal-unavailable", reason: "mirror-not-configured" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
+
+  it("refuses a shared checkout and its .git directory even if configured as the mirror", async () => {
+    const fetch = vi.fn(async (_root: string) => ({ status: "refreshed" } as const));
+    try {
+      for (const root of [notARepo, repo.root, path.join(repo.root, ".git")]) {
+        vi.stubEnv("DPF_MERGE_SIGNAL_ROOT", root);
+        await expect(mergeSignalRoots()).resolves.toEqual([]);
+        await expect(refreshMergeSignalTrunk(undefined, fetch)).resolves.toEqual({
+          kind: "signal-unavailable", reason: "mirror-unavailable",
+        });
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("bootstraps and reads only the dedicated bare mirror", async () => {
+    const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-read-"));
+    const db = {
+      workroom: { findMany: async () => [{ headSha: repo.mergedSha, pullRequestNumber: 4242 }] },
+      backlogItemActivity: { findMany: async () => [] },
+    };
+    const item = { itemRowId: "row", itemId: "BI-1", workType: "doc" };
+    try {
+      vi.stubEnv("DPF_REPO_ROOT", repo.root);
+      vi.stubEnv("DPF_MERGE_SIGNAL_ROOT", mirror);
+      await git(mirror, "init", "--bare");
+      await git(mirror, "remote", "add", "origin", repo.root);
+      vi.stubEnv("GIT_DIR", path.join(repo.root, ".git"));
+      await expect(refreshMergeSignalTrunk()).resolves.toEqual({ kind: "signal-unavailable", reason: "mirror-unavailable" });
+      vi.stubEnv("GIT_DIR", undefined);
+      // The checkout already has delivery evidence; the product reader must
+      // not use it in place of an unprimed mirror.
+      await expect(resolveMergeDeliveryFromDb(db, item)).resolves.toBe("signal-unavailable");
+      await expect(refreshMergeSignalTrunk()).resolves.toEqual({ kind: "refreshed", root: mirror });
+      await expect(resolveMergeDeliveryFromDb(db, item)).resolves.toBe("merged");
+
+      await git(mirror, "remote", "set-url", "origin", path.join(mirror, "gone"));
+      await expect(refreshMergeSignalTrunk()).resolves.toEqual({ kind: "signal-unavailable", reason: "refresh-failed" });
+      await expect(resolveMergeDeliveryFromDb(db, item)).resolves.toBe("merged");
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(mirror, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe("a negative is only trusted against a current trunk (BI-043946C5)", () => {
@@ -324,9 +373,9 @@ describe("a negative is only trusted against a current trunk (BI-043946C5)", () 
   });
 });
 
-describe("mergeSignalRoots (BI-043946C5)", () => {
-  it("puts the configured roots ahead of the built-in fallbacks", async () => {
-    const { mergeSignalRoots } = await import("./merge-delivery-signal");
+describe("repositoryReadRoots", () => {
+  it("preserves checkout order for non-signal source reads", async () => {
+    const { repositoryReadRoots } = await import("./merge-delivery-signal");
     const saved = {
       repo: process.env.DPF_REPO_ROOT,
       source: process.env.DPF_HOST_SOURCE_ROOT,
@@ -336,11 +385,9 @@ describe("mergeSignalRoots (BI-043946C5)", () => {
       process.env.DPF_REPO_ROOT = "/configured-a";
       process.env.DPF_HOST_SOURCE_ROOT = "/configured-b";
       process.env.PROJECT_ROOT = "/sandbox-workspace";
-      const roots = mergeSignalRoots();
+      const roots = repositoryReadRoots();
       expect(roots[0]).toBe("/configured-a");
       expect(roots[1]).toBe("/configured-b");
-      // The runtime's own source root is probed ahead of the install-path guess,
-      // so a consumer install needs no operator configuration at all.
       expect(roots[2]).toBe("/sandbox-workspace");
       expect(roots.indexOf("/sandbox-workspace")).toBeLessThan(roots.indexOf("/host-dpf"));
       expect(roots).toContain("/host-dpf");

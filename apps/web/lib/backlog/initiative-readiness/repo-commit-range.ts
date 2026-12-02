@@ -215,7 +215,7 @@ export async function readCommitRanges(args: {
   roots?: readonly string[];
   readProviderRange?: (range: CommitRange) => Promise<RangeChange | null>;
 }): Promise<CommitRangeReadResult> {
-  const roots = args.roots ?? (await import("./merge-delivery-signal")).mergeSignalRoots();
+  const roots = args.roots ?? (await import("./merge-delivery-signal")).repositoryReadRoots();
   const readProvider = args.readProviderRange ?? (async (range: CommitRange) => {
     const { readRepositoryProviderCompare } = await import("./repository-artifact");
     const compared = await readRepositoryProviderCompare({ repositoryFullName: args.repositoryFullName, ...range });

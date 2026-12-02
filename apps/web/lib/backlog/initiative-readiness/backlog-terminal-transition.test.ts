@@ -559,7 +559,7 @@ describe("merge signal unavailability is reported, never disguised as a negative
       const text = (reasons?.[code] ?? []).join(" ");
       expect(text, `${code} must carry the unavailability reason`).toContain("could not run on this runtime");
       expect(text, `${code} must not be reported as a negative verdict`).toContain("UNKNOWN");
-      expect(text).toContain("DPF_HOST_SOURCE_ROOT");
+      expect(text).toContain("DPF_MERGE_SIGNAL_ROOT");
     }
   });
 

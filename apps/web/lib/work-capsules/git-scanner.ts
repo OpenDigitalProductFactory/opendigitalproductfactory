@@ -260,7 +260,7 @@ export async function isReachableFromTrunk(
     await execFileAsync(
       "git",
       trustedGitArgs(repoRoot, ["merge-base", "--is-ancestor", headSha, trunkRef]),
-      { timeout: 5000, windowsHide: true },
+      { timeout: 5000, windowsHide: true, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } },
     );
     return true; // exit 0 → headSha is reachable from trunk (merged)
   } catch (err) {

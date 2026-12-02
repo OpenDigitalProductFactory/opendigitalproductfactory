@@ -47,8 +47,8 @@ async function runGit(root: string, args: string[], maxBuffer: number): Promise<
 }
 
 async function sourceRoots(): Promise<string[]> {
-  const { mergeSignalRoots } = await import("@/lib/backlog/initiative-readiness/merge-delivery-signal");
-  return mergeSignalRoots();
+  const { repositoryReadRoots } = await import("@/lib/backlog/initiative-readiness/merge-delivery-signal");
+  return repositoryReadRoots();
 }
 
 async function commitTree(git: GitRunner, root: string, sha: string): Promise<string | null> {

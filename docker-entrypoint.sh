@@ -59,6 +59,29 @@ else
   echo "  -- No host profile provided, skipping"
 fi
 
+# The mount is private to portal-init and the portal. Prepare and prime the
+# public trunk mirror without borrowing the host or Build Studio Git stores.
+# Blobless keeps the full commit/tree graph needed for ancestry and file names.
+prepare_merge_read_mirror() (
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  cd /merge-read || exit 1
+  if [ -z "$(ls -A .)" ]; then
+    git init --quiet --bare . || exit 1
+  fi
+  [ "$(git --git-dir=. rev-parse --is-bare-repository --is-shallow-repository)" = "$(printf 'true\nfalse')" ] || exit 1
+  git --git-dir=. config --local remote.origin.url https://github.com/OpenDigitalProductFactory/opendigitalproductfactory || exit 1
+  git --git-dir=. config --local remote.origin.promisor true || exit 1
+  git --git-dir=. config --local remote.origin.partialclonefilter blob:none || exit 1
+  if ! git --git-dir=. rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null; then
+    GIT_TERMINAL_PROMPT=0 timeout 120 git --git-dir=. fetch --quiet --no-tags --no-write-fetch-head \
+      origin '+refs/heads/main:refs/remotes/origin/main'
+  fi
+)
+
+if [ -d /merge-read ] && ! prepare_merge_read_mirror; then
+  echo "  WARN Merge-read mirror unavailable; backlog completion cannot infer delivery from the trunk on this start."
+fi
+
 echo "[5/5] Bootstrapping source volume..."
 WORKSPACE=/workspace
 IMAGE_VERSION=$(cat /app/.dpf-image-version 2>/dev/null | tr -cd '[:alnum:]._-')

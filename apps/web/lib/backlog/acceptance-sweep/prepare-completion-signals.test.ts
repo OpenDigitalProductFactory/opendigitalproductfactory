@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 const external = vi.hoisted(() => ({ refresh: vi.fn(), merge: vi.fn(), deployment: vi.fn() }));
 vi.mock("@/lib/backlog/initiative-readiness/merge-delivery-signal", () => ({
-  refreshMergeSignalTrunk: external.refresh, resolveMergeDeliveryFromDb: external.merge, mergeSignalRoots: () => ["source"],
+  refreshMergeSignalTrunk: external.refresh, resolveMergeDeliveryFromDb: external.merge, repositoryReadRoots: () => ["source"],
 }));
 vi.mock("@/lib/backlog/initiative-readiness/deployment-closure", () => ({ resolveBacklogDeploymentClosure: external.deployment }));
 import { prepareSweepCompletionSignals } from "./prepare-completion-signals";

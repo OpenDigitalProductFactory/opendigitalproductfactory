@@ -16,7 +16,7 @@ vi.mock("@/lib/platform/image-version", () => ({
 
 const closure = vi.hoisted(() => ({ resolveFeatureBuildDeploymentClosure: vi.fn() }));
 vi.mock("@/lib/backlog/initiative-readiness/deployment-closure", () => closure);
-vi.mock("@/lib/backlog/initiative-readiness/merge-delivery-signal", () => ({ mergeSignalRoots: () => ["/repo"] }));
+vi.mock("@/lib/backlog/initiative-readiness/merge-delivery-signal", () => ({ repositoryReadRoots: () => ["/repo"] }));
 
 import { prisma } from "@dpf/db";
 import { execFileSync } from "node:child_process";

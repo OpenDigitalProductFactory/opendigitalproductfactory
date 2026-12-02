@@ -2,7 +2,7 @@ import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import type { prisma } from "@dpf/db";
 import type { BacklogCompletionDependencies } from "@/lib/backlog/initiative-readiness/backlog-completion-evaluation";
 import { resolveBacklogDeploymentClosure } from "@/lib/backlog/initiative-readiness/deployment-closure";
-import { mergeSignalRoots, refreshMergeSignalTrunk, resolveMergeDeliveryFromDb } from "@/lib/backlog/initiative-readiness/merge-delivery-signal";
+import { repositoryReadRoots, refreshMergeSignalTrunk, resolveMergeDeliveryFromDb } from "@/lib/backlog/initiative-readiness/merge-delivery-signal";
 
 type SignalDb = Pick<typeof prisma, "backlogItem" | "backlogItemActivity" | "workroom" | "selfUpgradeRun" | "contributorInventorySnapshot">;
 type Model = keyof SignalDb;
@@ -40,7 +40,7 @@ export async function prepareSweepCompletionSignals(db: SignalDb, rowId: string)
   await refreshMergeSignalTrunk();
   const identity = { itemRowId: item.id, itemId: item.itemId, workType: item.workType };
   const merge = await resolveMergeDeliveryFromDb(capture, identity);
-  const deployment = await resolveBacklogDeploymentClosure({ itemId: item.itemId, workType: item.workType, roots: mergeSignalRoots(), db: capture });
+  const deployment = await resolveBacklogDeploymentClosure({ itemId: item.itemId, workType: item.workType, roots: repositoryReadRoots(), db: capture });
   if (readFailed) throw new Error("Acceptance completion signal inputs unavailable");
   const preparedAt = Date.now();
   const sameItem = (args: { itemId: string; workType?: string | null }) => {

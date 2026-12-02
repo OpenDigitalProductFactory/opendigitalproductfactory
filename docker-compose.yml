@@ -97,6 +97,7 @@ services:
     command: ["node", "/usr/local/bin/runtime-secret-bootstrap.mjs", "--", "/docker-entrypoint.sh"]
     volumes:
       - dpf-source-code:/workspace
+      - dpf_merge_read:/merge-read
       # Fresh runtime capability rows use the same canonical host snapshot as
       # the portal. A directory bind observes atomic install-state replacements.
       - ${DPF_STATE_DIR:-${HOME}/.dpf}:/dpf-state:ro
@@ -152,6 +153,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - dpf-source-code:/workspace
       - sandbox_workspace:/sandbox-workspace
+      - dpf_merge_read:/merge-read
       # browser-use writes UX verification screenshots here; the portal serves
       # them through /api/build/<buildId>/evidence/<fileName> (auth-gated).
       # Read-only from the portal's side — only browser-use should write.
@@ -289,6 +291,8 @@ services:
       # helpers at the mounted host source so verify_live_install_readiness can
       # decide CAN-TEST vs MUST-ADVANCE without depending on github.com.
       DPF_REPO_ROOT: /host-dpf
+      # Trunk-only evidence, isolated from every source checkout.
+      DPF_MERGE_SIGNAL_ROOT: /merge-read
       # Runtime policy generators must resolve from the deployed image before
       # the mutable host checkout so their rule bytes match DEPLOYED_SHA.
       DPF_RUNTIME_REPO_ROOT: /app
@@ -1236,6 +1240,7 @@ volumes:
   pgdata:
   redis_data:
   dpf-source-code:
+  dpf_merge_read:
   browser_evidence:
   map_data:
   # Service-account browser profiles (EP-BROWSER-DRIVE, spec §8.9). Holds

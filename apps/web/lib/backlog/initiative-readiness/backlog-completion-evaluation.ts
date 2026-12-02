@@ -33,7 +33,7 @@ import {
 import { projectBacklogItemReadiness, readinessShapeFromWorkShape, type InitiativeReadinessActivity } from "./entry-adapter";
 import {
   defaultResolveMergeDelivery,
-  mergeSignalRoots,
+  repositoryReadRoots,
   mergeSignalUnavailableReason,
   type MergeDeliverySignal,
   type ResolveMergeDelivery,
@@ -403,7 +403,7 @@ export async function evaluateBacklogItemCompletion(args: {
   const directMerge = !aggregate && deliveryClosesItem(item);
   const deploymentResult = directMerge
     ? await (deps.resolveDeploymentClosure ?? resolveBacklogDeploymentClosure)({
-      itemId: item.itemId, workType: item.workType, roots: mergeSignalRoots(),
+      itemId: item.itemId, workType: item.workType, roots: repositoryReadRoots(),
     }) : null;
   const deployment = deploymentResult?.kind === "deployed"
     && reconciliation.state !== "conflict" && reconciliation.state !== "malformed"
@@ -431,7 +431,7 @@ export async function evaluateBacklogItemCompletion(args: {
   // tell", not "this did not merge", on the requirements the signal would have
   // satisfied.
   const mergeSignalBlindSpot = !deployment && mergedThroughGates === "signal-unavailable" && directMerge;
-  const mergeSignalReasons = mergeSignalBlindSpot ? [mergeSignalUnavailableReason(mergeSignalRoots())] : [];
+  const mergeSignalReasons = mergeSignalBlindSpot ? [mergeSignalUnavailableReason()] : [];
   // A merge through branch protection is authoritative delivery evidence and
   // supersedes a missing/hand-built manifest (BI-B04A0203).
   const currentFailures = currentFailuresOf(completion);
