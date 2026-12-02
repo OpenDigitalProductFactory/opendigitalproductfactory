@@ -37,6 +37,7 @@
 
 import { hasBoundDocumentationEvidence, isTestStubGateRecord } from "./local-ci-gate-state.mjs";
 import { SLOT_SUBSTRATE_UNAVAILABLE_STATUS } from "./local-ci-slot-substrate.mjs";
+import { sourcePreflightRemedy } from "./gate-exit-classification.mjs";
 import { mergeConflictRemedy } from "./sandbox-freshness.mjs";
 
 /** The recorded status of a candidate that does not merge onto the base (BI-FCC1DCB2). */
@@ -379,6 +380,16 @@ function classifyUnpassedRecord({ state, metadata, base, headSha, candidateSha, 
       reason: `gate record status conflict — merge conflict with ${mergeConflict?.baseRef || "origin/main"}: the candidate does not merge cleanly, so nothing was graded. The branch needs a merge; gating again fails the same way until you ${remedy}.`,
       rerun: false,
       remedy,
+    };
+  }
+  const sourceRemedy = sourcePreflightRemedy(state?.childExitCode, state?.recovery?.sourcePreflightReason);
+  if (status === "blocked_control_plane_starvation" && sourceRemedy) {
+    return {
+      ...base,
+      verdict: "INCONCLUSIVE",
+      reason: state.failureReason || "Local CI source preflight stopped before grading.",
+      rerun: false,
+      remedy: sourceRemedy,
     };
   }
   if (BLOCKED_GATE_STATUSES.has(status) || status.startsWith("blocked_")) {

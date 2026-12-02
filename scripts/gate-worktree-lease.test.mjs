@@ -24,7 +24,13 @@ import {
   executionPressureFenceReason,
 } from "./gate-worktree.mjs";
 import { readProcessIdentity } from "./lib/local-sandbox-fence.mjs";
-import { callerGateDirectory, gateArtifactStamps, makeTempWorktree } from "./fixtures/gate-worktree.mjs";
+import {
+  callerGateDirectory,
+  gateArtifactStamps,
+  isolatedGateFixtureEnvironment,
+  makeTempWorktree,
+  startGateFixtureMcp,
+} from "./fixtures/gate-worktree.mjs";
 
 // BI-D35B85BF. A queued gate now hands its claim to a detached resumer that
 // keeps re-claiming until admitted. These tests assert the exit-75 CONTRACT
@@ -2134,6 +2140,119 @@ test("a gate launch sweeps observer records leaked by a killed run (BI-2C7F51BA)
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+const singleMissingId = "a".repeat(40);
+const missingIdOverflow = Array.from({ length: 11 }, (_, i) => (i + 1).toString(16).padStart(40, "0"));
+
+for (const { code, name, detail, missingIds, refusalReason, checkSummary } of [
+  {
+    code: 12,
+    name: "governed gate preserves persistent source child exit 12 with a lane-store remedy",
+    detail: `local-ci-source-objects-missing: ${singleMissingId}`,
+    missingIds: [singleMissingId],
+    checkSummary(summary, surface) {
+      assert.match(summary, /(?:restore|hydrate|fetch).*lane/i, surface);
+      assert.ok(summary.includes(singleMissingId), surface);
+    },
+  },
+  {
+    code: 12,
+    name: "governed gate tells a shared-root lane to move rather than hydrate that store",
+    detail: `local-ci-source-objects-missing: ${singleMissingId}`,
+    missingIds: [singleMissingId],
+    refusalReason: "lane-store-not-independent",
+    checkSummary(summary, surface) {
+      assert.match(summary, /move .*to an independent lane store/i, surface);
+      assert.doesNotMatch(summary, /restore .* in the independent lane store/i, surface);
+      assert.ok(summary.includes(singleMissingId), surface);
+    },
+  },
+  {
+    code: 13,
+    name: "governed gate preserves persistent source child exit 13 with a scratch-location remedy",
+    detail: "local-ci-foreign-scratch",
+    checkSummary(summary, surface) {
+      assert.match(summary, /DPF_WORKTREE_BASE/, surface);
+    },
+  },
+  {
+    code: 12,
+    name: "governed gate bounds missing IDs in persisted status and evidence",
+    detail: `local-ci-source-objects-missing: ${missingIdOverflow.join(" ")}`,
+    missingIds: missingIdOverflow,
+    checkSummary(summary, surface) {
+      assert.match(summary, /\b11\b/, surface);
+      assert.match(summary, /dpf-local-ci-metadata\.json/, surface);
+      assert.deepEqual(summary.match(/\b[a-f0-9]{40}\b/g) ?? [], missingIdOverflow.slice(0, 10), surface);
+      assert.ok(!summary.includes(missingIdOverflow[10]), surface);
+    },
+  },
+]) {
+  test(name, async (t) => {
+    const worktree = makeTempWorktree();
+    t.after(() => rmSync(worktree, { recursive: true, force: true }));
+    const branch = "fix/source-refusal-fixture";
+    const branchResult = spawnSync("git", ["switch", "-c", branch], { cwd: worktree, encoding: "utf8" });
+    assert.equal(branchResult.status, 0, branchResult.stderr);
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" });
+    assert.equal(headResult.status, 0, headResult.stderr);
+    const childScript = join(worktree, ".git", "source-refusal-fixture.mjs");
+    // Give the existing supervisor time to observe the owned root before it
+    // exits. Emit source facts only, no remedy prose or metadata locator.
+    // The fake refusal creates no descendants or stage receipts.
+    const facts = missingIds ? {
+      schemaVersion: 3,
+      candidateSha: headResult.stdout.trim(),
+      sourcePreflight: { missingObjectIds: missingIds, ...(refusalReason ? { reason: refusalReason } : {}) },
+    } : null;
+    writeFileSync(childScript, `import { writeFileSync } from "node:fs";
+await new Promise((resolve) => setTimeout(resolve, 600));
+const facts = ${JSON.stringify(facts)};
+if (facts) {
+  writeFileSync(process.env.DPF_LOCAL_CI_METADATA_FILE, JSON.stringify({
+    ...facts, runLeaseId: process.env.DPF_NONPROD_LEASE_ID, completedAt: new Date().toISOString(),
+  }));
+}
+console.error(${JSON.stringify(detail)});
+process.exit(${code});\n`);
+    const lease = { leaseId: `NPEL-SOURCE-${code}`, expiresAt: new Date(Date.now() + 90_000).toISOString() };
+    const transport = await startGateFixtureMcp(({ name }) => {
+      if (name === "claim_nonprod_environment_lease") {
+        return { success: true, entityId: lease.leaseId,
+          data: { lease, admission: { status: "admitted", slotKey: "slot-0", waitAgeMs: 1 } } };
+      }
+      if (name === "renew_nonprod_environment_lease") return { success: true, entityId: lease.leaseId, data: { lease } };
+      if (name === "record_local_integration_result") return { success: true, entityId: `EVIDENCE-SOURCE-${code}` };
+      return { success: true };
+    });
+    try {
+      const env = isolatedGateFixtureEnvironment(worktree, {
+        GIT_NO_LAZY_FETCH: "1",
+        DPF_ALLOW_LOCAL_CI_STUB: "1",
+        DPF_LOCAL_CI_COMMAND: `${process.platform === "win32" ? "" : "exec "}${JSON.stringify(process.execPath)} ${JSON.stringify(childScript)}`,
+      });
+      const result = await run(process.execPath, [
+        "scripts/gate-worktree.mjs", "--branch", branch, "--worktree", worktree,
+        "--mcp-url", transport.url, "--no-push",
+        "--owner-provider", "codex", "--owner-session-id", `source-refusal-fixture-${code}`,
+      ], { cwd: process.cwd(), env });
+      const stateFile = join(worktree, ".git", "dpf-local-ci-gate.json");
+      assert.ok(existsSync(stateFile), result.output);
+      const state = JSON.parse(readFileSync(stateFile, "utf8"));
+      assert.deepEqual({
+        exit: result.code, status: state.status, childExitCode: state.childExitCode,
+      }, {
+        exit: code, status: "blocked_control_plane_starvation", childExitCode: code,
+      }, result.output);
+      checkSummary(state.failureReason ?? "", "gate state failureReason");
+      const receipt = transport.calls.find(({ name }) => name === "record_local_integration_result")?.args;
+      assert.equal(receipt?.status, "blocked_control_plane_starvation");
+      checkSummary(receipt?.summary ?? "", "published evidence summary");
+    } finally {
+      await transport.close();
+    }
+  });
+}
 
 test("a DPF_ALLOW_LOCAL_CI_STUB run leaves a record no push reader accepts", async () => {
   const worktree = makeTempWorktree();

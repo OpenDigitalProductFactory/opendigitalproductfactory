@@ -90,6 +90,7 @@ const plan = createLocalIntegrationPlan({
   candidateBranch,
   candidateSha: candidateSha || undefined,
   baseRef,
+  baseSha: baseSha || undefined,
   mode,
   siblingBranches,
   buildStrategy: buildStrategy || undefined,
@@ -111,6 +112,22 @@ const execution = await executeLocalIntegrationPlan(plan, {
     ? 0
     : GATE_EXIT.DPF2_RESERVATION_TIMEOUT,
 });
+if (execution.sourcePreflight) {
+  // No stage ran. Keep only source facts before any coverage or artifact reads.
+  if (metadataOut) {
+    writeFileSync(metadataOut, `${JSON.stringify({
+      schemaVersion: 3,
+      candidateRef: candidateBranch,
+      candidateSha: candidateSha || resolveGitRevisionOrNull(candidateBranch),
+      baseRef,
+      baseSha: baseSha || resolveGitRevisionOrNull(baseRef),
+      sourcePreflight: execution.sourcePreflight,
+      runLeaseId: process.env.DPF_NONPROD_LEASE_ID || null,
+      completedAt: new Date().toISOString(),
+    }, null, 2)}\n`);
+  }
+  process.exit(execution.status);
+}
 if (metadataOut) {
   const evidencePlan = readJsonIfPresent(evidencePlanOut);
   const vitestDiagnostics = readJsonIfPresent(
@@ -150,7 +167,7 @@ if (metadataOut) {
     : null;
   const coverage = projectLocalCiEvidence({ evidencePlan, evidencePlanPath: evidencePlanOut,
     vitestReceipt: vitestDiagnostics, integrationTreeSha: synthesizedTreeSha,
-    baseRef, changedFiles: changedFilesAgainst(baseRef), initialWorkers: plan.testProfile.initialWorkers });
+    baseRef, changedFiles: changedFilesAgainst(baseSha || baseRef), initialWorkers: plan.testProfile.initialWorkers });
   const payload = {
     schemaVersion: 3,
     bi: "BI-76551B2D",

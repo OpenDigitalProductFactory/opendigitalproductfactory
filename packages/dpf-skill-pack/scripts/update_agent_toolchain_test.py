@@ -222,9 +222,11 @@ class InstallGrokHooksTest(unittest.TestCase):
                 1 for row in updater.client_hook_coverage(managed, "grok")
                 if row["event"] == "PreToolUse" and row["state"] == "wired"
             )
-            self.assertIn(f"wired {wired_entries} PreToolUse guard", status)
-            self.assertIn("matcher group", status)
-            self.assertIn("SessionStart+Stop", status)
+            message, _, destination = status.partition(" -> ")
+            self.assertIn(f"wired {wired_entries} PreToolUse guard", message)
+            self.assertIn("matcher group", message)
+            self.assertIn("SessionStart+Stop", message)
+            self.assertEqual(destination, str(updater.grok_hooks_file(home)))
             hook_file = updater.grok_hooks_file(home)
             self.assertTrue(hook_file.exists())
             data = json.loads(hook_file.read_text())
@@ -237,9 +239,9 @@ class InstallGrokHooksTest(unittest.TestCase):
             # Wired entries, not unique names — see the note above: a guard may be
             # wired on more than one disjoint matcher.
             self.assertEqual(len(cmds), wired_entries)
-            self.assertTrue(any("lease-punt-guard.mjs" in c for c in cmds))
+            self.assertIn("lease-punt-guard.mjs", {updater.hook_script_basename(c) for c in cmds})
             shell_group = next(e for e in entries if "Shell" in str(e.get("matcher")))
-            self.assertTrue(any("lease-guard.mjs" in h["command"] for h in shell_group["hooks"]))
+            self.assertIn("lease-guard.mjs", {updater.hook_script_basename(h["command"]) for h in shell_group["hooks"]})
             for guard in {updater.hook_script_basename(c) for c in cmds}:
                 self.assertTrue((managed / "hooks" / guard).exists(), guard)
             session_cmds = [
@@ -247,26 +249,28 @@ class InstallGrokHooksTest(unittest.TestCase):
                 for e in data["hooks"]["SessionStart"]
                 for h in e["hooks"]
             ]
-            self.assertTrue(any("grok-session-start.mjs" in c for c in session_cmds))
-            self.assertTrue(any("worktree-session-hygiene.mjs" in c for c in session_cmds))
+            session_scripts = {updater.hook_script_basename(c) for c in session_cmds}
+            self.assertIn("grok-session-start.mjs", session_scripts)
+            self.assertIn("worktree-session-hygiene.mjs", session_scripts)
             stop_cmds = [h["command"] for e in data["hooks"]["Stop"] for h in e["hooks"]]
-            self.assertTrue(any("uncommitted-work-guard.mjs" in c for c in stop_cmds))
+            stop_scripts = {updater.hook_script_basename(c) for c in stop_cmds}
+            self.assertIn("uncommitted-work-guard.mjs", stop_scripts)
             # BI-E5D810B8: Stop fires every turn, so it must never carry the
             # destructive reaper — that removed the worktree the session was
             # still working in, the moment its own PR merged.
-            self.assertFalse(
-                any("worktree-session-hygiene.mjs" in c for c in stop_cmds),
+            self.assertNotIn(
+                "worktree-session-hygiene.mjs", stop_scripts,
                 f"worktree-session-hygiene must not run on Grok Stop: {stop_cmds}",
             )
             self.assertIn("SessionEnd", data["hooks"])
             end_cmds = [h["command"] for e in data["hooks"]["SessionEnd"] for h in e["hooks"]]
-            self.assertTrue(any("worktree-session-hygiene.mjs" in c for c in end_cmds))
+            self.assertIn("worktree-session-hygiene.mjs", {updater.hook_script_basename(c) for c in end_cmds})
 
     def test_dry_run_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             status = updater.install_grok_hooks(home / "managed", home, dry_run=True)
-            self.assertIn("dry-run", status)
+            self.assertTrue(status.startswith("dry-run:"), status)
             self.assertFalse(updater.grok_hooks_file(home).exists())
 
     def test_disable_competitive_grok_plugins_skips_when_no_cli(self) -> None:
@@ -439,7 +443,7 @@ class HookRosterTest(unittest.TestCase):
         for event, expected in [("SessionStart", "Check worktree location"),
                                 ("SessionEnd", "Log why provider exit")]:
             hooks = [h for group in payload["hooks"][event] for h in group["hooks"]]
-            hook = next(h for h in hooks if "worktree-session-hygiene.mjs" in h["command"])
+            hook = next(h for h in hooks if updater.hook_script_basename(h["command"]) == "worktree-session-hygiene.mjs")
             self.assertTrue(hook["statusMessage"].startswith(expected))
 
     def test_reference_check_is_read_only_and_detects_stale_content(self) -> None:
@@ -529,7 +533,7 @@ class UpdateAgentToolchainTest(unittest.TestCase):
             ]
             self.assertTrue(write_groups)
             self.assertTrue(any(
-                "plan-backlog-coverage-guard.mjs" in hook.get("command", "")
+                updater.hook_script_basename(hook.get("command", "")) == "plan-backlog-coverage-guard.mjs"
                 for group in write_groups for hook in group.get("hooks", [])
             ))
 
@@ -1772,7 +1776,7 @@ class ClientHookPlaneCoverageTest(unittest.TestCase):
     def test_grok_commands_keep_their_arguments(self) -> None:
         payload = updater.build_grok_hooks_payload(self._skill_pack(), dry_run=True)
         start = [h["command"] for g in payload["hooks"]["SessionStart"] for h in g["hooks"]]
-        snapshot = [c for c in start if "uncommitted-work-guard.mjs" in c]
+        snapshot = [c for c in start if updater.hook_script_basename(c) == "uncommitted-work-guard.mjs"]
         self.assertEqual(len(snapshot), 1, start)
         self.assertTrue(snapshot[0].rstrip().endswith("--snapshot"), snapshot[0])
         self.assertFalse(any("${CLAUDE_PLUGIN_ROOT}" in c for c in start))
@@ -1803,11 +1807,13 @@ class ClientHookPlaneCoverageTest(unittest.TestCase):
             first = updater.install_grok_hooks(managed, home, dry_run=False)
             converged = json.loads(hook_file.read_text(encoding="utf-8"))
             self.assertEqual(converged, updater.build_grok_hooks_payload(managed))
-            self.assertIn("raw-tool-guard.mjs", hook_file.read_text(encoding="utf-8"))
-            self.assertNotIn("unchanged", first)
+            scripts = {updater.hook_script_basename(h["command"])
+                       for group in converged["hooks"]["PreToolUse"] for h in group["hooks"]}
+            self.assertIn("raw-tool-guard.mjs", scripts)
+            self.assertFalse(first.endswith(" (unchanged)"), first)
 
             second = updater.install_grok_hooks(managed, home, dry_run=False)
-            self.assertIn("unchanged", second)
+            self.assertEqual(second, first + " (unchanged)")
 
     def test_every_discovered_client_kind_has_a_plane(self) -> None:
         # toolchain_convergence.DISCOVERY is what a host run finds installed. A
@@ -1899,14 +1905,14 @@ class CodexHookTrustTest(unittest.TestCase):
             }
             (home / ".codex" / "hooks.json").write_text(json.dumps(foreign), encoding="utf-8")
             status = updater.install_codex_hooks(managed, home, dry_run=False)
-            self.assertIn("merged", status)
+            self.assertTrue(status.startswith("merged guards into "), status)
             merged = json.loads((home / ".codex" / "hooks.json").read_text())
             bash_group = next(
                 g for g in merged["hooks"]["PreToolUse"] if g.get("matcher") == "Bash"
             )
             commands = [h["command"] for h in bash_group["hooks"]]
             self.assertIn("node /foreign/wrapper.js", commands)
-            self.assertTrue(any("lease-punt-guard.mjs" in c for c in commands))
+            self.assertIn("lease-punt-guard.mjs", {updater.hook_script_basename(c) for c in commands})
 
     @staticmethod
     def _plugin_plane_home(home: Path, *, enabled: Optional[str] = "true", cache: bool = True,
@@ -1954,7 +1960,7 @@ class CodexHookTrustTest(unittest.TestCase):
 
             status = updater.install_codex_hooks(managed, home, dry_run=False)
 
-            self.assertIn("pruned", status)
+            self.assertTrue(status.startswith("pruned DPF guards from "), status)
             pruned = json.loads(user_file.read_text(encoding="utf-8"))
             commands = [
                 hook["command"]
@@ -1969,7 +1975,7 @@ class CodexHookTrustTest(unittest.TestCase):
             self.assertNotIn("trusted_hash", (home / ".codex" / "config.toml").read_text(encoding="utf-8"))
             # Idempotent: a second bootstrap changes nothing.
             again = updater.install_codex_hooks(managed, home, dry_run=False)
-            self.assertIn("unchanged", again)
+            self.assertEqual(again, status + " (unchanged)")
             self.assertEqual(json.loads(user_file.read_text(encoding="utf-8")), pruned)
 
     def test_plugin_plane_writes_no_user_hook_file_when_none_exists(self) -> None:
@@ -1977,7 +1983,7 @@ class CodexHookTrustTest(unittest.TestCase):
             home = Path(tmp)
             managed = self._plugin_plane_home(home)
             status = updater.install_codex_hooks(managed, home, dry_run=False)
-            self.assertIn("plugin", status)
+            self.assertEqual(status, "served by the dpf-platform plugin hooks (no user hook copy)")
             self.assertFalse((home / ".codex" / "hooks.json").exists())
 
     def test_falls_back_to_merge_when_the_plugin_is_disabled_missing_or_stale(self) -> None:
@@ -1996,7 +2002,7 @@ class CodexHookTrustTest(unittest.TestCase):
                 managed = self._plugin_plane_home(home, **kwargs)
                 self.assertFalse(updater.codex_plugin_hooks_active(managed, home))
                 status = updater.install_codex_hooks(managed, home, dry_run=False)
-                self.assertIn("merged", status)
+                self.assertTrue(status.startswith("merged guards into "), status)
                 merged = json.loads((home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
                 wired = {
                     updater.hook_script_basename(hook["command"])
@@ -2703,15 +2709,16 @@ class CodexRegistrationConvergenceTest(unittest.TestCase):
                          "MCP_ENDPOINT_NAMED": named, "DRY_RUN": "1", "DPF_TEST_EXIT": str(exit_code)},
                     capture_output=True, text=True,
                 )
-                self.assertIn("--dry-run", result.stdout, result.stderr)
-                self.assertIn("--codex-plugin-only", result.stdout)
+                lines = result.stdout.splitlines()
+                self.assertIn("--dry-run", lines, result.stderr)
+                self.assertIn("--codex-plugin-only", lines)
                 # Only an endpoint the operator named reaches the updater.
                 if named:
-                    self.assertIn(named, result.stdout)
+                    self.assertIn(named, lines)
                 else:
-                    self.assertNotIn("--mcp-url", result.stdout)
+                    self.assertNotIn("--mcp-url", lines)
                 self.assertEqual(result.returncode, 0 if exit_code == 0 else 1)
-                self.assertEqual("PLAN_REACHED" in result.stdout, exit_code == 0)
+                self.assertEqual("PLAN_REACHED" in lines, exit_code == 0)
 
     def test_shell_bootstrap_does_not_report_saved_permissions_as_an_installed_cli(self):
         source = Path(__file__).resolve().parents[3] / "scripts/dpf-bootstrap-agent-toolchain.sh"
@@ -2909,7 +2916,7 @@ class ClaimRefreshParityTest(unittest.TestCase):
         data = json.loads((self.SKILL_PACK / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         return next(
             g for g in data["hooks"]["PostToolUse"]
-            if any(updater.CLAIM_REFRESH_SCRIPT in h["command"] for h in g["hooks"])
+            if any(updater.hook_script_basename(h["command"]) == updater.CLAIM_REFRESH_SCRIPT for h in g["hooks"])
         )
 
     def test_matcher_mirrors_the_plugin_hooks_json(self) -> None:
@@ -2923,6 +2930,38 @@ class ClaimRefreshParityTest(unittest.TestCase):
         for name in ("Shell", "mcp__dpf__get_workroom", "mcp__dpf__heartbeat_workroom_v2"):
             self.assertFalse(matcher.search(name), name)
 
+    def test_prune_uses_the_script_token_not_path_components_or_arguments(self) -> None:
+        script = updater.CLAIM_REFRESH_SCRIPT
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            hooks_dir = home / "managed hooks"
+            genuine = {"command": f'node "{hooks_dir / script}"'}
+            legacy = {"command": f'node "{home / "old hooks" / script}"'}
+            managed = {"command": f'node "{hooks_dir / "older-dpf-hook.mjs"}"'}
+            foreign = [
+                {"command": f'node "{home / (script + "-archive") / "audit.js"}"'},
+                {"command": f'node "{home / "foreign hooks" / "audit.mjs"}" --label "{script}"'},
+                {"command": f'node "{home / "foreign hooks" / "audit.js"}" --path "{hooks_dir / script}"'},
+                {"command": f'node "{home / "managed hooks backup" / "audit.mjs"}"'},
+            ]
+            for unrelated in foreign:
+                with self.subTest(command=unrelated["command"]):
+                    payload = {"hooks": {"PostToolUse": [{
+                        "matcher": ".*", "hooks": [genuine, legacy, managed, unrelated],
+                    }]}}
+                    self.assertEqual(
+                        updater.prune_codex_hooks_payload(payload, hooks_dir),
+                        {"hooks": {"PostToolUse": [{"matcher": ".*", "hooks": [unrelated]}]}},
+                    )
+
+    def test_hook_script_token_handles_windows_paths_and_declines_compound_commands(self) -> None:
+        script = updater.CLAIM_REFRESH_SCRIPT
+        command = rf'node.exe "C:\Work space\parent.mjs\{script}" --snapshot'
+        self.assertEqual(updater.hook_script_basename(command), script)
+        self.assertIsNone(updater.hook_script_path(command + " && node other.js"))
+        self.assertIsNone(updater.hook_script_path(f'node "/incomplete/{script}'))
+        self.assertIsNone(updater.hook_script_path(f'node --eval "{script}"'))
+
     def test_grok_payload_runs_the_refresh_after_claim_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -2933,7 +2972,8 @@ class ClaimRefreshParityTest(unittest.TestCase):
             post = data["hooks"]["PostToolUse"]
             self.assertEqual(len(post), 1)
             self.assertEqual(post[0]["matcher"], updater.CLAIM_REFRESH_MATCHER)
-            self.assertIn(str(managed / "hooks" / updater.CLAIM_REFRESH_SCRIPT), post[0]["hooks"][0]["command"])
+            self.assertEqual(updater.hook_script_path(post[0]["hooks"][0]["command"]),
+                             managed / "hooks" / updater.CLAIM_REFRESH_SCRIPT)
 
     def test_codex_fallback_copy_carries_the_refresh_and_keeps_foreign_post_hooks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2951,12 +2991,13 @@ class ClaimRefreshParityTest(unittest.TestCase):
             merged = json.loads((home / ".codex" / "hooks.json").read_text())
             post_cmds = [h["command"] for g in merged["hooks"]["PostToolUse"] for h in g["hooks"]]
             self.assertIn("node /foreign/audit.js", post_cmds)
-            self.assertTrue(any(updater.CLAIM_REFRESH_SCRIPT in c for c in post_cmds))
+            self.assertIn(hooks_dir / updater.CLAIM_REFRESH_SCRIPT, {updater.hook_script_path(c) for c in post_cmds})
 
             # rerun is idempotent: one refresh entry, not two
             updater.install_codex_hooks(managed, home, dry_run=False)
             again = json.loads((home / ".codex" / "hooks.json").read_text())
-            refresh = [h for g in again["hooks"]["PostToolUse"] for h in g["hooks"] if updater.CLAIM_REFRESH_SCRIPT in h["command"]]
+            refresh = [h for g in again["hooks"]["PostToolUse"] for h in g["hooks"]
+                       if updater.hook_script_basename(h["command"]) == updater.CLAIM_REFRESH_SCRIPT]
             self.assertEqual(len(refresh), 1)
 
             # pruning (plugin plane proven) removes the DPF refresh and keeps the foreign hook
@@ -3033,7 +3074,9 @@ class QuotedCodexConvergenceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "config.toml"
             target.write_bytes(b'model = "keep"\n')
-            with patch.dict(sys.modules, {"tomllib": None, "tomli": None}):
+            # Remove all parser backends, including the bundled macOS Codex CLI.
+            with patch.dict(sys.modules, {"tomllib": None, "tomli": None}), \
+                    patch.object(updater, "resolve_codex_binary", return_value=None):
                 with self.assertRaisesRegex(ValueError, "Python 3.11"):
                     updater.write_text_if_changed(target, 'model = "new"\n')
             self.assertEqual(target.read_bytes(), b'model = "keep"\n')
