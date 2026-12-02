@@ -16,6 +16,7 @@ import { withoutScopeMetadataFields } from "../work-capsules/scope-metadata.mjs"
 
 import { getWorkShape, getWorkShapeVersion, type WorkShapeDefinition } from "./work-shapes";
 import { WORKROOM_SHAPE_KEYS, type WorkroomShapeKey } from "./room-shapes";
+import { SOURCE_INQUIRY_SHAPE_REF } from "./source-inquiry-shape";
 
 export type WorkroomShapeClaimEntry = {
   workroomShape: WorkroomShapeKey;
@@ -117,6 +118,26 @@ export function readWorkShapeClaim(scopeClaims: unknown): WorkShapeRef | null {
 export function readWorkShapeClaimRef(scopeClaims: unknown): string | null {
   const ref = readWorkShapeClaim(scopeClaims);
   return ref ? `${ref.key}@${ref.version}` : null;
+}
+
+/** The persisted inquiry shape alone is not enough to exempt a writer. */
+export function isBranchlessSourceInquiry(room: {
+  scopeClaims?: unknown;
+  headBranch?: unknown;
+  baseSha?: unknown;
+  headSha?: unknown;
+  worktreePath?: unknown;
+  pullRequestNumber?: unknown;
+  pullRequestUrl?: unknown;
+  featureBuildId?: unknown;
+  taskRunId?: unknown;
+  taskRun?: unknown;
+}): boolean {
+  return room.headBranch === null && room.baseSha === null && room.headSha === null && room.worktreePath === null
+    && room.pullRequestNumber == null && room.pullRequestUrl == null
+    && room.featureBuildId == null && room.taskRunId == null && room.taskRun == null
+    && readWorkShapeClaimRef(room.scopeClaims) === SOURCE_INQUIRY_SHAPE_REF
+    && !(Array.isArray(room.scopeClaims) && room.scopeClaims.some(claim => asRecord(claim)?.intent === "edit"));
 }
 
 export function buildWorkShapeClaim(

@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => {
       this.reason = input.reason;
     }
   }
-  return { updateStatus: vi.fn(), resolveRecovery: vi.fn(), Denied, Refused };
+  return { updateStatus: vi.fn(), heartbeat: vi.fn(), resolveRecovery: vi.fn(), Denied, Refused };
 });
 
 vi.mock("@dpf/db", () => ({ prisma: {} }));
@@ -25,7 +25,7 @@ vi.mock("@/lib/identity/principal-linking", () => ({
 }));
 vi.mock("./work-capsule-store", () => ({
   updateWorkCapsuleStatus: mocks.updateStatus,
-  heartbeatWorkCapsule: vi.fn(),
+  heartbeatWorkCapsule: mocks.heartbeat,
   WorkCapsuleCompletionDeniedError: mocks.Denied,
   WorkCapsulePublicationRefusedError: mocks.Refused,
   ScopeOverlapError: class ScopeOverlapError extends Error {},
@@ -52,6 +52,22 @@ const decision = {
 
 describe("workroom terminal MCP recovery projection", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("returns the completed source inquiry without renewing its released lease", async () => {
+    const completed = {
+      capsuleId: "WC-INQUIRY", status: "complete", scopeClaims: [{ workShape: "source-inquiry@1.0.0" }],
+      headBranch: null, baseSha: null, headSha: null, worktreePath: null,
+      leaseExpiresAt: null, leaseHolderPrincipalId: null,
+    };
+    mocks.updateStatus.mockResolvedValueOnce(completed);
+    const result = await updateWorkCapsuleStatusTool(
+      { capsuleId: completed.capsuleId, status: "complete", reason: "Research recorded." },
+      "USR-ONE",
+      { agentId: "AGT-ONE" },
+    );
+    expect(result).toMatchObject({ success: true, data: { capsule: completed } });
+    expect(mocks.heartbeat).not.toHaveBeenCalled();
+  });
 
   it("attaches the same recovery shape using the exact refused Workroom", async () => {
     mocks.updateStatus.mockRejectedValue(new mocks.Denied({ code: "OBJECTIVE_RECONCILIATION_REQUIRED", decision }));

@@ -5,6 +5,15 @@ import { prepareCurrentResearchObservation } from "./current-research-artifact";
 import { baseline, item, readyActivities, receipt, transitionObject } from "./entry-adapter.test-fixtures";
 import { projectBacklogItemReadiness } from "./entry-adapter";
 import { readRepositoryProviderBlob } from "./repository-artifact";
+import { updateWorkCapsuleStatus } from "@/lib/work-capsules/work-capsule-store";
+import { classifyWorkCapsuleLiveness } from "@/lib/work-capsules/liveness";
+
+vi.mock("@/lib/change-review/failure-readiness-publication", () => ({
+  checkWorkroomFailureReadiness: vi.fn().mockResolvedValue({
+    mayPublish: false, code: "workroom_identity_incomplete", reason: "headSha not set",
+  }),
+}));
+vi.mock("@/lib/work-management/workroom-stage-telemetry", () => ({ closeStageTelemetryForEndedRoom: vi.fn() }));
 
 const source = { repositoryFullName: "owner/repo", headBranch: "fix/child",
   baseSha: "a".repeat(40), headSha: "b".repeat(40) };
@@ -213,6 +222,44 @@ describe("current child research source observation", () => {
 });
 
 describe("read-only research freshness", () => {
+  it("settles a branchless inquiry without invalidating its immutable research binding", async () => {
+    const f = fixture();
+    Object.assign(f.research.payload, { sourceInquiryWorkroomId: f.room.capsuleId });
+    const persistedReceipt = structuredClone(f.research);
+    const room = f.room;
+    Object.assign(room, { id: "inquiry-row", headBranch: null, baseSha: null, headSha: null,
+      worktreePath: null, workspaceState: {}, scopeClaims: [{ workShape: "source-inquiry@1.0.0" }] });
+    const workroomActivity = { create: vi.fn() };
+    const db = { ...f.db, workroomActivity, workroom: { ...f.db.workroom,
+      findUnique: vi.fn(async () => ({ ...room })),
+      update: vi.fn(async ({ data }) => Object.assign(room, data)),
+    } };
+    const observe = () => prepareCurrentResearchObservation({
+      itemId: "BI-CHILD", db: db as never, ports: { readBlob: f.readBlob },
+    });
+    expect(await (await observe()).admissionGuard(db as never)).toEqual(verified);
+    const args = { db: db as never, capsuleId: room.capsuleId, status: "complete" as const,
+      reason: "Read-only research delivered", actor: { userId: "u", agentId: null, principalId: "owner" } };
+    await expect(updateWorkCapsuleStatus(args)).resolves.toMatchObject({
+      status: "complete", headBranch: null, headSha: null, worktreePath: null,
+      leaseHolderPrincipalId: null, leaseExpiresAt: null,
+    });
+    expect(classifyWorkCapsuleLiveness(room as never)).toMatchObject({ liveness: "terminal", isLive: false });
+    expect(workroomActivity.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ kind: "status-override", summary: args.reason }),
+    }));
+    expect(f.research).toEqual(persistedReceipt);
+    expect(await (await observe()).admissionGuard(db as never)).toEqual(verified);
+    f.research.payload.receiptId = "different-receipt";
+    expect(await (await observe()).admissionGuard(db as never)).toEqual({ state: "unavailable" });
+
+    // An ordinary delivery room cannot use this route to bypass source identity.
+    Object.assign(room, { status: "ready", scopeClaims: [{ workShape: "delivery-small@1.0.0" }] });
+    await expect(updateWorkCapsuleStatus(args)).rejects.toMatchObject({ code: "workroom_identity_incomplete" });
+    Object.assign(room, { scopeClaims: [{ workShape: "source-inquiry@1.0.0" }, { kind: "path", value: "src.ts", intent: "edit" }] });
+    await expect(updateWorkCapsuleStatus(args)).rejects.toMatchObject({ code: "workroom_identity_incomplete" });
+  });
+
   it.each(["current", "blob-mismatch", "shape-changed", "locator-changed"])("revalidates immutable inquiry: %s", async scenario => {
     const f = fixture();
     Object.assign(f.research.payload, { sourceInquiryWorkroomId: f.room.capsuleId });

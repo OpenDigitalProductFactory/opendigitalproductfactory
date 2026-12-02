@@ -97,6 +97,21 @@ describe("buildFederatedWorkPage - deferral attribution (BI-9DA5F179)", () => {
 });
 
 describe("buildFederatedWorkPage claim presence (BI-91FC6B9A)", () => {
+  it("does not advertise an inquiry as a twin claim or displace a paused writer", async () => {
+    const inquiry = { backlogItemId: "BI-A", capsuleId: "WC-INQUIRY", executorKind: "codex-desktop",
+      headBranch: null, headSha: null, baseSha: null, worktreePath: null,
+      scopeClaims: [{ workShape: "source-inquiry@1.0.0" }], leaseExpiresAt: new Date(+at + 60_000) };
+    const store = { ...db([row("BI-A")]), workroom: { findMany: vi.fn().mockResolvedValue([inquiry]) } };
+    const build = () => buildFederatedWorkPage(store, { originInstallationId: origin, cursor: null, limit: 10, now: at });
+    expect((await build()).items[0]?.claim).toEqual({ active: false, since: null, workrooms: 0, holder: null });
+
+    const leaseExpiresAt = new Date(+at - 60_000);
+    store.workroom.findMany.mockResolvedValue([inquiry, { backlogItemId: "BI-A", capsuleId: "WC-WRITER",
+      executorKind: "codex-desktop", headBranch: "fix/writer", leaseExpiresAt }]);
+    expect((await build()).items[0]?.claim).toEqual({ active: true, since: null, workrooms: 1,
+      holder: { installationId: origin, workroomId: "WC-WRITER", leaseExpiresAt: leaseExpiresAt.toISOString() } });
+  });
+
   it("publishes a held claim and live Workrooms matched by semantic or row id", async () => {
     const claimedAt = new Date("2026-10-28T00:00:00.000Z");
     const store = {
@@ -117,7 +132,9 @@ describe("buildFederatedWorkPage claim presence (BI-91FC6B9A)", () => {
         status: { notIn: ["complete", "abandoned", "archived"] },
       },
       orderBy: [{ createdAt: "asc" }, { capsuleId: "asc" }],
-      select: { backlogItemId: true, capsuleId: true, executorKind: true, executorRef: true, leaseExpiresAt: true, createdAt: true },
+      select: { backlogItemId: true, capsuleId: true, executorKind: true, executorRef: true, leaseExpiresAt: true, createdAt: true,
+        scopeClaims: true, headBranch: true, baseSha: true, headSha: true, worktreePath: true,
+        pullRequestNumber: true, pullRequestUrl: true, featureBuildId: true, taskRunId: true },
     });
     // The oldest live Workroom holds the claim. One held for a peer names that
     // installation and its Workroom (BI-30EDDB7F); a local one names this install.

@@ -1,5 +1,5 @@
 import { loadCapsuleLivenessInventory } from "./liveness-inventory";
-import { readWorkShapeClaim } from "@/lib/work-management/workroom-shape-claim";
+import { isBranchlessSourceInquiry, readWorkShapeClaim } from "@/lib/work-management/workroom-shape-claim";
 
 type OwnershipDb = {
   workroom: { findMany(args: unknown): Promise<any[]> };
@@ -72,7 +72,10 @@ export async function loadBacklogWorkroomOwnership(
     trueLivenessAt: nullableString(row.trueLivenessAt),
     workShape: workShapeRefOf((row as { scopeClaims?: unknown }).scopeClaims),
   }));
-  return { workrooms, liveWorkrooms: workrooms.filter((room) => room.isLive) };
+  // Research can be live without holding implementation ownership. Keep it in
+  // the room history and leave its liveness untouched for the room's own users.
+  const inquiryIds = new Set(inventory.capsulesAll.filter(row => isBranchlessSourceInquiry(row)).map(row => String(row.capsuleId)));
+  return { workrooms, liveWorkrooms: workrooms.filter((room) => room.isLive && !inquiryIds.has(room.capsuleId)) };
 }
 
 export function activeWorkroomsByBacklogItem(

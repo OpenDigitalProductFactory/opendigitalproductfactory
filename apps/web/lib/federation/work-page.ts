@@ -8,6 +8,7 @@
 // echo a record back to its owner or hand a third install a copy of a copy).
 
 import { claimHolderOf, isLapsedPeerClaim } from "./work-claim-ref";
+import { isBranchlessSourceInquiry } from "@/lib/work-management/workroom-shape-claim";
 import {
   FEDERATED_WORK_LOCAL_ONLY_SENSITIVITIES,
   FEDERATED_WORK_ORIGIN_MARKER_SQL_PREFIX,
@@ -79,6 +80,15 @@ export interface WorkPageWorkroomRow {
   executorRef?: string | null;
   leaseExpiresAt?: Date | null;
   createdAt?: Date;
+  scopeClaims?: unknown;
+  headBranch?: string | null;
+  baseSha?: string | null;
+  headSha?: string | null;
+  worktreePath?: string | null;
+  pullRequestNumber?: number | null;
+  pullRequestUrl?: string | null;
+  featureBuildId?: string | null;
+  taskRunId?: string | null;
 }
 
 /** Live Workrooms on one served item: how many, and who holds the claim. */
@@ -158,10 +168,12 @@ async function liveWorkroomsByItem(
   for (const room of await db.workroom.findMany({
     where: { backlogItemId: { in: [...bySemanticOrRowId.keys()] }, status: { notIn: [...TERMINAL_WORKROOM_STATUSES] } },
     orderBy: [{ createdAt: "asc" }, { capsuleId: "asc" }],
-    select: { backlogItemId: true, capsuleId: true, executorKind: true, executorRef: true, leaseExpiresAt: true, createdAt: true },
+    select: { backlogItemId: true, capsuleId: true, executorKind: true, executorRef: true, leaseExpiresAt: true, createdAt: true,
+      scopeClaims: true, headBranch: true, baseSha: true, headSha: true, worktreePath: true,
+      pullRequestNumber: true, pullRequestUrl: true, featureBuildId: true, taskRunId: true },
   })) {
     const itemId = room.backlogItemId ? bySemanticOrRowId.get(room.backlogItemId) : undefined;
-    if (!itemId) continue;
+    if (!itemId || isBranchlessSourceInquiry(room)) continue;
     // A claim held for a peer that stopped renewing no longer holds the item:
     // publishing it would keep every installation from taking the item over.
     if (isLapsedPeerClaim({ executorKind: room.executorKind ?? null, leaseExpiresAt: room.leaseExpiresAt ?? null }, now)) continue;
