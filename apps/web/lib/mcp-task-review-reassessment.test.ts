@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { readApprovedReassessmentPolicy, revalidateApprovedReassessmentPolicy } from "./mcp-task-review-reassessment";
+import { presentReassessmentPacket, readApprovedReassessmentPolicy, revalidateApprovedReassessmentPolicy,
+  type ApprovedReassessmentPolicy, type AuthorizedReassessmentOriginal } from "./mcp-task-review-reassessment";
+import { parseInitiativeReviewBinding } from "./mcp-task-review-contract";
+import { reassessmentPolicyDigest, reassessmentWriter, type SuccessorGate } from "./mcp-task-reassessment-policy";
 
 const artifact = { kind: "repo-blob-at-commit", repositoryFullName: "owner/repo", commitSha: "a".repeat(40), path: "docs/design.md", providerBlobId: "" };
 const policy = { schemaVersion: 1, subjectItemId: "BI-285EF102", maxAssessments: 2,
@@ -57,5 +60,62 @@ describe("current retained independent policy source", () => {
     if (problem === "ambiguous-baseline") f.rows.push({ ...f.rows[0]!, id: "another", payload: { ...f.baseline, baselineId: "baseline-other" } });
     await expect(readApprovedReassessmentPolicy(input, { database: f.db as never, readBlob: f.readBlob }))
       .rejects.toThrow(/reassessment-policy-unproven/);
+  });
+});
+
+describe("exact current review succession packet", () => {
+  function successor(gate: SuccessorGate, mode: "same-blob" | "changed-blob") {
+    const subject = "BI-0088CCDD", workroomId = "WC-AABB1122", originalRequestDigest = "d".repeat(64);
+    const old = { ...artifact, kind: "repo-blob-at-commit" as const, providerBlobId: "e".repeat(40) };
+    const current = mode === "changed-blob" ? { ...old, commitSha: "c".repeat(40), providerBlobId: "f".repeat(40) } : old;
+    const expectedCurrentBaselineId = gate === "plan-review" ? "baseline-current-plan" : null;
+    const authority: ApprovedReassessmentPolicy["policy"] = { schemaVersion: 4, subjectItemId: subject,
+      historicalConsumption: "retain-unknown", currentLimits: "normal-recorded", originalReplay: false, maxAssessments: 1, operatorEvidenceActivityIds: ["operator"],
+      requirements: [{ gate, mode, originalRequestDigest, maxAssessments: 1, currentArtifact: current, expectedCurrentBaselineId, workroomId }] };
+    const proof: ApprovedReassessmentPolicy = { policy: authority, policyDigest: reassessmentPolicyDigest(authority), baselineId: "baseline-authorization",
+      authorizationItemId: "BI-7906C73E", authorityArtifact: { ...artifact, kind: "repo-blob-at-commit" },
+      artifactDigest: digest, authorizationRowId: "authorization", subjectRowId: "subject" };
+    const writerToolName = reassessmentWriter(gate)!;
+    const taskRunId = "TR-original";
+    const originals: AuthorizedReassessmentOriginal[] = [{ gate, taskRunId, requestDigest: originalRequestDigest,
+      readback: { schemaVersion: 1, taskRunId, classification: "unknown", readOnly: true, replayAllowed: false, bounded: true,
+        reason: "original-execution-proof-incomplete", missingProof: ["settlement"],
+        observations: [{ source: "TaskRun.progressPayload.executionUncertainty", digest: "1".repeat(64),
+          recordedAt: "2026-12-02T20:46:32.447Z", facts: { settlement: "unknown" } }],
+        binding: { gate, itemId: subject, requestDigest: originalRequestDigest, checkpointUpdatedAt: "2026-12-02T20:56:00.466Z",
+          attempt: 1, dispatchAttempt: 5, writerAttempt: 1, writerToolName, reviewerAgentId: "AGT-OLD", workroomId, artifactRef: old } } }];
+    const baseBinding = { itemId: subject, writerToolName, gate, artifactRef: current, expectedCurrentBaselineId,
+      workroomRef: { kind: "workroom-head", workroomId, repositoryFullName: current.repositoryFullName, branchName: "fix/source", headSha: current.commitSha } };
+    return { proof, originals, packet: { requestKey: "server-original", initiativeReviewBinding: baseBinding }, old, current };
+  }
+  it.each([
+    ["architecture-review", "changed-blob"],
+    ["architecture-review", "same-blob"],
+    ["plan-review", "changed-blob"],
+  ] as const)("issues one stable distinct %s %s packet without replay metadata", (gate, mode) => {
+    const fixture = successor(gate, mode);
+    const issued = presentReassessmentPacket(fixture);
+    expect(issued.requestKey).not.toBe(fixture.packet.requestKey);
+    expect(issued).toEqual(presentReassessmentPacket(fixture));
+    expect(issued).not.toHaveProperty("originalReviewRecoveryTarget");
+    expect(parseInitiativeReviewBinding(issued.initiativeReviewBinding)).toMatchObject({
+      gate, artifactRef: fixture.current, writerToolName: reassessmentWriter(gate),
+      presentReassessment: { schemaVersion: 2, mode, originalTaskRunId: "TR-original" },
+    });
+    expect(fixture.originals[0]!.readback).toMatchObject({ classification: "unknown", replayAllowed: false, binding: { artifactRef: fixture.old } });
+  });
+  it("rejects an unchanged blob on changed-only authority, even at a different commit", () => {
+    const f = successor("architecture-review", "changed-blob");
+    f.originals[0]!.readback.binding!.artifactRef = { ...f.old, providerBlobId: f.current.providerBlobId };
+    expect(() => presentReassessmentPacket(f)).toThrow("reassessment-source-changed");
+  });
+  it("rejects a stale baseline, wrong writer, or unobserved uncertainty", () => {
+    const f = successor("plan-review", "same-blob");
+    const withBinding = (patch: object) => ({ ...f, packet: { ...f.packet,
+      initiativeReviewBinding: { ...f.packet.initiativeReviewBinding, ...patch } } });
+    expect(() => presentReassessmentPacket(withBinding({ expectedCurrentBaselineId: "baseline-superseded" }))).toThrow();
+    expect(() => presentReassessmentPacket(withBinding({ writerToolName: "record_initiative_architecture_review" }))).toThrow();
+    f.originals[0]!.readback.observations = [];
+    expect(() => presentReassessmentPacket(f)).toThrow();
   });
 });

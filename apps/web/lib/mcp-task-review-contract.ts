@@ -1,5 +1,5 @@
 import { SOURCE_READ_MAX_CHARS, SOURCE_READ_MAX_LINES } from "./source-page-lines";
-import { parsePresentReassessmentRelation, type PresentReassessmentRelation } from "./mcp-task-reassessment-policy";
+import { isSuccessorGate, parsePresentReassessmentRelation, reassessmentWriter, type PresentReassessmentRelation } from "./mcp-task-reassessment-policy";
 import type { ToolDefinition } from "@/lib/mcp-tool-types";
 import { parseRepoCommitRangeRef, type RepoCommitRangeRef } from "@/lib/backlog/initiative-readiness/repo-commit-range";
 import {
@@ -164,8 +164,8 @@ export function parseInitiativeReviewBinding(value: unknown): InitiativeReviewBi
     || !itemId?.startsWith("BI-")
     || !gate
     || !parsedArtifactRef
-    || (rawPresent !== undefined && (!presentReassessment || !["design-spec", "spec-approval"].includes(gate)
-      || parsedArtifactRef.kind !== "repo-blob-at-commit" || writerToolName !== "record_initiative_design_review"))
+    || (rawPresent !== undefined && (!presentReassessment || (presentReassessment.schemaVersion === 2) !== isSuccessorGate(gate)
+      || parsedArtifactRef.kind !== "repo-blob-at-commit" || writerToolName !== reassessmentWriter(gate)))
     || (expectedCurrentBaselineId !== undefined
       && expectedCurrentBaselineId !== null
       && typeof expectedCurrentBaselineId !== "string")

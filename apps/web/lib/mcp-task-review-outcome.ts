@@ -47,6 +47,11 @@ export async function reconcilePersistedReviewStatus(
   outcome: PersistedReviewOutcome,
   expected: { status: string; updatedAt: Date },
 ): Promise<boolean> {
+  // Succession reconciles genuine receipts before fencing the original. A
+  // delayed result must not settle that fenced TaskRun, even if it arrives
+  // through receipt readback rather than the normal execution callback.
+  const quarantine = record(record(progressPayload)?.reassessmentQuarantine);
+  if (quarantine && Object.hasOwn(quarantine, "successorTaskRunId")) return false;
   if (expected.status !== "completed" && expected.status !== "failed"
     && !(TASK_IN_FLIGHT_STATES as readonly string[]).includes(expected.status)) return false;
   const written = await prisma.taskRun.updateMany({

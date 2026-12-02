@@ -139,6 +139,33 @@ describe("server-issued present relation decoder", () => {
   });
 });
 
+describe("bounded v4 architecture and plan policy", () => {
+  const v4 = (value: unknown) => document(value).replace("policy-v1", "policy-v4");
+  const base = { ...policy, schemaVersion: 4, maxAssessments: 1, subjectItemId: "BI-AA1100BB",
+    requirements: [{ gate: "architecture-review", originalRequestDigest: digest, mode: "same-blob", maxAssessments: 1,
+      workroomId: "WC-AABBCCDD", expectedCurrentBaselineId: null, currentArtifact: relation.authorityArtifact }] };
+  it.each(["same-blob", "changed-blob"])("permits the explicitly selected %s mode, not an implicit retry", mode => {
+    const value = { ...base, requirements: [{ ...base.requirements[0], mode }] };
+    expect(parseReassessmentPolicy(v4(value))).toEqual(value);
+  });
+  it("requires the exact plan baseline and refuses mixed policy versions", () => {
+    const requirement = { ...base.requirements[0], gate: "plan-review" };
+    expect(parseReassessmentPolicy(v4({ ...base, requirements: [requirement] }))).toBeNull();
+    const plan = { ...base, requirements: [{ ...requirement, expectedCurrentBaselineId: "baseline-current" }] };
+    expect(parseReassessmentPolicy(v4(plan))).toEqual(plan);
+    expect(parseReassessmentPolicy(v4(plan) + document(policy))).toBeNull();
+  });
+  it.each([{ gate: "spec-approval" }, { mode: undefined }, { mode: "retry" }, { workroomId: "WC-untrusted" },
+    { currentArtifact: { ...relation.authorityArtifact, providerBlobId: "stale" } }])("rejects an incomplete or widened requirement", delta => {
+    expect(parseReassessmentPolicy(v4({ ...base, requirements: [{ ...base.requirements[0], ...delta }] }))).toBeNull();
+  });
+  it("keeps the successor mode in normalized request bytes and prohibits extra original IDs", () => {
+    const successor = { ...relation, schemaVersion: 2, mode: "same-blob" };
+    expect(parsePresentReassessmentRelation(successor)).toEqual(successor);
+    expect(parsePresentReassessmentRelation({ ...successor, predecessorTaskRunIds: [...relation.predecessorTaskRunIds, "TR-other"] })).toBeNull();
+  });
+});
+
 function reviewRequest(presentReassessment?: typeof relation) {
   const parsed = parseRemoteTaskSubmitParams({ agentId: "fixture-reviewer", routeContext: "/build", title: "Exact review",
     objective: "Review immutable artifact", prompt: "Read then review", idempotencyKey: "fixture-original", riskClass: "bounded-write",
