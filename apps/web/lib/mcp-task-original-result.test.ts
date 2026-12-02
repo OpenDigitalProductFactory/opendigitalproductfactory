@@ -116,7 +116,7 @@ describe("original native qualification readback", () => {
     db.task.mockResolvedValue(resumed);
     const entry = launch(2, 2);
     const originalFence = launch().parts[0]!.data.executionFence;
-    entry.parts[0]!.data.executionFence = kind === "earlier" ? originalFence : { ...originalFence, schemaVersion: 2 };
+    entry.parts[0]!.data.executionFence = kind === "earlier" ? originalFence : { ...entry.parts[0]!.data.executionFence, schemaVersion: 2 };
     db.launches.mockResolvedValue([entry]);
     expect(await readOriginalReviewResult(input)).toMatchObject({
       nativeQualification: { status: "unknown", reason: "capture-binding-mismatch", settlement: "unknown" },

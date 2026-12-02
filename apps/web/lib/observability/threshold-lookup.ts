@@ -8,7 +8,7 @@
  * Reads on every call so operator threshold edits at runtime take effect
  * immediately — see Admin > Build Studio > Stall Thresholds (slice G1).
  */
-import { prisma } from "@dpf/db";
+import { prisma, type Prisma } from "@dpf/db";
 
 export interface ResolvedThreshold {
   scope: string;
@@ -16,22 +16,25 @@ export interface ResolvedThreshold {
   totalPhaseTimeoutSeconds: number;
 }
 
-export async function resolveThresholdForTaskRun(taskRunId: string): Promise<ResolvedThreshold> {
-  const tr = await prisma.taskRun.findUnique({
+export async function resolveThresholdForTaskRun(
+  taskRunId: string,
+  db: Pick<Prisma.TransactionClient, "taskRun" | "featureBuild" | "buildStudioStallThreshold"> = prisma,
+): Promise<ResolvedThreshold> {
+  const tr = await db.taskRun.findUnique({
     where: { taskRunId },
     select: { buildId: true },
   });
 
   let scope = "default";
   if (tr?.buildId) {
-    const fb = await prisma.featureBuild.findUnique({
+    const fb = await db.featureBuild.findUnique({
       where: { buildId: tr.buildId },
       select: { phase: true },
     });
     if (fb?.phase) scope = `phase.${fb.phase}`;
   }
 
-  const row = await prisma.buildStudioStallThreshold.findUnique({ where: { scope } });
+  const row = await db.buildStudioStallThreshold.findUnique({ where: { scope } });
   if (row) {
     return {
       scope,
@@ -41,7 +44,7 @@ export async function resolveThresholdForTaskRun(taskRunId: string): Promise<Res
   }
 
   // Fallback to "default" — seed invariant guarantees this row exists.
-  const def = await prisma.buildStudioStallThreshold.findUnique({ where: { scope: "default" } });
+  const def = await db.buildStudioStallThreshold.findUnique({ where: { scope: "default" } });
   if (!def) {
     throw new Error(
       "[threshold-lookup] BuildStudioStallThreshold seed missing 'default' row — re-seed required",

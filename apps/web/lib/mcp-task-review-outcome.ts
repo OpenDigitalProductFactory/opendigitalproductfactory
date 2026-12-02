@@ -6,7 +6,7 @@ import { loadInheritedInitiativeScope } from "./backlog/initiative-readiness/par
 import type { InitiativeReviewBinding } from "./mcp-task-review-contract";
 import { TASK_IN_FLIGHT_STATES } from "./tak/task-states";
 import { hasExecutionUncertainty } from "./shared/execution-uncertainty";
-import { readBoundReviewAuthorityTask } from "./backlog/initiative-readiness/bound-review-effect";
+import { findBoundReviewWinner, readBoundReviewAuthorityTask } from "./backlog/initiative-readiness/bound-review-effect";
 import { validInitiativeGateReceipt } from "./backlog/initiative-readiness/receipt-validation";
 import { INITIATIVE_GATE_KEYS } from "./backlog/initiative-readiness/receipt-schema";
 
@@ -122,6 +122,70 @@ function receiptArtifactMatches(bound: InitiativeReviewBinding["artifactRef"], s
   const identity = ARTIFACT_IDENTITY_KEYS[bound.kind] ?? Object.keys(boundFields);
   if (identity.some((key) => !sameIdentityValue(stored[key], boundFields[key]))) return false;
   return Object.entries(boundFields).every(([key, value]) => !(key in stored) || sameIdentityValue(stored[key], value));
+}
+
+type LockedOriginalReceipt =
+  | { kind: "none" }
+  | { kind: "unreadable" }
+  | { kind: "existing-receipt"; receiptId: string };
+const unreadableReceipt: LockedOriginalReceipt = { kind: "unreadable" };
+
+/** Receipt priority at original recovery admission. The caller already holds
+ * TaskRun FOR UPDATE. This reader acquires no subject or envelope write lock. */
+export async function readLockedOriginalReviewReceipt(tx: Prisma.TransactionClient, input: {
+  taskRunId: string; requestDigest: string; userId: string; agentId: string; binding: InitiativeReviewBinding;
+}): Promise<LockedOriginalReceipt> {
+  const { binding, taskRunId, requestDigest, userId, agentId } = input;
+  const gate = INITIATIVE_GATE_KEYS.find(value => value === binding.gate);
+  if (!gate) return unreadableReceipt;
+  const item = await tx.backlogItem.findUnique({ where: { itemId: binding.itemId }, select: { id: true, organizationId: true } });
+  if (!item) return unreadableReceipt;
+  // Bound the subject/gate scan. A task-linked receipt with unreadable locator
+  // fields must not disappear in a JSON-path prefilter.
+  const rows = await tx.backlogItemActivity.findMany({ where: { backlogItemId: item.id, kind: "initiative_gate_receipt",
+    gateKey: gate.replaceAll("-", "_") as never },
+  take: 251, orderBy: [{ recordedAt: "asc" }, { id: "asc" }], select: { id: true, payload: true } });
+  if (rows.length > 250) return unreadableReceipt;
+  const writer = { actionKey: binding.writerToolName };
+  let selected: { receiptId: string; authorityDecisionId: string; digest: string;
+    authorPrincipalId: string | null; authorAgentId: string | null } | null = null;
+  for (const row of rows) {
+    const payload = record(row.payload);
+    const locator = record(payload?.artifactRef);
+    const matchesSource = Boolean(locator && receiptArtifactMatches(binding.artifactRef, locator));
+    const authorityId = typeof payload?.authorityDecisionId === "string" ? payload.authorityDecisionId : null;
+    const linkedTask = authorityId
+      ? await readBoundReviewAuthorityTask(tx, authorityId, writer, item.organizationId) : null;
+    if (linkedTask !== taskRunId) {
+      if (matchesSource && !linkedTask) return unreadableReceipt;
+      continue;
+    }
+    const authority = record(payload?.authoritySnapshot);
+    const author = typeof payload?.artifactAuthorRef === "string"
+      ? /^principal:([^|]{1,256})\|agent:([^|]{1,256})$/.exec(payload.artifactAuthorRef) : null;
+    const contentDigest = payload?.artifactDigest;
+    if (selected || !matchesSource || !payload || !authorityId || !authority || !author
+      || (author[1] === "null" && author[2] === "null")
+      || typeof contentDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(contentDigest)
+      || payload.reviewerPrincipalId !== userId || payload.reviewerAgentId !== agentId
+      || !validInitiativeGateReceipt(payload, { receiptId: row.id, gate, subject: { kind: "backlog-item", id: binding.itemId } })
+      || await readBoundReviewAuthorityTask(tx, authorityId, writer, item.organizationId, authority) !== taskRunId) {
+      return unreadableReceipt;
+    }
+    selected = { receiptId: row.id, authorityDecisionId: authorityId, digest: contentDigest,
+      authorPrincipalId: author[1] === "null" ? null : author[1]!, authorAgentId: author[2] === "null" ? null : author[2]! };
+  }
+  if (!selected) return { kind: "none" };
+  // The canonical exact receipt supplies its own content digest and author.
+  // Never substitute the proof's locator digest or re-resolve source bytes here.
+  const winner = await findBoundReviewWinner(tx, {
+    ...writer, boundReviewTask: { taskRunId, requestDigest }, itemId: binding.itemId,
+    gate, artifactRef: binding.artifactRef, workroomRef: binding.workroomRef,
+    expectedCurrentBaselineId: binding.expectedCurrentBaselineId, reviewerUserId: userId,
+    reviewerAgentId: agentId, authorityDecisionId: selected.authorityDecisionId,
+  }, selected, item.id, item.organizationId, userId);
+  return winner.ok && winner.receipt?.receiptId === selected.receiptId
+    ? { kind: "existing-receipt", receiptId: selected.receiptId } : unreadableReceipt;
 }
 
 /** Read the canonical receipt, never infer one from model prose or tool success. */
