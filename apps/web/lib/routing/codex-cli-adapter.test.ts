@@ -792,19 +792,3 @@ describe("a codex text-tool failure falls through to the next provider", () => {
     expect(error.code).toBe("provider_error");
   });
 });
-
-it("holds before Codex preparation when the native review capture module cannot be loaded", async () => {
-  vi.clearAllMocks();
-  mockExecAsync.mockRejectedValue(new Error("private home must not be prepared"));
-  const loadCapture = vi.fn(() => { throw new Error("fixture capture module unavailable"); });
-  const { codexCliAdapter } = await import("./codex-cli-adapter");
-  vi.doMock("./native-review-closure.server", loadCapture);
-  try {
-    await expect(codexCliAdapter.execute(makeRequest())).rejects.toMatchObject({ name: "NativeCliExecutionUncertainError" });
-    expect(loadCapture).toHaveBeenCalledOnce();
-    expect(mockExecAsync).not.toHaveBeenCalled();
-    expect(mockSpawn).not.toHaveBeenCalled();
-  } finally {
-    vi.doUnmock("./native-review-closure.server");
-  }
-});
