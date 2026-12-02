@@ -73,6 +73,29 @@ function rejectedRow(status = row.status) {
 }
 
 describe("original review read-only evidence collection", () => {
+  it.each(["input-required", "canceled"])("reports the original missing-writer checkpoint as an observation, not closure (%s)", async status => {
+    db.task.mockResolvedValue({ ...structuredClone(row), status });
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({
+      classification: "unknown", readOnly: true, replayAllowed: false,
+      terminalWriterWaitObservation: {
+        source: "TaskRun.progressPayload.terminalWriterWait",
+        recordedAt: at.toISOString(),
+        facts: { kind: "missing-terminal-writer", writerToolName: writer.toolName,
+          writerAttempt: 1, dispatchAttempt: 1, settlement: "unknown" },
+      },
+    });
+  });
+
+  it("does not report a writer wait whose observation predates its claimed generation", async () => {
+    const value = structuredClone(row);
+    value.progressPayload.terminalWriterWait.observedAt = new Date(start.getTime() - 1).toISOString();
+    db.task.mockResolvedValue(value);
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({ classification: "unknown", replayAllowed: false });
+    expect(result).not.toHaveProperty("terminalWriterWaitObservation");
+  });
+
   it("returns the exact current rejection through the original read without exposing private payloads", async () => {
     db.task.mockResolvedValue(rejectedRow());
     db.writers.mockResolvedValue([{ ...writer, success: false, result: { success: false, message: "private-writer-data" } }]);
