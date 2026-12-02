@@ -161,6 +161,7 @@ function partialSourceFixture(t, { mergeBaseOnly = false } = {}) {
   assert.equal(runGit(lane, "cat-file", "-e", historicalBlob).status, 1);
 
   const gate = ({ args = [], extraEnv = {} } = {}) => {
+    rmSync(traceFile, { force: true });
     const { GIT_NO_LAZY_FETCH: _fixtureOnly, ...gateEnv } = env;
     const result = spawnSync(process.execPath, [cli, "--candidate", "candidate", ...args], {
       cwd: lane, env: { ...gateEnv, GIT_TRACE2_EVENT: traceFile, ...extraEnv }, encoding: "utf8",
@@ -176,14 +177,47 @@ function partialSourceFixture(t, { mergeBaseOnly = false } = {}) {
     assert.equal(ok(store, "rev-parse", "refs/heads/main"), laneBase);
     assert.equal(runGit(lane, "cat-file", "-e", historicalBlob).status, 1);
   };
-  return { dir, store, lane, slots, scratch, metadataFile, candidate, accepted, missing,
+  return { dir, seed, store, lane, slots, scratch, metadataFile, candidate, accepted, missing,
     runGit, ok, gate, assertLaneUnchanged };
+}
+
+function captureHydration(f, { withhold = false } = {}) {
+  if (process.platform === "win32") return { extraEnv: {} };
+  const bin = join(f.dir, "bin");
+  const receivedIds = join(f.dir, "received-ids");
+  mkdirSync(bin);
+  const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" });
+  assert.equal(realGit.status, 0, realGit.stderr);
+  writeFileSync(join(bin, "git"), [
+    "#!/bin/sh",
+    "fetch=0; stdin=0",
+    'for arg do',
+    '  case "$arg" in fetch) fetch=1 ;; --stdin) stdin=1 ;; esac',
+    "done",
+    'if [ "$fetch" = 1 ] && [ "$stdin" = 1 ]; then',
+    '  cat > "$FIXTURE_RECEIVED_IDS"',
+    '  if [ "$FIXTURE_WITHHOLD_OBJECTS" = 1 ]; then exit 0; fi',
+    '  exec "$FIXTURE_REAL_GIT" "$@" < "$FIXTURE_RECEIVED_IDS"',
+    'fi',
+    'exec "$FIXTURE_REAL_GIT" "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return { receivedIds, extraEnv: {
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    FIXTURE_RECEIVED_IDS: receivedIds,
+    FIXTURE_REAL_GIT: realGit.stdout.trim(),
+    FIXTURE_WITHHOLD_OBJECTS: withhold ? "1" : "0",
+  } };
 }
 
 for (const mergeBaseOnly of [false, true]) {
   test(`explicitly hydrates a missing ${mergeBaseOnly ? "merge-base" : "accepted"} blob without lazy fetching`, (t) => {
     const f = partialSourceFixture(t, { mergeBaseOnly });
-    const result = f.gate();
+    const capture = captureHydration(f);
+    const fetchHead = f.ok(f.lane, "rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD");
+    const fetchHeadBefore = readFileSync(fetchHead, "utf8");
+    const refsBefore = f.ok(f.lane, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes");
+    const result = f.gate({ extraEnv: capture.extraEnv });
     // No package manifest: the real runner must pass source preflight and set
     // up scratch, then stop before PNPM, Docker or test execution.
     assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 0, result.output);
@@ -193,10 +227,40 @@ for (const mergeBaseOnly of [false, true]) {
     const [refresh, hydration] = result.fetches;
     assert.ok(refresh.argv.includes("main"));
     assert.ok(hydration.argv.includes("--stdin"));
+    assert.ok(hydration.argv.includes("--no-write-fetch-head"));
+    assert.ok(!hydration.argv.some((arg) => arg.startsWith("refs/") || arg.includes(":refs/")));
     for (const fetch of result.fetches) assert.doesNotMatch(fetch.sid, /\//, JSON.stringify(fetch));
+    if (capture.receivedIds) assert.equal(readFileSync(capture.receivedIds, "utf8").trim(), f.missing);
+    assert.equal(readFileSync(fetchHead, "utf8"), fetchHeadBefore);
+    assert.equal(f.ok(f.lane, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes"), refsBefore);
     f.assertLaneUnchanged();
   });
 }
+
+test("a second online gate hydrates an advanced base into existing owned scratch", (t) => {
+  const f = partialSourceFixture(t);
+  const first = f.gate();
+  const firstScratchSha = f.ok(f.scratch, "rev-parse", "HEAD");
+  const firstBlobPresent = f.runGit(f.lane, "cat-file", "-e", f.missing).status === 0;
+  writeFileSync(join(f.seed, "source.txt"), "a second accepted change\n");
+  f.ok(f.seed, "commit", "-am", "advance accepted base again");
+  const advanced = f.ok(f.seed, "rev-parse", "HEAD");
+  const advancedBlob = f.ok(f.seed, "rev-parse", "HEAD:source.txt");
+  assert.equal(f.runGit(f.lane, "cat-file", "-e", advancedBlob).status, 1);
+  const second = f.gate();
+  const advancedBlobPresent = f.runGit(f.lane, "cat-file", "-e", advancedBlob).status === 0;
+  assert.equal(f.ok(f.lane, "rev-parse", "origin/main"), advanced);
+  assert.deepEqual({
+    firstScratchSha, firstBlobPresent,
+    secondScratchSha: f.ok(f.scratch, "rev-parse", "HEAD"), advancedBlobPresent,
+  }, {
+    firstScratchSha: f.accepted, firstBlobPresent: true,
+    secondScratchSha: advanced, advancedBlobPresent: true,
+  }, `${first.output}\n${second.output}`);
+  assert.match(second.output, /ENOENT.*package\.json/);
+  assert.equal(second.fetches.filter(({ argv }) => argv.includes("--stdin")).length, 1);
+  f.assertLaneUnchanged();
+});
 
 test("an offline runner reports the missing object and leaves scratch uncreated", (t) => {
   const f = partialSourceFixture(t);
@@ -214,29 +278,8 @@ test("a successful but incomplete explicit fetch gives a persistent source refus
   skip: process.platform === "win32" ? "Git executable shim requires a POSIX shell" : false,
 }, (t) => {
   const f = partialSourceFixture(t);
-  const bin = join(f.dir, "bin");
-  const receivedIds = join(f.dir, "received-ids");
-  mkdirSync(bin);
-  const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" });
-  assert.equal(realGit.status, 0, realGit.stderr);
-  writeFileSync(join(bin, "git"), [
-    "#!/bin/sh",
-    'if [ "$1" = fetch ]; then',
-    '  for arg do',
-    '    if [ "$arg" = --stdin ]; then',
-    '      cat > "$FIXTURE_RECEIVED_IDS"',
-    '      exit 0',
-    '    fi',
-    '  done',
-    'fi',
-    'exec "$FIXTURE_REAL_GIT" "$@"',
-    "",
-  ].join("\n"), { mode: 0o755 });
-  const result = f.gate({ extraEnv: {
-    PATH: `${bin}${delimiter}${process.env.PATH}`,
-    FIXTURE_RECEIVED_IDS: receivedIds,
-    FIXTURE_REAL_GIT: realGit.stdout.trim(),
-  } });
+  const { receivedIds, extraEnv } = captureHydration(f, { withhold: true });
+  const result = f.gate({ extraEnv });
   // The fixture received the exact explicit request but made no object
   // available despite success, so a second local read must refuse it.
   assert.equal(result.status, 12, result.output);
@@ -266,14 +309,27 @@ test("a populated common root never receives lane-only object hydration", (t) =>
   f.assertLaneUnchanged();
 });
 
-test("foreign scratch ownership refuses without fetching objects or touching the foreign checkout", (t) => {
+test("foreign scratch ownership refuses a linked worktree without fetching objects or touching the foreign checkout", (t) => {
   const f = partialSourceFixture(t);
-  mkdirSync(f.slots);
-  f.ok(f.slots, "init", "-b", "main", f.scratch);
+  const foreign = join(f.dir, "foreign");
+  f.ok(f.dir, "init", "-b", "main", foreign);
+  f.ok(foreign, "config", "user.name", "Foreign Scratch Fixture");
+  f.ok(foreign, "config", "user.email", "fixture@example.invalid");
+  f.ok(foreign, "commit", "--allow-empty", "-m", "foreign main");
+  f.ok(foreign, "worktree", "add", "-b", "foreign-scratch", f.scratch);
+  const worktreesBefore = f.ok(foreign, "worktree", "list", "--porcelain");
+  const foreignHead = f.ok(foreign, "rev-parse", "HEAD");
+  assert.match(readFileSync(join(f.scratch, ".git"), "utf8"), /^gitdir: .*worktrees[/\\]/m);
   const sentinel = join(f.scratch, "foreign-untracked.txt");
   writeFileSync(sentinel, "untouched\n");
   const result = f.gate();
-  assert.equal(result.status, 13, result.output);
+  assert.deepEqual({
+    exit: result.status,
+    worktrees: f.ok(foreign, "worktree", "list", "--porcelain"),
+    main: f.ok(foreign, "rev-parse", "HEAD"),
+    scratch: f.ok(f.scratch, "rev-parse", "HEAD"),
+    sentinel: existsSync(sentinel) ? readFileSync(sentinel, "utf8") : null,
+  }, { exit: 13, worktrees: worktreesBefore, main: foreignHead, scratch: foreignHead, sentinel: "untouched\n" }, result.output);
   assert.match(result.output, /local-ci-foreign-scratch.*DPF_WORKTREE_BASE/);
   assert.equal(readFileSync(sentinel, "utf8"), "untouched\n");
   assert.equal(f.ok(f.scratch, "status", "--porcelain"), "?? foreign-untracked.txt");

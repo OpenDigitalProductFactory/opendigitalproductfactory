@@ -33,8 +33,8 @@ import {
   classifyGateOutcome,
 } from "./sandbox-freshness.mjs";
 
-import { classifyGateExit } from "./gate-exit-classification.mjs";
-import { classifySlotRecord } from "./pregate-status.mjs";
+import { classifyGateExit, GATE_EXIT } from "./gate-exit-classification.mjs";
+import { classifySlotRecord, formatStatusReport } from "./pregate-status.mjs";
 
 const GATE_ARGV = ["/usr/bin/node", "/repo/scripts/gate-worktree.mjs", "--branch", "fix/x"];
 
@@ -574,13 +574,38 @@ for (const [code, detail, remedy] of [
   });
 }
 
+for (const [childExitCode, failureReason, remedy] of [
+  [12, "local-ci-source-objects-missing: " + "a".repeat(40), /(?:restore|hydrate|fetch).*lane/i],
+  [13, "local-ci-foreign-scratch: DPF_WORKTREE_BASE", /DPF_WORKTREE_BASE/],
+]) {
+  test(`pregate status for source exit ${childExitCode} says repair first and never suggests rerun`, () => {
+    const headSha = "b".repeat(40);
+    const headBranch = "fix/topic";
+    const status = classifySlotRecord({
+      state: { sha: headSha, branch: headBranch, status: "blocked_control_plane_starvation", childExitCode, failureReason },
+      headSha,
+      headBranch,
+    });
+    assert.equal(status.verdict, "INCONCLUSIVE");
+    assert.equal(status.rerun, false);
+    assert.match(status.remedy, remedy);
+    assert.ok(status.reason.includes(failureReason), status.reason);
+    const next = formatStatusReport(status, { headSha, headBranch }).find((line) => /^  next /.test(line));
+    assert.match(next ?? "", remedy);
+  });
+}
+
 test("the stop codes collide with no code that already means something", () => {
-  assert.notEqual(EXIT_WAIT_CANCELLED, EXIT_SOURCE_DRIFT);
-  for (const code of [EXIT_WAIT_CANCELLED, EXIT_SOURCE_DRIFT]) {
+  const stopCodes = [EXIT_WAIT_CANCELLED, EXIT_SOURCE_DRIFT, 12, 13];
+  assert.equal(new Set(stopCodes).size, stopCodes.length);
+  for (const code of stopCodes) {
     assert.equal(RETRYABLE_EXITS.includes(code), false);
     // 88 is EXIT_STAGE_INCONCLUSIVE / TSC_TERMINATED_EXIT_CODE elsewhere.
-    assert.ok(![0, 1, 2, 3, 4, 5, 6, 7, 64, 70, 75, 86, 87, 88, 130, 143].includes(code), `exit ${code} is already taken`);
+    assert.ok(![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 64, 70, 75, 86, 87, 88, 130, 143].includes(code),
+      `exit ${code} is already taken`);
   }
+  assert.equal(Object.values(GATE_EXIT).filter((code) => code === 12).length, 1, "exit 12 must be in the shared gate exit registry");
+  assert.equal(Object.values(GATE_EXIT).filter((code) => code === 13).length, 1, "exit 13 must be in the shared gate exit registry");
 });
 
 // AC-DW-06: the resumer's own record says whether it ended unrun, inconclusive,

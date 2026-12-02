@@ -24,7 +24,13 @@ import {
   executionPressureFenceReason,
 } from "./gate-worktree.mjs";
 import { readProcessIdentity } from "./lib/local-sandbox-fence.mjs";
-import { callerGateDirectory, gateArtifactStamps, makeTempWorktree } from "./fixtures/gate-worktree.mjs";
+import {
+  callerGateDirectory,
+  gateArtifactStamps,
+  isolatedGateFixtureEnvironment,
+  makeTempWorktree,
+  startGateFixtureMcp,
+} from "./fixtures/gate-worktree.mjs";
 
 // BI-D35B85BF. A queued gate now hands its claim to a detached resumer that
 // keeps re-claiming until admitted. These tests assert the exit-75 CONTRACT
@@ -2134,6 +2140,60 @@ test("a gate launch sweeps observer records leaked by a killed run (BI-2C7F51BA)
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+for (const [code, detail, remedy] of [
+  [12, "local-ci-source-objects-missing: " + "a".repeat(40), /a{40}/],
+  [13, "local-ci-foreign-scratch: DPF_WORKTREE_BASE", /DPF_WORKTREE_BASE/],
+]) {
+  test(`governed gate preserves persistent source child exit ${code} through lease finalization`, async (t) => {
+    const worktree = makeTempWorktree();
+    t.after(() => rmSync(worktree, { recursive: true, force: true }));
+    const branch = "fix/source-refusal-fixture";
+    const branchResult = spawnSync("git", ["switch", "-c", branch], { cwd: worktree, encoding: "utf8" });
+    assert.equal(branchResult.status, 0, branchResult.stderr);
+    const childScript = join(worktree, ".git", "source-refusal-fixture.mjs");
+    // Give the existing supervisor time to observe the owned root before it
+    // exits. The fake refusal creates no descendants or stage receipts.
+    writeFileSync(childScript, `await new Promise((resolve) => setTimeout(resolve, 600));
+console.error(${JSON.stringify(detail)}); process.exit(${code});\n`);
+    const lease = { leaseId: `NPEL-SOURCE-${code}`, expiresAt: new Date(Date.now() + 90_000).toISOString() };
+    const transport = await startGateFixtureMcp(({ name }) => {
+      if (name === "claim_nonprod_environment_lease") {
+        return { success: true, entityId: lease.leaseId,
+          data: { lease, admission: { status: "admitted", slotKey: "slot-0", waitAgeMs: 1 } } };
+      }
+      if (name === "renew_nonprod_environment_lease") return { success: true, entityId: lease.leaseId, data: { lease } };
+      if (name === "record_local_integration_result") return { success: true, entityId: `EVIDENCE-SOURCE-${code}` };
+      return { success: true };
+    });
+    try {
+      const env = isolatedGateFixtureEnvironment(worktree, {
+        GIT_NO_LAZY_FETCH: "1",
+        DPF_ALLOW_LOCAL_CI_STUB: "1",
+        DPF_LOCAL_CI_COMMAND: `${process.platform === "win32" ? "" : "exec "}${JSON.stringify(process.execPath)} ${JSON.stringify(childScript)}`,
+      });
+      const result = await run(process.execPath, [
+        "scripts/gate-worktree.mjs", "--branch", branch, "--worktree", worktree,
+        "--mcp-url", transport.url, "--no-push",
+        "--owner-provider", "codex", "--owner-session-id", `source-refusal-fixture-${code}`,
+      ], { cwd: process.cwd(), env });
+      const stateFile = join(worktree, ".git", "dpf-local-ci-gate.json");
+      assert.ok(existsSync(stateFile), result.output);
+      const state = JSON.parse(readFileSync(stateFile, "utf8"));
+      assert.deepEqual({
+        exit: result.code, status: state.status, childExitCode: state.childExitCode,
+        failureReasonMatches: remedy.test(state.failureReason ?? ""),
+      }, {
+        exit: code, status: "blocked_control_plane_starvation", childExitCode: code, failureReasonMatches: true,
+      }, result.output);
+      const receipt = transport.calls.find(({ name }) => name === "record_local_integration_result")?.args;
+      assert.equal(receipt?.status, "blocked_control_plane_starvation");
+      assert.match(receipt?.summary ?? "", remedy);
+    } finally {
+      await transport.close();
+    }
+  });
+}
 
 test("a DPF_ALLOW_LOCAL_CI_STUB run leaves a record no push reader accepts", async () => {
   const worktree = makeTempWorktree();

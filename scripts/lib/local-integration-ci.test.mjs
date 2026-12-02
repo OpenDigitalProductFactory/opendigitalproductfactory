@@ -3,10 +3,11 @@
 // CI test job).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { EXIT_CANDIDATE_MERGE_CONFLICT } from "./sandbox-freshness.mjs";
 import {
   createLocalIntegrationPlan,
@@ -851,6 +852,50 @@ describe("a candidate that conflicts with the base is a typed merge-conflict ver
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("CLI coverage diffs the pinned SHA while conflict and payload keep the readable base ref", (t) => {
+    const { dir, topicSha } = conflictingRepo();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    git(dir, "config", "user.email", "gate@test.invalid");
+    git(dir, "config", "user.name", "gate-test");
+    git(dir, "config", "core.hooksPath", join(dir, "no-hooks"));
+    git(dir, "config", "commit.gpgsign", "false");
+    const accepted = git(dir, "rev-parse", "main");
+    git(dir, "switch", "main");
+    writeFileSync(join(dir, "later.txt"), "not in the admitted base\n");
+    git(dir, "add", "later.txt");
+    git(dir, "commit", "-qm", "base ref advanced after admission");
+    const moved = git(dir, "rev-parse", "HEAD");
+    assert.notEqual(moved, accepted);
+    git(dir, "update-ref", "refs/remotes/origin/main", moved);
+    git(dir, "switch", "local-integration/slot-0/topic");
+    const trace = join(dir, "git-trace.jsonl");
+    const metadata = join(dir, "gate-metadata.json");
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL("../local-integration-ci.mjs", import.meta.url)),
+      "--candidate", "topic", "--candidate-sha", topicSha,
+      "--base-ref", "origin/main", "--base-sha", accepted,
+      "--build-strategy", "merge-queue", "--metadata-out", metadata,
+    ], {
+      cwd: dir, encoding: "utf8", env: {
+        ...process.env,
+        GIT_TRACE2_EVENT: trace,
+        GIT_NO_LAZY_FETCH: "1",
+        ...(process.platform === "win32" ? {} : { DPF2_CI_SLOT_LOCK: join(dir, "no-reservation") }),
+      },
+    });
+    assert.equal(result.status, EXIT_CANDIDATE_MERGE_CONFLICT, result.stdout + result.stderr);
+    const payload = JSON.parse(readFileSync(metadata, "utf8"));
+    assert.equal(payload.baseRef, "origin/main");
+    assert.equal(payload.baseSha, accepted);
+    assert.equal(payload.execution.mergeConflict.baseRef, "origin/main");
+    const coverageDiffs = readFileSync(trace, "utf8").trim().split("\n").map(JSON.parse)
+      .filter((entry) => entry.event === "start" && entry.argv.includes("--name-only")
+        && entry.argv.some((arg) => arg.endsWith("...HEAD")))
+      .map((entry) => entry.argv.at(-1));
+    assert.deepEqual(coverageDiffs, [`${accepted}...HEAD`], result.stdout + result.stderr);
+    assert.equal(payload.integrationCommitSha, accepted);
   });
 
   it("leaves the scratch workspace out of the half-merged state", async () => {
