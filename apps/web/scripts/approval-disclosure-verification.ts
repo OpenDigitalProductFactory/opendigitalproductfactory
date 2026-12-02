@@ -21,6 +21,25 @@ export { APPROVAL_FIXTURE_WORKROOM_SOURCE } from "./approval-disclosure-fixtures
 /** The approval card's drawer label, read from the catalog the card renders so a copy change cannot strand this check. */
 export const APPROVAL_DRAWER_LABEL = SOURCE_CATALOG.approvals.card.technicalEvidence;
 
+const PRIMARY_COPY = SOURCE_CATALOG.approvals.card.primary;
+
+/** Wording on a card that says a request's effect is not established (BI-5C5DF972). */
+export function unestablishedEffectWording(view: { text: string; undoValue: string | null }): string[] {
+  const found = [PRIMARY_COPY.effectUnknown, PRIMARY_COPY.effectNotEstablished, PRIMARY_COPY.posture.unverified]
+    .filter((phrase) => view.text.includes(phrase));
+  // The bare "Not established." could appear in unrelated text, so it counts only as the undo row's value.
+  if (view.undoValue === PRIMARY_COPY.undo.unverified) found.push(`${PRIMARY_COPY.undoLabel} ${PRIMARY_COPY.undo.unverified}`);
+  return found;
+}
+
+/** The value in the card's "Can it be undone" row outside Details. Self-contained: it also runs in the page. */
+export function undoRowValue(root: Element, label: string): string | null {
+  for (const term of Array.from(root.querySelectorAll("dt"))) {
+    if (!term.closest("details") && term.textContent?.trim() === label) return term.nextElementSibling?.textContent?.trim() ?? null;
+  }
+  return null;
+}
+
 export function assertApprovalScenarioBudget(measurement: RouteMeasurement, cardAxeViolations: number) {
   const baseline = frozenBudget.routes["/workspace/inbox"];
   check(frozenBudget.bootstrapped && baseline, "Inbox has no frozen scenario budget");
@@ -181,7 +200,9 @@ export async function verifyApprovalDisclosure() {
             );
             check(!text.includes("Keep this on hold until its effect is clear."), value.key + ": known effect shown as unresolved");
             if (value.key === "discovery-triage") {
-              check(!text.includes("Reversibility is not established."), "discovery-triage: ordinary internal tool shown with unknown reversibility");
+              await page.evaluate(BROWSER_EVALUATION_RUNTIME);
+              const unestablished = unestablishedEffectWording({ text, undoValue: await card.evaluate(undoRowValue, PRIMARY_COPY.undoLabel) });
+              check(unestablished.length === 0, "discovery-triage: ordinary internal tool shown with an unestablished effect: " + unestablished.join(" | "));
             }
           } else {
             check(text.includes("Keep this on hold until its effect is clear."), value.key + ": unresolved-effect recommendation lost");
