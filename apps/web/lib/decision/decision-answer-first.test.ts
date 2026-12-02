@@ -14,6 +14,9 @@ describe("raw ids in plain sentences (BI-713DF34D)", () => {
     // Re-check MEDIUM 4: split after two suffix characters, and bidi format characters.
     "Close BI-71 3DF34D now?", "Under ruling DI-DD C19ECBF795, may we?", "Close BI-71 3D F34D now?",
     "Close BI-713\u202EDF34D now?", "Close BI-71\u2066 3DF34D\u2069 now?", "Close BI\u200E-713DF34D now?", "Close BI-713\u061CDF34D now?",
+    // Third review M4: repeated separators and any number of chunks.
+    "Close BI-00  00AA07 now?", "Close BI-0 0 0 0 AA07 now?", "Close BI - 00 -- 00 \t AA07 now?",
+    "Close DI-0 0 0 0 E E E E 5 5 5 5 now?", "Close BI-1 2 3 4 5 6 7 8 now?",
   ])("flags %s", (text) => expect(containsRawId(text)).toBe(true));
   it.each([
     "Should we follow ISO-27001 for this customer?", "Is a yes/no answer enough?", "May a coworker close five finished test items?",
@@ -21,6 +24,7 @@ describe("raw ids in plain sentences (BI-713DF34D)", () => {
     "Must the site meet EN-301549 and EN 301 549?", "Does IEC 62443-3-3 cover this line?", "Is RFC 9110 the right reference?",
     "Do we need SOC 2 Type II and PCI-DSS?", "May the pre-authorization stand?",
     "Should TR 3 times be enough?", "May EP 2 face the customer?", "Is DI fine today?",
+    "Does ISO  27001 apply?", "Must we meet EN 301 549 in 2026?", "Is NIST SP 800-53 rev 5 enough?",
   ])("leaves %s alone", (text) => expect(containsRawId(text)).toBe(false));
 });
 

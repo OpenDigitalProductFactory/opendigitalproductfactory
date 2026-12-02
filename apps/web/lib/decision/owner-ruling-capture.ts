@@ -21,7 +21,12 @@ import type { DecisionDomainClass } from "@/lib/decision-perspective/types";
 import { storeWikiPage } from "@/lib/wiki/embeddings";
 import { clusterDecisionReviewRowsSemantic } from "@/lib/decision/review-clustering";
 import { humanCaptureOutcome, humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
-import { OWNER_RULING_OPEN_SELECT, isOpenForOwnerRuling, openForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
+import {
+  OWNER_RULING_OPEN_SELECT,
+  isOpenForOwnerRuling,
+  openForOwnerRuling,
+  ownerRulingOpenWriteWhere,
+} from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   buildStandingStancePage,
   validateOrgDecisionCapture,
@@ -44,6 +49,9 @@ export type CaptureOrgDecisionResult =
       warning?: string;
     }
   | { ok: false; error: string };
+
+/** Thrown inside the write when the answered row is no longer open; rolls the write back. */
+class OwnerRulingRaceLost extends Error {}
 
 function captureId(prefix: "ESC" | "DEF"): string {
   return `${prefix}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
@@ -161,9 +169,35 @@ export async function captureOrgDecisionOutcomeAs(
   // below still require an unresolved row.
   if (!clusterIds.includes(row.id)) clusterIds.push(row.id);
 
-  let closedCount = 1;
+  const siblings = clusterCandidates.filter((candidate) => candidate.id !== row.id && clusterIds.includes(candidate.id));
+  const ownerOutcome = {
+    answer: v.answer,
+    rationale,
+    candidateMaterial: v.makeStanding,
+    resolverUserId: userId,
+    capturedAt,
+    clearsGate: captureOutcome === "escalate",
+    sourceInteractionId: row.interactionId,
+  };
+  let closedCount = 0;
   try {
     await prisma.$transaction(async (tx) => {
+      // BI-713DF34D: the write carries the whole open-for-owner rule and the
+      // payload this answer was based on, so a row answered, withdrawn or moved
+      // out of the owner's queue since it was read changes nothing. The count
+      // the database returns is the receipt.
+      const primary = await tx.decisionInteraction.updateMany({
+        where: ownerRulingOpenWriteWhere(row, organizationProfileIds, Prisma.DbNull),
+        data: {
+          chosenOptionId: v.chosenOptionId,
+          humanOutcome: {
+            ...ownerOutcome,
+            type: captureOutcome === "escalate" ? "escalation" : "deferral",
+            chosenOptionId: v.chosenOptionId,
+          },
+        },
+      });
+      if (primary.count !== 1) throw new OwnerRulingRaceLost();
       if (captureOutcome === "escalate") {
         await tx.escalationCapture.create({
           data: {
@@ -191,57 +225,22 @@ export async function captureOrgDecisionOutcomeAs(
           },
         });
       }
-      await tx.decisionInteraction.update({
-        where: { id: row.id },
-        data: {
-          chosenOptionId: v.chosenOptionId,
-          humanOutcome: {
-            type: captureOutcome === "escalate" ? "escalation" : "deferral",
-            answer: v.answer,
-            rationale,
-            candidateMaterial: v.makeStanding,
-            resolverUserId: userId,
-            capturedAt,
-            clearsGate: captureOutcome === "escalate",
-            chosenOptionId: v.chosenOptionId,
-            sourceInteractionId: row.interactionId,
-          },
-        },
-      });
-      // Re-read the siblings inside the write: one withdrawn since the cluster
-      // was formed is left open, and the count below reports what closed.
-      const siblingIds = clusterIds.filter((id) => id !== row.id);
-      const matchingIds = siblingIds.length === 0 ? [] : openForOwnerRuling(
-        await tx.decisionInteraction.findMany({
-          where: { id: { in: siblingIds }, humanOutcome: { equals: Prisma.DbNull } },
-          select: { ...OWNER_RULING_OPEN_SELECT, id: true },
-        }),
-        organizationProfileIds,
-      ).map((sibling) => sibling.id).filter((id) => siblingIds.includes(id));
-      closedCount = 1 + matchingIds.length;
-      if (matchingIds.length > 0) {
-        await tx.decisionInteraction.updateMany({
-          where: {
-            id: { in: matchingIds },
-            humanOutcome: { equals: Prisma.DbNull },
-          },
-          data: {
-            humanOutcome: {
-              type: "clustered-owner-answer",
-              answer: v.answer,
-              rationale,
-              candidateMaterial: v.makeStanding,
-              resolverUserId: userId,
-              capturedAt,
-              clearsGate: captureOutcome === "escalate",
-              chosenOptionId: null,
-              sourceInteractionId: row.interactionId,
-            },
-          },
+      closedCount = primary.count;
+      // Each sibling closes under the same rule and its own read payload; one
+      // withdrawn or answered since the cluster was formed stays as it is and
+      // is not counted.
+      for (const sibling of siblings) {
+        const closed = await tx.decisionInteraction.updateMany({
+          where: ownerRulingOpenWriteWhere(sibling, organizationProfileIds, Prisma.DbNull),
+          data: { humanOutcome: { ...ownerOutcome, type: "clustered-owner-answer", chosenOptionId: null } },
         });
+        closedCount += closed.count;
       }
     });
   } catch (err) {
+    if (err instanceof OwnerRulingRaceLost) {
+      return { ok: false, error: "This decision was already answered or withdrawn before your answer arrived. Nothing was recorded." };
+    }
     return { ok: false, error: (err as Error).message || "Could not record the answer." };
   }
 

@@ -6,6 +6,7 @@
 // caller, token, options and doctrine stay on the record under a closed
 // Details. The measurement prints for the PR record.
 
+import { cleanup, fireEvent, render as renderClient } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -230,5 +231,49 @@ describe("decision page answers only what the owner queue would (MEDIUM 3)", () 
     const result = await render({}, overrides);
     expect(result.onPage).toBe(false);
     expect(document.querySelector("form")).toBeNull();
+  });
+});
+
+// BI-713DF34D third review, M5: the budget holds in the state the owner submits
+// from (an option chosen, and with the standing answer ticked), at every input
+// bound. The owner's own typed answer is not counted.
+describe("decision page arrival budget in the ready-to-submit state", () => {
+  const words = (n: number, w: string) => Array.from({ length: n }, () => w).join(" ");
+  const ask = `${words(OWNER_ANSWER_LIMITS.maxAskWords - 1, "plain")} words?`;
+  const upper = { ask: `${words(13, "plain")} words?`, ifApproved: `${words(18, "yes")} done.`,
+    ifDeclined: `${words(18, "no")} done.`, limit: `${words(7, "only")} here.` };
+  const options = Array.from({ length: OWNER_ANSWER_LIMITS.maxOptions }, (_, i) =>
+    ({ id: `option-${i}`, description: `${words(OWNER_ANSWER_LIMITS.maxOptionWords - 1, "choice")} ${i}` }));
+
+  async function ready(standing: boolean) {
+    vi.mocked(prisma.decisionInteraction.findUnique).mockResolvedValue(row(
+      { approvalBrief: upper, recommendedOptionId: "option-0" },
+      { question: `${ask} Evidence follows here.`, scoredOptions: options, recommendedOptionId: "option-0" },
+    ) as never);
+    const { default: DecisionRecordPage } = await import("./page");
+    cleanup();
+    document.body.innerHTML = "";
+    renderClient(await DecisionRecordPage({ params: Promise.resolve({ interactionId: "DI-0000CCCC3333" }) }));
+    const radios = [...document.querySelectorAll("input[type=radio]")] as HTMLInputElement[];
+    fireEvent.click(radios[radios.length - 1]!);
+    fireEvent.change(document.querySelector("textarea")!, { target: { value: "The owner's own words." } });
+    if (standing) fireEvent.click(document.querySelector("input[type=checkbox]")!);
+    const submit = document.querySelector("form button[type=submit]") as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    return measureArrival(document.body, submit);
+  }
+
+  it("an option chosen", async () => {
+    const arrival = await ready(false);
+    console.info("[BI-713DF34D decision page ready, option chosen]", arrival.wordsBefore);
+    expect(arrival.wordsBefore).toBeLessThanOrEqual(ANSWER_ARRIVAL_WORD_BUDGET);
+  });
+
+  it("an option chosen and the standing answer ticked, with the publication terms stated before Record", async () => {
+    const arrival = await ready(true);
+    console.info("[BI-713DF34D decision page ready, standing]", arrival.wordsBefore);
+    expect(arrival.textBefore).toMatch(/published as your business policy/);
+    expect(arrival.textBefore).toMatch(/future/);
+    expect(arrival.wordsBefore).toBeLessThanOrEqual(ANSWER_ARRIVAL_WORD_BUDGET);
   });
 });

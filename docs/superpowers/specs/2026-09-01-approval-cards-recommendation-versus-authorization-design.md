@@ -548,7 +548,10 @@ over `platform-copy-only` and `required-plain-question`):
      `record_owner_ruling` and `evaluate_org_business_decision` handlers.
      Before normalizing, the id check folds look-alike dashes, fullwidth
      forms, and zero-width and bidi format characters, and it catches ids
-     split by spaces. Terms that cannot apply are refused before a proposal
+     split into any number of pieces by any run of spaces or dashes
+     ("BI-00  00AA07", "BI-0 0 0 0 AA07"). The split check applies only after
+     a platform prefix, so a standard's number ("ISO 27001", "EN 301 549",
+     "NIST SP 800-53") is left alone. Terms that cannot apply are refused before a proposal
      exists: `makeStanding` on a Build Studio review.
 3. **What a caller never writes.** Effect, scope, undo, posture and material
    terms come from the registry, the declared consequence and the exact
@@ -567,10 +570,14 @@ over `platform-copy-only` and `required-plain-question`):
    server action. One rule (`isOpenForOwnerRuling`: the owner-ruling queue
    predicate plus no retraction marker) decides what can be answered or
    closed. The page and Review & adjust offer only those rows. The capture
-   action refuses any other row before it writes. It also applies the rule to
-   the matching questions one answer closes, both when it forms the cluster
-   and again inside the write, so a withdrawn, task-bound or foreign sibling
-   stays open and is not counted.
+   action refuses any other row before it writes. The write enforces it too:
+   each update, for the answered row and for every matching question one
+   answer closes, carries the whole rule plus the stored payload it was read
+   with. A withdrawal rewrites that payload, so a row answered, withdrawn or
+   moved since it was read changes nothing. If the answered row loses that
+   race, nothing is recorded and the owner is told it was already answered or
+   withdrawn. The count of questions closed is the sum of the rows the
+   database reports it changed.
 6. **An explicit choice.** No option is preselected, the recommendation
    included. When options are offered, one must be chosen before the record
    button enables, and the button names it ("Record: Do not allow it").
@@ -583,7 +590,9 @@ over `platform-copy-only` and `required-plain-question`):
 7. **An arrival budget, bounded at input.** Everything before the answer
    control, scored options included, is held to 160 words
    (`ANSWER_ARRIVAL_WORD_BUDGET`) for every decision whose question opens with
-   a plain sentence. `evaluate_org_business_decision` bounds what feeds it:
+   a plain sentence, both on arrival and when ready to submit (option chosen,
+   standing box checked; the owner's own typed answer is not counted).
+   `evaluate_org_business_decision` bounds what feeds it:
    at most 4 options of 12 words or fewer, and a plain opening sentence of
    25 words or fewer whenever a brief is given (`OWNER_ANSWER_LIMITS`).
    Decisions recorded earlier with longer options, and questions with no
@@ -597,16 +606,23 @@ rule that neither stage is called approval).
 | Surface | Words before control | Controls before | Clicks to approved words | Screens |
 | --- | --- | --- | --- | --- |
 | Inbox card, deep link (before → after) | 83 → 80 | 0 → 0 | 1 → 0 | 2 → 1 |
-| Decision page, plain opening question with brief | 211 → 92 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
-| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 158 | 7 | n/a | 1 |
-| Decision page, question with no plain first sentence | 211 → 193 (the recorded question in full) | 3 | n/a | 2 → 1 |
+| Decision page, plain opening question with brief | 211 → 84 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
+| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 150 | 7 | n/a | 1 |
+| Same, ready to submit: option chosen | n/a → 150 | | n/a | 1 |
+| Same, ready to submit: option chosen and standing checked | n/a → 154 | | n/a | 1 |
+| Decision page, question with no plain first sentence | 211 → 185 (the recorded question in full) | 3 | n/a | 2 → 1 |
 
 The decision page counts rose after independent review, because the platform
 now states the proposition, effect, scope and undo at the control. At 390px
 with the app stylesheet (page content only, without the app shell), no fixture
-scrolls sideways. In the 158-word case the record button ends at 841px of an
-844px viewport. With the recorded question in full it starts at 885px, below
-the first viewport. Human comprehension time is unmeasured until an operator
+scrolls sideways. In the every-input-bound case the record button ends at
+801px of an 844px viewport on arrival, and at 821px when ready to submit,
+with or without the standing box checked (its label then names the chosen
+option on two lines). With the recorded question in full it starts at 845px,
+below the first viewport. The standing terms stay explicit at the control:
+the checkbox says the answer becomes the standing answer for equivalent
+future questions, published as business policy, and the scope line adds
+"Also equivalent future questions." when it is checked. Human comprehension time is unmeasured until an operator
 trial runs.
 
 ### Non-goals

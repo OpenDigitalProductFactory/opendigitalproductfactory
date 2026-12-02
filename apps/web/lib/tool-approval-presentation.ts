@@ -162,21 +162,27 @@ export function normalizeForIdScan(text: string): string {
     .replace(/\b([A-Z]{2,5})\s*-\s+(?=[A-Z0-9])|\b([A-Z]{2,5})\s+-\s*(?=[A-Z0-9])/g, (_m, a, b) => `${a ?? b}-`);
 }
 
-/** Up to four chunks after a platform prefix, each all-capitals-and-digits or lower-case hex. */
+/**
+ * Any number of chunks after a platform prefix, separated by any run of
+ * whitespace or dashes. Case is checked per piece below.
+ */
 const SPLIT_ID_RE = new RegExp(
-  `\\b(?:${PLATFORM_ID_PREFIXES})[\\s-]+((?:[A-Z0-9]+|[a-f0-9]+)(?:[\\s-](?:[A-Z0-9]+|[a-f0-9]+)){0,3})\\b`, "gi",
+  `\\b(?:${PLATFORM_ID_PREFIXES})[\\s-]+([A-Z0-9]+(?:[\\s-]+[A-Z0-9]+)*)\\b`, "gi",
 );
 
 /**
- * A platform id broken into pieces ("BI-71 3DF34D", "DI-DD C19ECBF795"): the
- * pieces after the prefix rejoin to six or more characters with a digit. A
- * piece must look like an id piece, so prose ("TR 3 times") stops the run.
+ * A platform id broken into pieces ("BI-71 3DF34D", "BI-00  00AA07",
+ * "BI-0 0 0 0 AA07"): the pieces after the prefix rejoin to six or more
+ * characters with a digit. A piece must look like an id piece (all capitals
+ * and digits, or lower-case hex), so prose ("TR 3 times") stops the run.
+ * Bound: the run ends at the first piece that is not an id piece, and a
+ * standard's number is not read as an id unless it follows a platform prefix
+ * ("ISO 27001", "EN 301 549" and "NIST SP 800-53" are left alone).
  */
 function containsSplitPlatformId(text: string): boolean {
   for (const match of text.matchAll(SPLIT_ID_RE)) {
-    const pieces = match[1]!.split(/[\s-]/);
     let joined = "";
-    for (const piece of pieces) {
+    for (const piece of match[1]!.split(/[\s-]+/)) {
       if (!/^(?:[A-Z0-9]+|[a-f0-9]+)$/.test(piece)) break;
       joined += piece;
     }

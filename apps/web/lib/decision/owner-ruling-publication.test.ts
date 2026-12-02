@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const prisma = {
-    decisionInteraction: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    decisionInteraction: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     escalationCapture: { create: vi.fn() },
     organization: { findFirst: vi.fn() },
     decisionPerspectiveProfile: { findMany: vi.fn(async () => [{ profileId: "profile-1" }]) },
@@ -67,6 +67,7 @@ beforeEach(() => {
     question: "Who staffs a practice room? ".repeat(25),
   });
   mocks.prisma.decisionInteraction.findMany.mockResolvedValue([]);
+  mocks.prisma.decisionInteraction.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.decisionPerspectiveProfile.findMany.mockResolvedValue([{ profileId: "profile-1" }]);
   mocks.prisma.organization.findFirst.mockResolvedValue({ id: "fixture-org" });
   mocks.prisma.$transaction.mockImplementation((run) => run(mocks.prisma));

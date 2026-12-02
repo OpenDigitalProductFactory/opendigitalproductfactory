@@ -112,3 +112,24 @@ export const OWNER_RULING_OPEN_SELECT = {
   outcomeType: true, escalationRoute: true, buildId: true, taskRunId: true, question: true, humanOutcome: true,
   profileId: true, routeContext: true, domainClass: true, gateKey: true, outcomePayload: true,
 } as const;
+
+/**
+ * The write-side form of `isOpenForOwnerRuling` for one row (BI-713DF34D): the
+ * queue predicate, the row's id, and the outcomePayload it was read with. A
+ * retraction rewrites outcomePayload, so a row withdrawn after it was read no
+ * longer matches and a conditional update changes nothing.
+ */
+export function ownerRulingOpenWriteWhere(
+  row: { id: string; outcomePayload?: unknown },
+  organizationProfileIds: readonly string[],
+  dbNull: unknown,
+): Prisma.DecisionInteractionWhereInput {
+  const payload = row.outcomePayload === null || row.outcomePayload === undefined ? dbNull : row.outcomePayload;
+  return {
+    AND: [
+      ownerRulingQueueWhere(organizationProfileIds, dbNull),
+      { id: row.id },
+      { outcomePayload: { equals: payload as never } },
+    ],
+  };
+}

@@ -2,7 +2,8 @@
 // (BI-713DF34D). Test support for rendered pages: it walks the DOM in reading
 // order and stops at the control. Text inside a closed <details> (other than
 // its <summary>) is not on screen, so it is not counted, matching the
-// disclosure rule in ./scope.ts. A word is whitespace-separated, as in
+// disclosure rule in ./scope.ts. Text the reader typed into a <textarea> is
+// their own and is not counted. A word is whitespace-separated, as in
 // owner-first/ux-audit.ts countWords.
 
 const CONTROL_SELECTOR = "button, a[href], summary, input, select, textarea";
@@ -33,6 +34,8 @@ export function measureArrival(root: Node, control: Element): ArrivalMeasure {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node === control || control.contains(node)) break;
     if (hiddenByDisclosure(node)) continue;
+    // The reader's own typed answer is not something they must read.
+    if (node.nodeType === Node.TEXT_NODE && node.parentElement?.tagName === "TEXTAREA") continue;
     if (node.nodeType === Node.TEXT_NODE) {
       words.push(...(node.textContent ?? "").split(/\s+/).filter(Boolean));
     } else if ((node as Element).matches(CONTROL_SELECTOR)) {
