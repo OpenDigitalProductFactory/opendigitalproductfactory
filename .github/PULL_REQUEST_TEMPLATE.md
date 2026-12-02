@@ -59,6 +59,10 @@ Local-CI-Evidence: <evidence-record-id> (<branch>@<sha>)
 Local-CI-Override: <allowed reason>
 -->
 
+## Break-fix prevention
+
+<!-- Only when this PR closes a break-fix item. If this PR carries its own regression test, the BODY of a commit (after the subject and a blank line; this description and commit subjects do not reach the squash) must have the exact line `Prevents BI-XXXXXXXX` — `pnpm land --prevents BI-XXXXXXXX` writes it. A test file in the change is a sanity check, not proof it guards the defect: name the test and the defect it guards. If the prevention is separate work, name it: linked hardening item, merged PR or recorded exception. A fix is not automatically a prevention. -->
+
 ## Related issues / Epic
 
 <!-- Link issues this PR closes or relates to. Use "Closes #123" to auto-close on merge. -->

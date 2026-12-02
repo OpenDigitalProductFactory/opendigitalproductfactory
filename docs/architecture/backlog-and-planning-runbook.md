@@ -102,7 +102,14 @@ after its planning classification, repair build, or Workroom shape changes.
 - `Merged PR: #123` cites an implementation change on the canonical trunk.
   The squash commit must record `Prevents BI-EXAMPLE` on its own line and must
   not have been reverted. Use this form only where the reference may be
-  included in that repository.
+  included in that repository. The repository squash-merges with the branch's
+  commit messages and the gate reads the landed body, so the line belongs in a
+  commit body (after the subject and a blank line), not in a subject or only in
+  the PR description; `pnpm land --prevents BI-EXAMPLE` writes it when the
+  change adds or modifies a regular test file (verified against the refreshed
+  base and the exact commit published). A test file is a sanity check, not proof
+  of a regression guard. A squash that omitted the line cannot be amended: use
+  a linked hardening item or a recorded exception instead.
 - `No prevention: DI-1234567890AB — Reason prevention is not possible` cites
   the owning decision gate. Use the question
   `Prevention exception for BI-EXAMPLE: Reason prevention is not possible` and

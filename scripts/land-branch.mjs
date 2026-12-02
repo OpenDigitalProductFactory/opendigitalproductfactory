@@ -38,7 +38,7 @@
 
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
-import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
@@ -49,6 +49,7 @@ import { gitText } from "./lib/git.mjs";
 import { scriptArgv } from "./lib/script-argv.mjs";
 import { resolveHostCommandInvocation } from "./lib/host-command-invocation.mjs";
 import { repositorySlugFromRemote } from "./lib/documentation-evidence-lane.mjs";
+import { planPreventionDeclaration, validateDeclarationFlags, hasTransportUnsafe } from "./lib/prevention-declaration.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -324,10 +325,15 @@ function publishPushed({ branch, base, title, body, headSha, log, runner }) {
   return null;
 }
 
-export function publish({ branch, base, title, body, dry, log, runner = run }) {
+export function publish({ branch, base, title, body, dry, log, runner = run, pinnedHeadSha }) {
   if (dry) { log(`would push and publish ${branch}; no publication performed`); return null; }
   const head = runner("git", ["rev-parse", "HEAD"], { capture: true, allowFail: true });
   const headSha = head.ok ? head.out.trim() : "";
+  // A pinned publish (BI-D2DFD4B9) pushes exactly the commit whose prevention claim was just verified.
+  if (pinnedHeadSha !== undefined && headSha !== pinnedHeadSha) {
+    return { step: "push", message: `HEAD is ${headSha.slice(0, 12) || "unreadable"}, not the verified ${String(pinnedHeadSha).slice(0, 12)}; nothing was pushed.`,
+      next: "re-run pnpm land so the declaration is verified against the commit that will be published" };
+  }
   const origin = runner("git", ["remote", "get-url", "origin"], { capture: true, allowFail: true });
   const repository = origin.ok ? repositorySlugFromRemote(origin.out) : "";
   if (!repository || !fullSha(headSha)) return publicationRefusal("Repository or exact local source could not be established before push.");
@@ -348,7 +354,9 @@ export function publish({ branch, base, title, body, dry, log, runner = run }) {
   const replacement = checkReplacement();
   if (replacement) return replacement;
   log(`pushing ${branch}`);
-  const pushed = runner("git", ["push", "-u", "origin", branch], { allowFail: true });
+  const pushed = pinnedHeadSha === undefined
+    ? runner("git", ["push", "-u", "origin", branch], { allowFail: true })
+    : runner("git", ["push", "origin", `${pinnedHeadSha}:refs/heads/${branch}`], { allowFail: true });
   if (!pushed.ok) {
     // Git and its hooks stream through normal stdio; show any extra runner error too.
     if (pushed.out?.trim()) log(pushed.out.trim());
@@ -415,6 +423,180 @@ export function resumeFromWorktree({ target, base, title, body, expectedHeadSha,
     dirty: false, status, context, dry, log, runner: targetRun });
 }
 
+/**
+ * BI-D2DFD4B9 — carry an author's explicit break-fix prevention declaration into
+ * the squash commit. The squash message is built from the branch's commit
+ * messages, and the completion gate reads the landed BODY: a branch subject
+ * becomes a "* " bullet, so only a body line survives as an exact `Prevents BI-x`.
+ *
+ * Two moments, kept apart on purpose:
+ *   - landingPrevention: a PURE early preflight that reads no Git. It validates
+ *     the flags and writes the declared line into the planned message, so a bad
+ *     declaration costs nothing. It cannot be wrong about a stale local ref.
+ *   - verifyCandidate / publishDeclared: the authoritative check, bound to the
+ *     refreshed base and the exact candidate commit, run at the publication
+ *     boundary AFTER any gate wait (a wait can move the base ref and can replace
+ *     HEAD), and publishing that exact SHA.
+ *
+ * Git is read with NUL framing (-z): a path or a body can contain spaces,
+ * newlines or any separator character, but never NUL.
+ */
+const declarationFlags = (values) => ({
+  prevents: values.prevents ?? [],
+  breakFix: values["break-fix"] ?? [],
+  preventionElsewhere: values["prevention-elsewhere"] ?? [],
+});
+export const hasPreventionDeclaration = (values) => {
+  const { prevents, breakFix, preventionElsewhere } = declarationFlags(values);
+  return prevents.length + breakFix.length + preventionElsewhere.length > 0;
+};
+
+const prevention = (message, next) => ({ step: "prevention", message, next });
+
+/** The declaration flags are for landing on canonical main only; other bases are untouched. */
+export function declarationBaseRefusal(values, base) {
+  if (!hasPreventionDeclaration(values) || base === "main") return null;
+  return prevention(`--prevents/--break-fix/--prevention-elsewhere are checked against canonical main, not ${JSON.stringify(base)}.`,
+    "drop --base, or drop the declaration flags for a non-main landing");
+}
+
+/**
+ * Flag and disposition validation, before anything else: no message, no Git, no gate.
+ * A clean branch with `--break-fix` and no disposition must refuse here, not after gate:local.
+ */
+export function declarationFlagRefusal(values) {
+  const flags = validateDeclarationFlags(declarationFlags(values));
+  if (flags) return flags;
+  // The PR title is the squash subject, so it is read by the server through the same framing.
+  if (hasPreventionDeclaration(values) && hasTransportUnsafe(values.title)) {
+    return prevention("--title contains a NUL, U+001E or U+001F character. The landed squash is read through those as record separators, "
+      + "so a declaration could be forged or lost.", "remove the control character from --title, then re-run pnpm land");
+  }
+  return null;
+}
+
+/** A message file for reading only when it is a readable regular file; never throws. */
+export function readOptionalMessage(file) {
+  try {
+    if (!file || !statSync(file).isFile()) return null;
+    return readFileSync(file, "utf8");
+  } catch { return null; }
+}
+
+const nulRecords = (text) => {
+  const records = text.split("\0");
+  if (records.at(-1) === "" || records.at(-1) === "\n") records.pop();
+  return records;
+};
+
+/** `git diff --raw -z --no-renames` → [{ status, path, mode }]; mode is the resulting file mode. */
+function parseRawZ(text) {
+  const tokens = nulRecords(text);
+  const entries = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const header = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/.exec(tokens[i]);
+    if (!header) return null;
+    entries.push({ status: header[3], path: tokens[i + 1], mode: header[2] });
+  }
+  return entries;
+}
+
+/**
+ * The candidate's changes against its merge-base with baseRef, and the bodies and subjects of its own
+ * commits. baseRef is passed as a LITERAL SHA by the publication boundary, so merge-base, diff and log
+ * cannot each resolve a moving ref differently.
+ */
+function readCandidate({ baseRef, headRef, runner }) {
+  const read = (args) => runner("git", args, { capture: true, allowFail: true });
+  const mergeBase = read(["merge-base", headRef, baseRef]);
+  const baseSha = mergeBase.ok ? mergeBase.out.trim() : "";
+  if (!baseSha) return null;
+  const diff = read(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", baseSha, headRef]);
+  // `%s%x00%b` with -z: every commit is SUBJECT NUL BODY NUL, so each is read separately and whole.
+  const log = read(["log", "-z", "--format=%s%x00%b", `${baseRef}..${headRef}`]);
+  if (!diff.ok || !log.ok) return null;
+  const changes = parseRawZ(diff.out);
+  const fields = nulRecords(log.out);
+  if (!changes || fields.length % 2 !== 0) return null;
+  const subjects = [];
+  const priorBodies = [];
+  for (let i = 0; i < fields.length; i += 2) { subjects.push(fields[i]); priorBodies.push(fields[i + 1]); }
+  return { changes, priorBodies, subjects };
+}
+
+/**
+ * Preflight: validate the declaration flags and write the declared line into the
+ * planned commit message. Reads NO Git, so a stale local ref cannot refuse valid
+ * work; whether a surviving test exists is decided at the publication boundary.
+ *
+ * @param {{ values: object, message: string|null }} input  message is the planned commit message
+ */
+export function landingPrevention({ values, message }) {
+  if (message === null) return { ok: true, message: null, undeclaredCitations: [] };
+  return planPreventionDeclaration({ message, ...declarationFlags(values), changes: null, priorBodies: [] });
+}
+
+/**
+ * Authoritative check of a committed candidate: every declared id is in the BODY
+ * of a commit in baseRef..headRef, and a regular test file is added or modified
+ * in that range. Nothing declared means nothing to read, so ordinary landings are
+ * unaffected. A test file is a sanity check, not proof of a regression guard.
+ *
+ * @param {{ values: object, baseRef: string, headRef: string, title?: string|null, runner?: Function }} input
+ */
+export function verifyCandidate({ values, baseRef, headRef, title = null, runner = run }) {
+  if (!hasPreventionDeclaration(values)) return { ok: true, message: null, undeclaredCitations: [] };
+  const candidate = readCandidate({ baseRef, headRef, runner });
+  if (!candidate) {
+    return { ok: false, ...prevention(`could not read the committed candidate against ${baseRef} to verify the prevention declaration.`,
+      "git fetch origin main, then re-run") };
+  }
+  const plan = planPreventionDeclaration({ message: null, ...declarationFlags(values), ...candidate, title });
+  return plan.ok ? plan : { ...plan, message: `against the refreshed base and the committed candidate: ${plan.message}` };
+}
+
+/**
+ * The publication boundary. Run after any gate wait, it re-checks the claim
+ * against the SHAs actually about to be published: the base is refreshed now
+ * (the wait can move it), HEAD must still be the commit that was qualified, the
+ * declaration is verified against exactly that commit and the refreshed base, and
+ * that SHA, not a branch name, is what gets pushed. Without a declaration it is a
+ * plain publish and reads nothing.
+ *
+ * @returns {{ step: string, message: string, next?: string } | null}
+ */
+export function publishDeclared({ values, base, branch, title, body, dry, log, expectedHead, runner = run,
+  refreshBase, publisher = publish }) {
+  if (!hasPreventionDeclaration(values) || dry) return publisher({ branch, base, title, body, dry, log, runner });
+  try { refreshBase(); }
+  catch { return prevention("could not refresh origin/main to verify the prevention declaration before publishing.", "git fetch origin main, then re-run"); }
+  const head = runner("git", ["rev-parse", "HEAD"], { capture: true, allowFail: true });
+  const headSha = head.ok ? head.out.trim() : "";
+  if (!fullSha(headSha)) return prevention("HEAD could not be read to bind the prevention declaration to the published commit.", "re-run pnpm land");
+  if (headSha !== expectedHead) {
+    return prevention(`HEAD changed to ${headSha.slice(0, 12)} after ${String(expectedHead).slice(0, 12)} was qualified; the declaration was not checked against it and nothing was pushed.`,
+      "re-run pnpm land so the new commit is gated and checked");
+  }
+  // Pin the base once: resolve the refreshed tracking ref to a literal SHA, read everything against it,
+  // and refuse if the ref moved before the hand-off to push.
+  const resolveBase = () => {
+    const read = runner("git", ["rev-parse", "--verify", "--quiet", `origin/${base}^{commit}`], { capture: true, allowFail: true });
+    const sha = read.ok ? read.out.trim() : "";
+    return fullSha(sha) ? sha : "";
+  };
+  const baseSha = resolveBase();
+  if (!baseSha) return prevention(`origin/${base} could not be resolved to a commit to bind the prevention declaration to.`, "git fetch origin main, then re-run");
+  const verified = verifyCandidate({ values, baseRef: baseSha, headRef: headSha, title, runner });
+  if (!verified.ok) return verified;
+  if (resolveBase() !== baseSha) {
+    return prevention(`origin/${base} moved from ${baseSha.slice(0, 12)} while the declaration was being verified; nothing was pushed.`,
+      "re-run pnpm land so the declaration is verified against the current base");
+  }
+  return publisher({ branch, base, title, body, dry, log, runner, pinnedHeadSha: headSha });
+}
+
+const refreshBase = () => fetchOriginMainSharedSafe((args) => gitText(args, { cwd: ROOT, trim: false }));
+
 function readBody(file) {
   return file && existsSync(file) ? readFileSync(file, "utf8") : "";
 }
@@ -449,13 +631,25 @@ function main() {
       "resume-publication": { type: "boolean", default: false },
       worktree: { type: "string" },
       "expected-head": { type: "string" },
+      // BI-D2DFD4B9: explicit author declarations only; never inferred from a Backlog citation.
+      "break-fix": { type: "string", multiple: true, default: [] },
+      prevents: { type: "string", multiple: true, default: [] },
+      "prevention-elsewhere": { type: "string", multiple: true, default: [] },
       base: { type: "string", default: "main" },
     },
   });
   const dry = values["dry-run"];
   const log = (s) => process.stdout.write(`[land] ${s}\n`);
 
+  const hasDeclaration = hasPreventionDeclaration(values);
+  // Declaration validation comes first, before any precondition, tree read or gate: it needs none of them.
+  const baseRefusal = declarationBaseRefusal(values, values.base) ?? declarationFlagRefusal(values);
+  if (baseRefusal) return fail(baseRefusal.step, baseRefusal.message, baseRefusal.next);
   if (values["resume-publication"] || values.worktree || values["expected-head"]) {
+    if (hasDeclaration) {
+      return fail("prevention", "prevention declarations are checked before the gate, not on a resume of already-qualified bytes.",
+        "re-run without --prevents/--break-fix/--prevention-elsewhere; the commits being published already carry their message");
+    }
     if (!values["resume-publication"]) return fail("preconditions", "--worktree/--expected-head require --resume-publication.");
     const target = resolve(values.worktree ?? ROOT);
     const refusal = resumeFromWorktree({ target, base: values.base, title: values.title,
@@ -486,6 +680,41 @@ function main() {
   }
   log(`branch ${branch}, base ${values.base}`);
 
+  // ── 1-prevention. the squash message carries the author's prevention claim ─
+  // Decided before any gate is spent: a refusal here costs nothing, and the
+  // squash cannot be amended after the merge.
+  let messageFile = values["message-file"];
+  {
+    const treeDirty = git("status", "--porcelain").length > 0;
+    // Best effort: with a declaration an unreadable message is a refusal; without
+    // one the reminder is skipped, never a failure.
+    const original = treeDirty ? readOptionalMessage(messageFile) : null;
+    if (treeDirty && original === null && hasDeclaration) {
+      return fail("commit", messageFile
+        ? `--message-file ${messageFile} is not a readable file.`
+        : "--message-file is required to commit, and the prevention declaration is written into its body.",
+      'write the message, then: pnpm land --message-file msg.txt --prevents BI-... --title "..."');
+    }
+    if (original !== null) {
+      const planned = landingPrevention({ values, message: original });
+      if (!planned.ok) {
+        if (hasDeclaration) return fail(planned.step, planned.message, planned.next);
+      } else {
+        for (const id of planned.undeclaredCitations ?? []) {
+          log(`! the message cites ${id} but declares no prevention for it. If it is a break-fix whose regression `
+            + `guard is in this PR: --prevents ${id}; if its prevention is elsewhere: --prevention-elsewhere ${id}`);
+        }
+        if (planned.message !== original) {
+          const directory = mkdtempSync(join(tmpdir(), "dpf-land-message-"));
+          process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+          messageFile = join(directory, "message.txt");
+          writeFileSync(messageFile, planned.message, { encoding: "utf8", mode: 0o600 });
+          log(`recording ${values.prevents.map((id) => `"Prevents ${id}"`).join(", ")} in the commit body (explicit --prevents)`);
+        }
+      }
+    }
+  }
+
   // ── 1a. a PASS already recorded for HEAD is landed, not re-earned ─────────
   // Read before sync: merging forward would mint a new SHA and discard it.
   const headSha = git("rev-parse", "HEAD");
@@ -509,7 +738,10 @@ function main() {
     }
     const missing = missingBodyAttestations(context, body);
     if (missing.length > 0) return failMissingAttestations(missing);
-    const refusal = publish({ branch, base: values.base, title: values.title, body, dry, log });
+    // No merge-forward on this path, so the recorded PASS stays bound; the boundary
+    // refreshes the base itself (a fetch moves no branch and no commit).
+    const refusal = publishDeclared({ values, base: values.base, branch, title: values.title, body, dry, log,
+      expectedHead: headSha, refreshBase });
     if (refusal) return fail(refusal.step, refusal.message, refusal.next);
     log(dry ? "dry run done; no publication performed" : "publication observed; pnpm pr:health reports current checks and queue state");
     return;
@@ -579,13 +811,13 @@ function main() {
   // The message is the one input this cannot derive, so a dirty tree without
   // one refuses here — before the gates are spent — not at the commit.
   const dirty = git("status", "--porcelain").length > 0;
-  if (dirty && !values["message-file"]) {
+  if (dirty && !messageFile) {
     return fail("commit", "--message-file is required to commit: a generated message would be "
       + "the least useful part of the change.",
       'write the message, then: pnpm land --message-file msg.txt --title "..."');
   }
   const localArgs = ["gate:local"];
-  if (values["message-file"]) localArgs.push("--message-file", values["message-file"]);
+  if (messageFile) localArgs.push("--message-file", messageFile);
   else localArgs.push("--committed");
   log("running gate:local (every deterministic gate CI will run, pre-commit)");
   if (!dry) {
@@ -603,11 +835,22 @@ function main() {
     log("committing (DCO-signed)");
     if (!dry) {
       run("git", ["add", "-A"], { capture: true, allowFail: true });
-      const r = run("git", ["commit", "-s", "-F", values["message-file"]], { allowFail: true });
+      const r = run("git", ["commit", "-s", "-F", messageFile], { allowFail: true });
       if (!r.ok) return fail("commit", "git commit refused (see hook output above).", "fix, then re-run");
     }
   } else {
     log("nothing to commit — landing the existing HEAD");
+  }
+
+  // ── 5a. the prevention claim, read back from the exact candidate ──────────
+  // The base was refreshed in 1b, so this reads the real range: the squash is
+  // built from these commit bodies and cannot be amended after the merge. A dry
+  // run with an uncommitted tree has no candidate to read yet.
+  const qualifiedHead = git("rev-parse", "HEAD");
+  if (hasDeclaration && !(dry && git("status", "--porcelain"))) {
+    const verified = verifyCandidate({ values, baseRef: `origin/${values.base}`, headRef: "HEAD", title: values.title ?? null });
+    if (!verified.ok) return fail(verified.step, verified.message, verified.next);
+    log(`prevention verified in the body of the committed candidate: ${values.prevents.join(", ") || "(dispositions only)"}`);
   }
 
   // ── 6. the gate, with the retry/classification policy already written ─────
@@ -640,7 +883,10 @@ function main() {
   }
 
   // ── 7–9. push once, PR, auto-merge ────────────────────────────────────────
-  const refusal = publish({ branch, base: values.base, title: values.title, body, dry, log });
+  // A declared prevention is re-verified here, after the wait, against the exact commit and the
+  // base as it is now, and that exact SHA is what is pushed.
+  const refusal = publishDeclared({ values, base: values.base, branch, title: values.title, body, dry, log,
+    expectedHead: qualifiedHead, refreshBase });
   if (refusal) return fail(refusal.step, refusal.message, refusal.next);
 
   log(dry ? "dry run done; no publication performed" : "publication observed; pnpm pr:health reports current checks and queue state");
