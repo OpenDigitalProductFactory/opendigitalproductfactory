@@ -275,3 +275,69 @@ or losing evidence.
 
 Independent review must approve this extension and its plan before runtime
 implementation. The source audit and WWMD recommendation are not that receipt.
+
+## Contributor preview OAuth fixture preflight (BI-B11EB36F)
+
+This ordered fix extends the admitted preview reservation lifecycle. The preview
+must fail closed before spending its only start if its verifier cannot establish
+who will sign in and which assistant will be selected.
+
+### Acceptance from BI-B11EB36F
+
+- For the exact Contributor preview lease, attest one isolated disposable least-privilege account and exactly one bound approved assistant before the first preview start.
+- Reject absent, ambiguous, stale or mismatched fixture bindings without starting the preview or writing scope.
+- In OAuth consent, select the bound approved assistant by identity, never option order, including when the page displays an explicit picker.
+- A passing DEV witness demonstrates exact-source health, ordinary scope acquisition, ownership and epoch readback, and clean fixture and lease retirement without changing product OAuth, production grants, or credential policy.
+
+### Current evidence and limits
+
+On `e5d13a17d6f43d79f731ae029360ff61ea17293d`,
+`apps/web/lib/mcp/packs/ux-verification-pack.ts:63` rejects preview leases
+combined with fixture creation or retirement. Retain this prohibition against
+canonical writes. The earlier witness stopped before consent and did not prove
+a policy denial. No new preview, live scope write, or acceptance run is part
+of design or source-local verification.
+
+### Ordered implementation
+
+One atomic deliverable, `preview-fixture-preflight`, belongs to BI-B11EB36F.
+The steps are not separately shippable: fixture creation without validated
+consumption cannot support a witness, and a picker without a trusted binding
+cannot identify the right option.
+
+1. **Requirements AC1–AC2 / prepare.** In the existing Contributor initializer
+   (`scripts/lib/dev-preview-init-runner.mjs`, with its existing initialization seam) and its tests, reproduce that a reserved preview cannot demonstrate an exact
+   binding without startup. Use fixture-only test doubles and assert zero
+   starts and scope writes on failure. Retain the sign-in pack regression that
+   rejects preview-lease calls attempting canonical fixture writes.
+2. **Requirements AC1–AC2 / attest.** Extend the existing preview initializer
+   and sanitization path (`packages/db/src/sanitized-clone.ts` and `packages/db/src/contributor-preview-auth.ts`) for explicit fixture-only preparation on the disposable
+   destination. Never repurpose the renamed preview administrator or inherit
+   any real account. Use the existing isolated fixture semantics in `apps/web/lib/govern/automation-fixture.ts` for a
+   least-privilege principal and one approved assistant binding. Under the
+   existing NPEL owner and lifecycle, bind the result to the admitted lease,
+   owner, target, source revision and exact disposable database generation.
+   Read back account and assistant eligibility, count and identity. Before
+   launch, reject a missing, mismatched, expired or reused binding without
+   starting a process. Do not create a second launcher or fixture store.
+3. **Requirements AC2–AC3 / sign in and consent.** Extend the existing
+   `issue_ux_verification_sign_in` preview path to consume the validated
+   binding without canonical fixture writes. The verifier matches exactly one
+   option by assistant identity, whether represented by the existing implicit
+   field or explicit chooser, and confirms the intended account. Test a
+   reordered picker, a wrong option, a duplicate match, a missing match and
+   wrong account; do not submit on ambiguity. Leave product OAuth policy and
+   its consent guard unchanged.
+4. **Requirement AC4 / retire and verify.** Keep cleanup with preview
+   initializer and lease finalization; fence incomplete initialization and
+   destroy the isolated fixture with its disposable state. Run focused
+   initializer, lease, pack and verifier suites, surviving authority negatives
+   and the governed pregate with process-local core.abbrev=12. Record exact
+   source, tests and review. Only after existing review and admission may the
+   witness owner spend the one DEV startup and record health, normal OAuth
+   scope, owner/epoch readback and retirement. Do not change BI-729A1469's
+   source or Workroom as part of this fix.
+
+If the bound identity cannot be proven, stop the preview path and leave the
+reservation to its existing cleanup rules. Rollback restores the prior
+fail-closed behavior; it does not make a partial fixture or receipt reusable.
