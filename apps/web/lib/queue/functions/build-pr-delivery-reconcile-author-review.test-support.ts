@@ -28,13 +28,13 @@ export function registerAuthorReviewTests({ mocks, room, observation, runBuildPr
       mocks.reviewTurn.mockResolvedValue({ success: true });
       await runBuildPrDeliveryReconcile();
       expect(mocks.reviewTurn).toHaveBeenCalledWith(expect.objectContaining({
-        capsuleId: "WC-X", commandId: `pr-author-review:${head}`,
+        capsuleId: "WC-X", commandId: `author-review:${head}`,
         prompt: expect.stringContaining("review_semantic_change"),
       }));
       expect(mocks.reviewTurn.mock.calls[0]![0].prompt).toContain("artifactSource");
       expect(mocks.reviewTurn.mock.calls[0]![0].prompt).toContain(JSON.stringify({ baseSha: base, headSha: head }));
       mocks.activityFindFirst.mockImplementation(async ({ where }) =>
-        where.commandKey === `pr-author-review:${head}` ? { id: "accepted" } : null);
+        where.commandKey === `author-review:${head}` ? { id: "accepted" } : null);
       try {
         await runBuildPrDeliveryReconcile();
         expect(mocks.reviewTurn).toHaveBeenCalledTimes(1);
@@ -42,7 +42,7 @@ export function registerAuthorReviewTests({ mocks, room, observation, runBuildPr
         arrange(next);
         await runBuildPrDeliveryReconcile();
         expect(mocks.reviewTurn).toHaveBeenCalledTimes(2);
-        expect(mocks.reviewTurn.mock.lastCall![0].commandId).toBe(`pr-author-review:${next}`);
+        expect(mocks.reviewTurn.mock.lastCall![0].commandId).toBe(`author-review:${next}`);
       } finally { mocks.activityFindFirst.mockReset(); }
     });
 

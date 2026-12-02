@@ -111,7 +111,7 @@ describe("commitRuntimeCommand", () => {
     const { db, state } = fakeDb(fail, false, { value: true }, { headSha: repair.headSha, withSession: true, reviewExists });
     const commit = createRuntimeCommitter({ db });
     const binding = { baseSha: "base", headSha: repair.headSha, prUrl: repair.prUrl, prNumber: repair.prNumber, updatedAt: repair.expectedUpdatedAt };
-    const turn = { capsuleId: "WC-1", commandId: `pr-author-review:${repair.headSha}`, actor,
+    const turn = { capsuleId: "WC-1", commandId: `author-review:${repair.headSha}`, actor,
       command: request, expectedRuntimeGeneration: "gen-1", prAuthorReview: binding };
     await expect(commit({ ...turn, expectedRuntimeGeneration: "superseded" })).rejects.toThrow("binding changed");
     const result = await commit(turn);

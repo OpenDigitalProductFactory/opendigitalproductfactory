@@ -187,7 +187,7 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
               || room.headSha !== review.headSha || room.baseSha !== review.baseSha || room.pullRequestNumber !== review.prNumber
               || room.pullRequestUrl !== review.prUrl || !roomHasAuthorSession(room)
               || !input.expectedRuntimeGeneration || before?.generation !== input.expectedRuntimeGeneration
-              || input.command.type !== "turn.request" || input.commandId !== `pr-author-review:${review.headSha}`) {
+              || input.command.type !== "turn.request" || input.commandId !== `author-review:${review.headSha}`) {
               throw new PrRepairAuthorityChangedError("Author review binding changed before turn acceptance");
             }
             const platformDefault = await lockWorkroomPostureDefault(tx);

@@ -53,7 +53,7 @@ export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClien
   const { workroomRuntimeSupervisor } = await import("@/lib/workroom-runtime/runtime-tools");
   const runtime = workroomRuntimeSupervisor();
   if (!runtime.isLive(room.capsuleId)) return headSha;
-  const commandId = `pr-author-review:${headSha}`;
+  const commandId = `author-review:${headSha}`;
   const receipt = await db.workroomActivity.findFirst({ where: { workCapsuleId: room.id,
     commandScopeKey: `workroom-runtime:${room.capsuleId}`, commandKey: commandId, kind: "command-accepted" }, select: { id: true } });
   if (receipt) return null;
