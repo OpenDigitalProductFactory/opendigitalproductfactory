@@ -680,3 +680,37 @@ standing-ruling behaviour. Nothing is auto-approved. The `question` field of
 the decision tool is unchanged: it still carries context for scoring.
 Requiring a brief would break existing callers, so a missing brief degrades
 to the fallback.
+
+## Served check that an ordinary tool's effect is established — BI-5C5DF972, 2026-12-01
+
+### Observed problem
+
+The served approval script (`apps/web/scripts/approval-disclosure-verification.ts`,
+run by the UX route sweep) asserted that the discovery-triage card did not
+show "Reversibility is not established." After BI-713DF34D the card no longer
+renders that sentence, so the assertion could not fail: a card that reverted
+to an unverified effect would still pass.
+
+### Decision
+
+The discovery-triage branch fails on any primary-copy wording that says the
+effect is not established: `effectUnknown`, `effectNotEstablished`,
+`posture.unverified`, or `undo.unverified` as the value of the "Can it be
+undone" row. Only what the card shows before the closed Technical evidence
+drawer counts. The text comes from the same `innerText` read the scenario
+already makes, and the undo value is read in the page from the row's own `dd`,
+skipping extra terms but stopping at another recognised row label.
+
+The per-card checks are one function, `checkInitialCard`, called by the
+scenario loop. Before the scenarios run, `verifyInitialCardChecks` drives that
+same function in headless Chromium against ten local card fixtures: a known
+effect and each wording kept only inside closed Details must pass; each
+wording on view, and an undo value read past an extra term, must fail. The
+served run records the fixture count as `initialCardSelfTest`, and
+`--self-test` runs the fixtures alone. No running install is needed for it.
+
+### Non-goals
+
+No change to card copy, budgets, fixtures, authority or the scenarios
+themselves. The scenario loop's own call to `checkInitialCard` is covered by
+the served run, not by the fixtures.
