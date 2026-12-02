@@ -154,7 +154,10 @@ describe("bounded recovery packet round trip", () => {
     expect((await authorizeCoworkerRequest(packet, "human", context)).refusal).toBeDefined();
   });
 
-  it("BI-5B0CD1BC admits the exact packet from typed completion after author archival", async () => {
+  it.each([
+    ["admits the exact packet from typed completion after author archival", true],
+    ["requires prevention for a delivery-medium bug with no Prevention section", false],
+  ] as const)("BI-5B0CD1BC %s", async (_case, hasPrevention) => {
     const evaluation = await vi.importActual<typeof import("@/lib/backlog/initiative-readiness/backlog-completion-evaluation")>(
       "@/lib/backlog/initiative-readiness/backlog-completion-evaluation");
     const terminal = await vi.importActual<typeof import("@/lib/backlog/initiative-readiness/terminal-recovery")>(
@@ -165,7 +168,8 @@ describe("bounded recovery packet round trip", () => {
     const { bodyCriteriaVersion } = await import("@/lib/backlog/initiative-readiness/body-baseline-version");
     const { readyActivities } = await import("@/lib/backlog/initiative-readiness/entry-adapter.test-fixtures");
     const now = new Date();
-    const body = "## Acceptance\n- Preserve native observation failures.";
+    const body = "## Acceptance\n- Preserve native observation failures."
+      + (hasPrevention ? "\n\n## Prevention\n\nBacklog: BI-ROUNDTRIP-HARDENING" : "");
     const room = { ...await mocks.room(), capsuleId: "WC-ROUNDTRIP", status: "archived",
       createdByPrincipalId: "author-principal", createdAt: new Date(now.getTime() - 6000),
       scopeClaims: [{ source: "declared", workShape: "delivery-medium@1.0.0" }] };
@@ -182,6 +186,9 @@ describe("bounded recovery packet round trip", () => {
     const item = { ...await mocks.item(), status: "awaiting-acceptance", workType: "bug", type: "product",
       effortSize: "medium", body, organizationId: null, epicId: null, digitalProductId: null,
       claimedAt: new Date(now.getTime() - 6000), createdAt: new Date(now.getTime() - 6000), productObjectiveWork: [] };
+    const hardening = { id: "hardening-row", itemId: "BI-ROUNDTRIP-HARDENING", organizationId: item.organizationId,
+      scopeKind: item.scopeKind, body: "Prevents BI-ROUNDTRIP", status: "open", workType: "chore",
+      source: "user-request", defectTracked: false, createdAt: now, completedAt: null };
     const rows: Array<Record<string, any>> = [
       ...readyActivities().filter(row => row.gateKey === "research").map(row => ({
         ...row, backlogItemId: item.id, payload: { ...row.payload, subject: baseline.subject, profile: "fix" } })),
@@ -205,8 +212,12 @@ describe("bounded recovery packet round trip", () => {
     mocks.readiness.mockImplementation(entry.projectBacklogItemReadinessSummary);
     const client = {
       $queryRawUnsafe: vi.fn().mockResolvedValue([]),
-      backlogItem: { findUnique: mocks.item, findFirst: mocks.itemFirst, updateMany: vi.fn(async () => ({ count: 1 })) },
-      backlogItemActivity: { findMany: mocks.activities, create: vi.fn(async ({ data }: any) => {
+      backlogItem: {
+        findUnique: vi.fn(async (args: { where: { itemId?: string } }) =>
+          args.where.itemId === hardening.itemId ? hardening : mocks.item(args)),
+        findFirst: mocks.itemFirst, updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      backlogItemActivity: { findFirst: vi.fn(async () => null), findMany: mocks.activities, create: vi.fn(async ({ data }: any) => {
         const row = { ...data, id: "attempt-" + rows.length, recordedAt: new Date() }; rows.unshift(row); return row;
       }) },
       workroom: { findFirst: mocks.room, findMany: mocks.rooms },
@@ -254,6 +265,10 @@ describe("bounded recovery packet round trip", () => {
     const decision = result.decision;
     expect(decision.shapeDecision?.effective, JSON.stringify(decision)).toBe("medium");
     expect(decision.blockers, JSON.stringify(decision)).toEqual([]);
+    if (!hasPrevention) {
+      expect(decision.unmet.map(row => row.code)).toEqual(["ACCEPTANCE_EVIDENCE_REQUIRED", "PREVENTION_EVIDENCE_REQUIRED"]);
+      return;
+    }
     expect(decision.unmet.map(row => row.code)).toEqual(["ACCEPTANCE_EVIDENCE_REQUIRED"]);
     const issued = await mocks.recovery({ decision, currentAgentId: "AGT-AUTHOR", currentUserId: "human", refusedWorkroomId: null });
     const packet = issued.reviewerRoutes[0]?.requestCoworker;
