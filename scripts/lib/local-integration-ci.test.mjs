@@ -56,6 +56,22 @@ describe("bounded local-CI test profile", () => {
 });
 
 describe("createLocalIntegrationPlan", () => {
+  it("uses the preflight-pinned accepted base for checkout and evidence selection", () => {
+    const baseSha = "b".repeat(40);
+    const plan = createLocalIntegrationPlan({
+      candidateBranch: "feat/topic",
+      baseRef: "origin/main",
+      baseSha,
+      siblingBranches: [],
+      env: {},
+    });
+    assert.equal(plan.commands.find((args) => args[0] === "git" && args[1] === "checkout").at(-1), baseSha);
+    for (const script of ["scripts/ci-evidence-plan.mjs", "scripts/local-ci-vitest-runner.mjs"]) {
+      const command = plan.commands.find((args) => args.includes(script));
+      assert.equal(command[command.indexOf("--base") + 1], baseSha);
+    }
+  });
+
   it("binds the production artifact to the exact integration tree", () => {
     assert.deepEqual(createProductionArtifactIdentity({
       buildStrategy: "docker-build",
