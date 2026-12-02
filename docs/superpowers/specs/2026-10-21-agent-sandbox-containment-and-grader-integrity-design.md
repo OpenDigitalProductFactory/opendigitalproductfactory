@@ -153,12 +153,13 @@ computed where the agent can write is not evidence.**
 WWMD DI-C05E2F7326F1 splits AC-1 into two delivery phases. `AC-1-P1`
 is the phase 1 acceptance for BI-709F018E. The original `AC-1` is
 the full acceptance, owed in phase 2 by BI-7A5E8E04. Passing phase 1
-does not pass full AC-1, AC-2, or the cross-build isolation criteria.
+does not pass full AC-1, AC-2 egress, AC-3 per-build resource caps,
+AC-4 leased-container routing, or AC-5 per-build credential custody.
 
 | ID | Objectives | Statement |
 | --- | --- | --- |
 | AC-1 | OBJ-1 | The `sandbox` service runs with checked-in seccomp and AppArmor (or SELinux) profiles, `cap_drop: [ALL]` plus only capabilities a build is shown to need, `no-new-privileges`, and a read-only root whose writable mounts are the workspace volume and a per-build tmp. |
-| AC-1-P1 | OBJ-1 | The `sandbox` service runs with a checked-in seccomp profile, `cap_drop: [ALL]` plus the six build-required capabilities, `no-new-privileges`, and a read-only root. It uses the workspace volume, bounded service tmpfs at `/tmp`, `/root`, and `/home/node`, and a separate persistent volume for provisioned engines at `/opt/dpf-engines/provisioned`. Verify build and engine compatibility, rejection of writes to the root filesystem, enforcement of the tmpfs cap, and delivery of the seccomp file through fresh install and self-upgrade. |
+| AC-1-P1 | OBJ-1 | The managed `sandbox` uses the phase 1 containment profile and writable mounts specified below. On both a fresh install and a canonical `request_self_upgrade` from the prior release, pass every [phase 1 receiving check](#ac-1-phase-1-receiving-checks). Provisioned engines survive the upgrade and a baked engine takes precedence over a stale volume copy. |
 | AC-2 | OBJ-1 | Sandbox egress is denied by default and allowed only to a checked-in allowlist (package registries, configured model provider endpoints, the portal MCP endpoint); a contract test fails if the allowlist widens without a review trailer. |
 | AC-3 | OBJ-1 | Each build's captured output, scratch disk and memory are capped so an unbounded writer (`yes > f`) fails that build and leaves other slots and the host unaffected, reproduced by a test. |
 | AC-4 | OBJ-2 | Agent runners exec into the leased `SandboxHandle`'s container; a test fails if a runner targets `SANDBOX_CONTAINER` directly while a lease is held. |
@@ -201,25 +202,88 @@ the per-build boundary.
 
 Follow the promoter probe's precedent, sized for a build:
 
-**AC-1 phase 1 (BI-709F018E).** Carry the profile held at
+**AC-1 phase 1 (BI-709F018E).** Carry only the AC-1 containment controls
+and provisioning compatibility from
 `d29353ea8f360510f62c4e1e9cc5d0da5178be6e`. The service drops all
 capabilities and adds back only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
 `SETUID`, `SETGID`, and `KILL`. It enforces no-new-privileges and
 the checked-in seccomp profile and mounts the image root read-only.
 
-| Writable mount | Purpose and limit |
-| --- | --- |
-| `/workspace` | The named workspace volume keeps build trees writable. This phase does not make the volume a per-build isolation boundary. |
-| `/tmp` (2 GiB) | Container-level executable tmpfs for existing runner scripts and scratch. The cap bounds this mount, not each build or total writable storage. |
-| `/root` (512 MiB), `/home/node` (2 GiB) | Separate executable tmpfs mounts let the entrypoint restore the image's seeded homes and tools use their caches. Both are cleared on container restart. They limit writes to those mounts, but are not reset between builds and are not a per-build confidentiality boundary. |
-| `/opt/dpf-engines/provisioned` | The named `sandbox_engines` volume lets runtime provisioning write to its own prefix while the image toolchain and `/usr/local` stay read-only. It persists across recreates. The home and scratch tmpfs caps do not bound engine-volume growth, and the volume is not an integrity or isolation boundary between builds. |
+Do not replay the held `config/sandbox/egress-allowlist.txt`,
+`config/sandbox/tinyproxy.conf`, or the egress allowlist/proxy assertions
+in `scripts/installer/sandbox-containment-contract.test.mjs`.
+Keep the AC-1 assertions in that test. BI-685E77B6 owns those AC-2
+concerns and BI-C2FC31F9 owns its slice 1 allowlist pin and review gate.
+Leave that slice's inputs alone if they have landed by the time of the
+rebase. The staged October pin is not AC-2 contract-test or enforcement
+evidence.
+
+| Writable mount | What is written | Lifetime | What it does not prevent |
+| --- | --- | --- | --- |
+| `/workspace` | Build trees, workspace dependencies, and the sandbox-only `.dpf-sandbox-auth-secret` (not portal credentials). | Named volume survives container recreation and self-upgrade. | It is not a per-build filesystem or credential isolation boundary. The file's own permissions still apply. |
+| `/tmp` (2 GiB) | Runner scripts and scratch. The mount is executable and shared. Every build can read entries as file permissions allow. | Container tmpfs clears on restart and recreation, not between builds. | The cap limits this mount, not each build or total writes. It does not prevent cross-build access or one build consuming the shared capacity. |
+| `/root` (512 MiB), `/home/node` (2 GiB) | Separate executable tmpfs for restored image home files, tool settings and caches. Home permissions still apply. | Both clear on container restart and recreation, not between builds. | The caps bound the two mounts. They do not provide per-build home or cache isolation. |
+| `/dev/shm` (64 MiB on Docker's default) | Process shared-memory objects. Not configured by the held Compose file. Docker supplies it writable even with a read-only image root. | Runtime tmpfs scoped to the container, recreated with it. | Shared by builds in the same container, not per build. It does not prevent one build using the shared capacity. |
+| `/opt/dpf-engines/provisioned` | Provisioned tool binaries and installer output in `sandbox_engines`. The image toolchain and `/usr/local` stay read-only. | Named volume survives recreation and self-upgrade. | Tmpfs caps do not bound engine-volume growth. The volume does not isolate builds or attest the integrity of writable binaries. |
+
+Docker documents its [default shared-memory size](https://docs.docker.com/engine/containers/run/).
+The three explicit, executable tmpfs mounts can consume up to 4.5 GiB
+of RAM-backed storage in total, before Docker's separate shared-memory
+mount. The sandbox has no container memory limit. Record that exposure
+in `config/install-resource-budgets.json` when implementing phase 1.
+Check effective Docker Desktop and Windows WSL 2 memory ceilings with a
+build workload. Mount capacities are not an aggregate memory budget.
+
+Restart and recreation both discard login and session state stored
+only in the tmpfs homes. The node user's pnpm cache is lost unless it
+was seeded from the image. A connected boot that re-fetches pnpm does
+not prove offline boot. Prove the offline start with the shipped node-home
+seed, or seed the pinned pnpm cache before shipping.
 
 The held source has no checked-in AppArmor or SELinux profile. A host
-default is not a substitute, and phase 1 does not claim egress enforcement.
-The [held profile's verification record](https://github.com/OpenDigitalProductFactory/opendigitalproductfactory/blob/d29353ea8f360510f62c4e1e9cc5d0da5178be6e/config/sandbox/README.md)
-describes historical container checks. Those checks are not acceptance for
-a rebased or installed release. Verify the actual managed service on a
-fresh install and on the canonical self-upgrade path before release.
+default is not a substitute. The [held profile's verification record](https://github.com/OpenDigitalProductFactory/opendigitalproductfactory/blob/d29353ea8f360510f62c4e1e9cc5d0da5178be6e/config/sandbox/README.md)
+describes historical container checks, not acceptance of the rebased
+or installed release.
+
+#### AC-1 phase 1 receiving checks
+
+Run all four checks on the managed sandbox twice, first after a fresh
+install and then after a canonical `request_self_upgrade` from the prior
+release. Record the exact release and observed settings for each path.
+
+1. Verify the installed release manifest includes `config/sandbox/seccomp.json`
+   beside Compose and that the running sandbox loaded that profile. Read back
+   `cap_drop: [ALL]` and exactly the six named additions, no-new-privileges,
+   the read-only root, and the effective ceiling for every tmpfs in the table,
+   including `/dev/shm`. A different effective limit is not a pass.
+   Invoke Compose from a different working directory with the install root
+   as `--project-directory`. Check the running container's
+   `HostConfig.SecurityOpt` and record the lowest Compose version verified
+   on the supported receivers.
+2. Verify that an attempted write to the image root outside writable mounts is
+   refused because the filesystem is read-only.
+3. Verify each listed tmpfs refuses a write over its ceiling in a bounded,
+   isolated receiving test. Clean up test data between checks.
+4. Run an ordinary build to completion and check engine readiness. On the
+   upgrade path, verify a provisioned engine on `sandbox_engines` survives
+   and the baked engine wins over a stale copy of the same engine on the volume.
+
+Also verify the failure boundary in an isolated receiving installation.
+With a missing or invalid sandbox profile, starting the portal alone
+(`docker compose up portal`) must still work and pass its health check.
+Sandbox startup must fail without silently losing containment. During
+self-upgrade, `scripts/promote.sh` step 7b runs after the new portal and
+release identity are committed. A failed sandbox refresh is reported as
+degraded. It does not revert the new Compose file or profile. Build Studio
+can be down while the portal stays up. The operator re-promotes the
+prior verified tag to roll back. Prove that path in the receiving
+environment and read back the restored revision, sandbox and build.
+
+The Build Studio sandbox image owner maintains the vendored `seccomp.json`.
+Refresh it from a pinned upstream Moby profile, retain the documented
+restrictions, and smoke-test boot and the supported toolchain under it.
+Exercise the expected fallback for newer syscalls: an `EPERM` refusal
+must not break software that expects `ENOSYS` for an unavailable syscall.
 
 **AC-1 phase 2 (BI-7A5E8E04).** Keep the phase 1 capability,
 no-new-privileges, seccomp, and read-only-root controls. Load and verify
@@ -227,10 +291,14 @@ a checked-in AppArmor or SELinux policy on the supported target. Narrow
 workload-writable storage to the workspace volume and size-capped,
 per-build scratch. Replace or constrain the phase 1 home and engine
 writable paths so they are no longer extra workload-writable surfaces,
-without breaking image boot or engine provisioning. Host defaults,
+without breaking image boot or engine provisioning. In particular, the
+writable `sandbox_engines` volume is a persistence channel until phase 2
+closes it. Host defaults,
 unsupported LSM hosts, and container restart alone cannot establish
 this acceptance. Coordinate compatibility with AC-2 (BI-685E77B6)
 without shifting egress enforcement into AC-1.
+
+**AC-2 egress (BI-685E77B6).** This is separate from AC-1.
 
 - Egress: put the sandbox on an internal network whose only way out is a
   forward proxy with a hostname allowlist. A proxy is the portable equivalent
@@ -243,7 +311,8 @@ without shifting egress enforcement into AC-1.
 
 Convergence: this changes a compose service, so its PR carries a
 `Convergence-Impact-Decision:` trailer. Existing installs converge when
-`request_self_upgrade` recreates the `managed`-class sandbox.
+`request_self_upgrade` successfully recreates the `managed`-class sandbox.
+A portal-only success is not sandbox convergence.
 
 ### Phase 3 — grader integrity (OBJ-3)
 
@@ -319,7 +388,7 @@ Each phase ships independently. The phases as designed (filed items are in
 | 1 | Remove world-readable provider credential from shared sandbox `/tmp` | break-fix | AC-5 |
 | 1 | Per-build `TMPDIR`; exec-layer output cap | medium | AC-3 |
 | 1b | Design: slot container threaded through build-branch, sandbox MCP tools and gauntlet | large | AC-4 |
-| 2 | BI-709F018E: held sandbox profile (AC-1 phase 1) | large | AC-1-P1, AC-3 scratch caps |
+| 2 | BI-709F018E: held sandbox profile (AC-1 phase 1) | large | AC-1-P1. AC-3 part: container-level tmpfs caps only, per-build scratch not delivered |
 | 2 | BI-7A5E8E04: checked-in LSM profile and narrower writable storage (AC-1 phase 2) | large | Full AC-1 |
 | 2 | BI-685E77B6: egress allowlist proxy, preview relay and network changes | large | AC-2 |
 | 3 | Grader integrity: run guards and test harness from the base commit; flag grader-touching diffs | large | AC-6, AC-7 |
@@ -339,7 +408,7 @@ the live backlog).
 | BI-BD13E7BA | Merged #6671, observe-only until `DPF_SANDBOX_LEASE_RECLAIM_ENABLED=1` | AC-8 |
 | BI-08B48B7D | Merged #6672 (base-commit guards, flagging) | AC-6, AC-7 part |
 | BI-4BD69AF1 | Open: base-commit test config, guards importing `packages/`, blocking review gate | AC-6, AC-7 |
-| BI-709F018E | Held on `feat/sandbox-containment-profile`, not a PR | AC-1-P1, AC-3 scratch caps |
+| BI-709F018E | Held on `feat/sandbox-containment-profile`, not a PR | AC-1-P1. AC-3 part: container-level tmpfs caps only, per-build scratch not delivered |
 | BI-7A5E8E04 | Follow-up filed 2026-12-02, after phase 1 (DI-C05E2F7326F1) | Full AC-1 |
 | BI-685E77B6 | Open: egress proxy, preview relay, network changes | AC-2 |
 | BI-06296ADA | Open: own design | AC-4 |
