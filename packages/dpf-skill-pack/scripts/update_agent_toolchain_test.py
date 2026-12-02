@@ -1000,6 +1000,69 @@ class ClaudeCopyOnlyTest(unittest.TestCase):
                 "--skill-pack-path", str(pack), "--report-json", str(report)]
         return home, shared, version, digest, report, args
 
+    def test_interrupted_shared_promotion_is_previewable_and_recoverable(self) -> None:
+        from installed_copy_freshness import delivered_digest
+
+        class Interrupted(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home, shared, _version, digest, report, args = self._signed_copy_fixture(Path(tmp))
+            connector = shared / "claude.mcp.json"
+            connector.write_bytes(b'{"fixture":"keep this descriptor"}\n')
+            pin = home / ".dpf/trusted-installations.json"
+            before_pin = pin.read_bytes()
+            replace = os.replace
+
+            def interrupt_promotion(source, destination):
+                if Path(source).name == "next" and Path(destination) == shared:
+                    self.assertFalse(shared.exists())
+                    raise Interrupted()
+                return replace(source, destination)
+
+            with patch.object(updater, "home_dir", return_value=home), patch.object(updater, "resolve_claude_binary") as native:
+                with patch("os.replace", side_effect=interrupt_promotion), self.assertRaises(Interrupted):
+                    updater._main(args)
+                self.assertFalse(shared.exists())
+                before_preview = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                self.assertEqual(updater._main(args + ["--dry-run"]), 0)
+                self.assertTrue(json.loads(report.read_text())["recoveryPending"])
+                self.assertFalse(shared.exists())
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before_preview)
+                self.assertEqual(updater._main(args), 0)
+                self.assertEqual(delivered_digest(shared), digest)
+                self.assertEqual(connector.read_bytes(), b'{"fixture":"keep this descriptor"}\n')
+                self.assertEqual(pin.read_bytes(), before_pin)
+                self.assertFalse(json.loads(report.read_text())["recoveryPending"])
+                native.assert_not_called()
+
+    def test_edited_recovery_plan_cannot_add_an_unobserved_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, shared, _version, _digest, report, args = self._signed_copy_fixture(root)
+            registered, unrelated = root / "registered", root / "unrelated"
+            registered.mkdir()
+            unrelated.mkdir()
+            updater.write_json(updater.claude_installed_plugins_path(home), {"plugins": {updater.CLAUDE_PLUGIN_ID: [
+                {"scope": "project", "projectPath": str(registered), "installPath": str(shared), "version": "0.2.22"},
+            ]}})
+            journal = home / ".dpf/toolchain-agent/claude-copy-recovery.json"
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary", return_value="/fake/claude"
+            ), patch.object(updater, "claude_marketplace_mismatch", return_value=None), patch.object(
+                updater, "_refresh_existing_claude_copy", return_value="synthetic interrupted refresh"
+            ) as native:
+                self.assertEqual(updater._main(args), 1)
+                data = json.loads(journal.read_text())
+                data["targets"].append({"scope": "project", "projectPath": str(unrelated)})
+                updater.write_json(journal, data)
+                native.reset_mock()
+                before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                self.assertEqual(updater._main(args), 3)
+                self.assertEqual(json.loads(report.read_text())["refusal"]["code"], "copy_recovery_refused")
+                native.assert_not_called()
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
+
     def test_failed_project_refresh_is_visible_and_resumes_the_missing_registration(self) -> None:
         import shutil
         from installed_copy_freshness import delivered_digest
