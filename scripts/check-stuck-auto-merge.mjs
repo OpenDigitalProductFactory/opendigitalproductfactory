@@ -162,7 +162,10 @@ function gh(args) {
 }
 
 export function runCancellationAlarm({ payload, repo, api, pages, readQueue, post, log = console.log, dryRun = false }) {
-  const findings = findCancelledRequiredChecks({ payload, repo, api, pages, readQueue });
+  const skip = (number, runId, reason) => log(
+    `[stuck-auto-merge] PR ${number === null ? "unknown" : "#" + number} run ${runId}: skipped — ${reason}`,
+  );
+  const findings = findCancelledRequiredChecks({ payload, repo, api, pages, readQueue, skip });
   for (const { number, headSha, queueSha, runId, evidence, isCurrent } of findings) {
     const jobs = evidence.map(({ id, name, reason }) => {
       const label = name.replace(/[\r\n`]/g, " ");
@@ -174,7 +177,11 @@ export function runCancellationAlarm({ payload, repo, api, pages, readQueue, pos
       continue;
     }
     const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`).flat();
-    if (!shouldComment(comments, headSha) || !isCurrent()) continue;
+    if (!shouldComment(comments, headSha)) {
+      skip(number, runId, "this head already has an alarm comment");
+      continue;
+    }
+    if (!isCurrent()) continue;
     post(number, [
       markerFor(headSha),
       `**Required CI was interrupted for PR #${number} at \`${headSha}\`.**`,

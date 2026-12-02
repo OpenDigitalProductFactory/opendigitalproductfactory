@@ -38,6 +38,13 @@ describe("interpretBuildResult", () => {
     expect(d.action).toBe("fail");
   });
 
+  test.each([{ signal: "SIGINT" as const, code: 130 }, { signal: "SIGTERM" as const, code: 143 }])(
+    "wrapper $signal exits $code without retry even when a child retry remains", ({ signal, code }) => {
+      const decision = interpretBuildResult({ status: null, signal, interrupted: signal }, { attempt: 0, maxRetries: 1 });
+      expect(decision).toEqual({ action: "fail", code });
+    },
+  );
+
   test("spawn error -> fail with code 1", () => {
     const d = interpretBuildResult({ error: new Error("boom") }, { attempt: 0, maxRetries: 1 });
     expect(d.action).toBe("fail");

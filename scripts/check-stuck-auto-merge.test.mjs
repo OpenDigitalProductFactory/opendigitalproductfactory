@@ -156,13 +156,14 @@ describe("completion-event fast path", () => {
   const lost = [{ path: ".github", annotation_level: "failure", message: "The hosted runner lost communication with the server." }];
 
   async function observe({
-    event = run, currentRun = event, latestRun = currentRun, currentPr = pr,
+    event = run, currentRun = event, latestRun = currentRun, currentPr = pr, prAtComment = currentPr,
     jobs = [cancelled, ux], annotations = { 102: lost }, comments = [], dryRun = false,
     queueEntry = { headRefOid: head, mergeQueueEntry: null },
   } = {}) {
     const writes = [];
+    let commentsRead = false;
     const api = (endpoint) => {
-      if (endpoint === `repos/${repo}/pulls/7334`) return currentPr;
+      if (endpoint === `repos/${repo}/pulls/7334`) return commentsRead ? prAtComment : currentPr;
       if (endpoint === `repos/${repo}/actions/runs/42`) return currentRun;
       if (endpoint.startsWith(`repos/${repo}/actions/workflows/12/runs?`)) return { workflow_runs: [latestRun] };
       throw Error(`Unexpected read ${endpoint}`);
@@ -171,7 +172,10 @@ describe("completion-event fast path", () => {
       if (endpoint.startsWith(`repos/${repo}/actions/runs/42/attempts/1/jobs?`)) return [{ jobs }];
       if (endpoint.includes("/annotations?")) return [annotations[Number(endpoint.match(/check-runs\/(\d+)/)[1])] ?? []];
       if (endpoint.endsWith("/pulls?per_page=100")) return [[{ number: 7334 }]];
-      if (endpoint.includes("/issues/7334/comments?")) return [comments];
+      if (endpoint.includes("/issues/7334/comments?")) {
+        commentsRead = true;
+        return [comments];
+      }
       throw Error(`Unexpected paginated read ${endpoint}`);
     };
     const log = [];
@@ -191,14 +195,38 @@ describe("completion-event fast path", () => {
 
   it("still flags runner loss and does not mistake an ordinary job failure for it", async () => {
     assert.equal((await observe({ jobs: [ux] })).writes.length, 1);
-    assert.deepEqual((await observe({ jobs: [ux], annotations: { 102: [{ message: "Build failed with exit code 1" }] } })).writes, []);
+    assert.deepEqual((await observe({ jobs: [ux], annotations: { 102: [{ path: ".github", annotation_level: "failure", message: "Process completed with exit code 1." }] } })).writes, []);
   });
 
-  it("does not post for a stale head, disarmed PR, already-rerunning run, or superseding run", async () => {
-    assert.deepEqual((await observe({ currentPr: { ...pr, head: { ...pr.head, sha: synthetic } } })).writes, []);
-    assert.deepEqual((await observe({ currentPr: { ...pr, auto_merge: null } })).writes, []);
-    assert.deepEqual((await observe({ currentRun: { ...run, run_attempt: 2 } })).writes, []);
-    assert.deepEqual((await observe({ latestRun: { ...run, id: 43 } })).writes, []);
+  it("names the run and reason for each stale, disarmed, or superseded skip", async () => {
+    for (const [options, reason] of [
+      [{ currentPr: { ...pr, head: { ...pr.head, sha: synthetic } } }, "stale PR head"],
+      [{ currentPr: { ...pr, auto_merge: null } }, "auto-merge is disarmed"],
+      [{ currentRun: { ...run, run_attempt: 2 } }, "run attempt is no longer current"],
+      [{ latestRun: { ...run, id: 43 } }, "superseded by a newer workflow run"],
+    ]) {
+      const { writes, log } = await observe(options);
+      assert.deepEqual(writes, []);
+      assert.equal(log.length, 1);
+      assert.match(log[0], /PR #7334.*run 42.*skipped/);
+      assert.ok(log[0].includes(reason), log[0]);
+    }
+  });
+
+  it("names the hosted timeout when GitHub records it on a cancelled job", async () => {
+    const { writes } = await observe({ jobs: [cancelled], annotations: { 101: [{
+      path: ".github", annotation_level: "failure", message: "The job has exceeded the maximum execution time of 45m0s",
+    }] } });
+    assert.equal(writes.length, 1);
+    assert.match(writes[0].body, /exceeded the maximum execution time of 45m0s/);
+    assert.doesNotMatch(writes[0].body, /cause not reported/);
+  });
+
+  it("rechecks the PR head after reading comments and logs a concurrent push", async () => {
+    const { writes, log } = await observe({ prAtComment: { ...pr, head: { ...pr.head, sha: synthetic } } });
+    assert.deepEqual(writes, []);
+    assert.equal(log.length, 1);
+    assert.match(log[0], /PR #7334.*run 42.*skipped.*stale PR head/);
   });
 
   it("binds a queue run using the active entry, not the ref suffix or the synthetic SHA as the PR head", async () => {
@@ -210,7 +238,16 @@ describe("completion-event fast path", () => {
     assert.equal(writes.length, 1);
     assert.ok(writes[0].body.includes(markerFor(head)));
     assert.ok(writes[0].body.includes(synthetic));
-    assert.deepEqual((await observe({ event, currentPr: queuedPr })).writes, []); // ejected before delivery
+    const ejected = await observe({ event, currentPr: queuedPr });
+    assert.deepEqual(ejected.writes, []);
+    assert.equal(ejected.log.length, 1);
+    assert.match(ejected.log[0], /PR #7334.*run 42.*skipped.*no current merge-queue entry.*BI-6401919E/);
+    const mismatch = await observe({ event, currentPr: queuedPr,
+      queueEntry: { headRefOid: head, mergeQueueEntry: { headCommit: { oid: queueBase } } },
+    });
+    assert.deepEqual(mismatch.writes, []);
+    assert.equal(mismatch.log.length, 1);
+    assert.match(mismatch.log[0], /PR #7334.*run 42.*skipped.*queue entry tests a different merge-group SHA/);
     assert.deepEqual((await observe({ event, currentPr: { ...queuedPr, head: { ...pr.head, sha: synthetic } }, queueEntry })).writes, []);
     assert.equal((await observe({ currentPr: queuedPr, queueEntry })).writes.length, 1); // PR event while queued
   });

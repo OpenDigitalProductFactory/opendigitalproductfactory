@@ -29,11 +29,16 @@ const maxSignalRetries =
  * Decide what to do with a build child result. Pure and exported so the
  * retry/attribution policy is unit-testable without running a real build.
  *
- * @param {{error?: Error, status?: number|null, signal?: string|null}} result
+ * @param {{error?: Error, status?: number|null, signal?: string|null, interrupted?: "SIGINT"|"SIGTERM"}} result
  * @param {{attempt: number, maxRetries: number}} ctx  attempt is 0-based.
  * @returns {{action: "ok"|"retry"|"fail", code: number, signal?: string, reason?: string}}
  */
 export function interpretBuildResult(result, { attempt, maxRetries }) {
+  // A signal delivered to the wrapper is cancellation, even if the forwarded
+  // signal killed the child. Only child-only signal deaths can retry.
+  if (result.interrupted) {
+    return { action: "fail", code: result.interrupted === "SIGINT" ? 130 : 143 };
+  }
   if (result.error) {
     return { action: "fail", code: 1, reason: `spawn error: ${result.error.message}` };
   }
@@ -116,9 +121,6 @@ function runOnce(attempt) {
 async function main() {
   for (let attempt = 0; ; attempt += 1) {
     const result = await runOnce(attempt);
-    // A signal delivered to the wrapper is a cancellation, not a reason to
-    // launch another child. Child-only signal deaths still use the old policy.
-    if (result.interrupted) return result.interrupted === "SIGINT" ? 130 : 143;
     const decision = interpretBuildResult(result, {
       attempt,
       maxRetries: maxSignalRetries,
