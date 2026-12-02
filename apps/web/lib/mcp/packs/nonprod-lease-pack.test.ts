@@ -30,6 +30,7 @@ vi.mock("@/lib/install/instance-stance", () => ({
   prismaInstanceStanceStore: () => ({}),
 }));
 
+import { measuredLocalCiHostPressure } from "@/lib/nonprod/local-ci-host-pressure.test-fixtures";
 import { nonprodLeasePack } from "./nonprod-lease-pack";
 import { isToolAllowedByGrants } from "@/lib/tak/agent-grants";
 import { deriveGateKey } from "@/lib/gates/gate-run-identity";
@@ -128,7 +129,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       status: "admitted", lease: { leaseId: "NPEL-NEW", taskRunId: null }, slotKey: "slot-0", waitAgeMs: 0,
     });
     await nonprodLeasePack.handlers.claim_nonprod_environment_lease({
-      environmentKey: "local-integration-ci", ownerProvider: "codex", ownerSessionId: "session-1",
+      environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(), ownerProvider: "codex", ownerSessionId: "session-1",
       purpose: "test", url: "http://localhost:3010", ports: [3010], slotManifestVersion: 1,
       expiresAt: new Date(Date.now() + 60_000).toISOString(), authenticatedUserId: "foreign-user",
     }, "authenticated-user");
@@ -213,7 +214,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
     });
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease(
       {
-        environmentKey: "local-integration-ci",
+        environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(),
         ownerProvider: "codex",
         ownerSessionId: "s1",
         claimKey: "local-ci:s1:abc",
@@ -255,7 +256,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
     });
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease(
       {
-        environmentKey: "local-integration-ci",
+        environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(),
         ownerProvider: "codex",
         ownerSessionId: "s1",
         claimKey: "local-ci:s1:abc",
@@ -322,7 +323,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       status: "admitted", lease: { leaseId: "NPEL-A1" }, slotKey: "slot-0", waitAgeMs: 0, poolPolicy: {},
     });
     const base = {
-      environmentKey: "local-integration-ci", ownerProvider: "claude", ownerSessionId: "s1",
+      environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(), ownerProvider: "claude", ownerSessionId: "s1",
       claimKey: "local-ci:s1:abc", purpose: "Pre-PR local-CI gate for fix/x @ abc",
       url: "http://localhost:3010", ports: [3010],
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -350,7 +351,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       poolPolicy: {},
     });
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease({
-      environmentKey: "local-integration-ci", ownerProvider: "codex", ownerSessionId: "s1",
+      environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(), ownerProvider: "codex", ownerSessionId: "s1",
       claimKey: "local-ci:s1:abc", purpose: "test", url: "http://localhost:3010", ports: [3010],
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     }, "u1");
@@ -370,7 +371,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
     });
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease(
       {
-        environmentKey: "local-integration-ci",
+        environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(),
         ownerProvider: "codex",
         ownerSessionId: "s1",
         claimKey: "local-ci:s1:abc",
@@ -411,7 +412,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
     });
 
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease({
-      environmentKey: "local-integration-ci",
+      environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(),
       ownerProvider: "codex",
       ownerSessionId: "subscriber",
       claimKey: "caller-must-not-control-this",
@@ -452,7 +453,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
     });
 
     const res = await nonprodLeasePack.handlers.claim_nonprod_environment_lease({
-      environmentKey: "local-integration-ci",
+      environmentKey: "local-integration-ci", hostPressure: measuredLocalCiHostPressure(),
       ownerProvider: "codex",
       ownerSessionId: "later-caller",
       gateIdentity,
@@ -480,16 +481,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       waitAgeMs: 50,
       poolPolicy: { effectiveCapacity: 2 },
     });
-    const hostPressure = {
-      observedAt: "2026-07-30T05:00:00.000Z",
-      availableMemoryBytes: 12_000_000_000,
-      sustainedCpuPercent: 20,
-      diskFreeBytes: 100_000_000_000,
-      dockerHealthy: true,
-      convergenceActive: false,
-      fencesHealthy: true,
-      evidenceIsolationHealthy: true,
-    };
+    const hostPressure = measuredLocalCiHostPressure();
 
     await nonprodLeasePack.handlers.claim_nonprod_environment_lease({
       environmentKey: "local-integration-ci",

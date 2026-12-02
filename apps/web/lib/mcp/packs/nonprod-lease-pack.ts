@@ -15,6 +15,7 @@ import { isNonprodEnvironmentKey } from "@/lib/nonprod/environment-lease-lock";
 
 import type { ToolResult } from "@/lib/mcp-tool-types";
 import type { LocalCiHostPressure } from "@/lib/nonprod/local-ci-pool-policy";
+import { localCiClaimSampleIssue } from "@/lib/nonprod/local-ci-claim-evidence";
 import type { HostResourceLeaseEvidence } from "@/lib/nonprod/environment-lease-pool-policy";
 import { isHeavyResourceClass } from "@/lib/nonprod/host-resource-policy";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
@@ -195,7 +196,7 @@ async function claimNonprodEnvironmentLeaseHandler(
     };
   }
   const hostPressure = objectValue(params["hostPressure"]);
-  if (params["hostPressure"] !== undefined && !hostPressure) {
+  if (environmentKey !== "local-integration-ci" && params["hostPressure"] !== undefined && !hostPressure) {
     return {
       success: false,
       error: "invalid_host_pressure",
@@ -343,6 +344,20 @@ async function claimNonprodEnvironmentLeaseHandler(
         message: getErrorMessage(error),
       };
     }
+  }
+
+  if (environmentKey === "local-integration-ci") {
+    const sampleIssue = localCiClaimSampleIssue(params["hostPressure"], new Date());
+    if (sampleIssue) return {
+      success: false,
+      disposition: "refused",
+      error: "local_ci_host_sample_required",
+      message: `The physical-host sample is ${sampleIssue}. No lease was created or changed. `
+        + "Use pnpm run pregate for code gates or the governed lease wrapper for your workflow. "
+        + "The wrapper collects fresh hostPressure with sampleLocalCiHostPressure on the requesting host. "
+        + "Do not retry this request unchanged.",
+      data: { admission: { status: "refused", reason: "local-ci-host-sample-required", sampleIssue }, retryable: false },
+    };
   }
 
   const result = await claimNonprodEnvironmentLease({

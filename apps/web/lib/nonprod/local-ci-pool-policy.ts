@@ -499,18 +499,22 @@ function unavailable(input: {
   };
 }
 
+export function localCiHostObservationTimeIssue(
+  value: unknown,
+  now: Date,
+): "host-observation-unmeasurable" | "host-observation-stale" | null {
+  const observedAt = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(observedAt)) return "host-observation-unmeasurable";
+  return Math.abs(now.getTime() - observedAt) > 2 * 60_000 ? "host-observation-stale" : null;
+}
+
 function hostRollbackReason(
   host: LocalCiHostPressure,
   config: LocalCiPoolConfig,
   now: Date,
 ): string | null {
-  const observedAt = typeof host.observedAt === "string"
-    ? Date.parse(host.observedAt)
-    : Number.NaN;
-  if (!Number.isFinite(observedAt)) return "host-observation-unmeasurable";
-  if (Math.abs(now.getTime() - observedAt) > 2 * 60_000) {
-    return "host-observation-stale";
-  }
+  const timeIssue = localCiHostObservationTimeIssue(host.observedAt, now);
+  if (timeIssue) return timeIssue;
   // Name the probe that failed rather than the first number it left missing:
   // a builder memory read that timed out used to report "host-cpu-unmeasurable".
   if (host.probeFailures && host.probeFailures.length > 0) {
