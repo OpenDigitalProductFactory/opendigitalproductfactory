@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
 import { err, ok, type ActionResult } from "@/lib/shared/action-result";
-import { CLEAR_DEFERRAL_PROJECTION } from "./deferral-contract";
+import { CLEAR_DEFERRAL_PROJECTION as clearDeferralProjection } from "./deferral-contract";
 import { isOwnedPreventionTarget, isTrackedDefect, readPreventionReference } from "./defect-prevention";
 import { peerOwnedStatusRefusal } from "./peer-owned-item";
 
@@ -95,7 +95,7 @@ export async function reopenDefectOnRecurrence(input: {
     for (const entry of [item, ...(target && REOPEN.has(target.status) ? [target] : [])]) {
       const changed = await tx.backlogItem.updateMany({
         where: { id: entry.id, status: entry.status, completedAt: entry.completedAt },
-        data: { status: "open", completedAt: null, resolution: null, claimStatus: "released", ...CLEAR_DEFERRAL_PROJECTION },
+        data: { status: "open", completedAt: null, resolution: null, claimStatus: "released", ...clearDeferralProjection },
       });
       if (changed.count !== 1) throw new Error("A defect or its prevention changed while recording recurrence.");
       await tx.backlogItemActivity.create({ data: {
