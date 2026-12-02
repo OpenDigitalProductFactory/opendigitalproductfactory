@@ -113,7 +113,7 @@ const definitions: RegisteredToolDefinition[] = [
   },
   {
     name: "get_workroom",
-    description: "Fetch one Workroom with its recent activity timeline. Pass afterSequence to read the room's ordered log from a position you already hold: every later activity exactly once, in order (the room's activitySequence is the latest). Use activityMode:bounded for finite metadata pages or exact selected-value detail. Use continuationMode:bounded separately for one current assignment under fresh content admission; its facts grant no execution or replay authority. Metadata defers payload evidence; it is not a complete receipt. Read-only.",
+    description: "Fetch one Workroom with its recent activity timeline. An admitted reader receives the current personWait when the exact room owns the recorded hold. Pass afterSequence to read the room's ordered log from a position you already hold: every later activity exactly once, in order (the room's activitySequence is the latest). Use activityMode:bounded for finite metadata pages or exact selected-value detail. Use continuationMode:bounded separately for one current assignment under fresh content admission; its facts grant no execution or replay authority. Metadata defers payload evidence; it is not a complete receipt. Read-only.",
     inputSchema: {
       type: "object",
       properties: {

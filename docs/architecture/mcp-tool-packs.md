@@ -76,6 +76,29 @@ A definition also declares its reach. `sideEffect` plus `consequence` (`outward`
 
 A tool definition may also co-locate an optional declarative `approvalPresentation` descriptor (`lib/tool-approval-presentation.ts`, BI-CF03AA73) naming its plain-language owner question, concrete `what` and `impact` lines, optional `whyDefault` and `declineDoes` copy, reversibility posture, strict `allowedParams` allowlist, and human-readable `paramLabels`. The approval card reads that descriptor only when the captured arguments match `allowedParams` (and `allowEmptyParams` when `{}`) and the declared posture never weakens `consequence`; unexpected arguments or unregistered tools fail closed to the unverified hold presentation with all material facts surfaced. Presentation never alters authorization or execution binding. A descriptor may also name a `quote` parameter shown in full as the proposition, `limit`/`limitWhen` scope lines, `materialParams` shown as exact terms, and an optional caller `approvalBrief` input that is explanation only, shown after the control (BI-713DF34D). When the terms depend on the call's actual target, the definition adds `resolveApprovalPresentation(params)`, read server-side when the inbox card is built; `record_owner_ruling` uses it so a business review and a Build Studio review state their real scope. A null result or a failure shows no presentation, never the static one. An unusable `approvalBrief` is refused at the admission boundary every transport shares in `governedExecuteTool`, before capability, authority or any approval request.
 
+### Named Workroom waits
+
+BI-C264BEE5 uses the existing work-case actions and approval flow to record who
+a Workroom is waiting for. On the exact `/workspace/cases/work-capsule:<WC-id>`
+screen, propose `needs-input` or `needs-auth` with one active User or Agent
+ID and an optional timezone-qualified `dueAt`. `needs-auth` also needs a
+DecisionInteraction bound to that room or its task. Approval does not itself
+change the hold. Dispatch the approved envelope from the same room and thread.
+`resume` takes no arguments and restores the fields recorded before the hold.
+
+Dispatch checks the current room policy and locks the canonical WorkItem
+before updating it and appending its lifecycle receipt in one transaction.
+An active sibling cannot replace or clear another room's hold. A cleared or
+changed assignment is never derived from a stale receipt. Untyped historical
+waits are refused. A hold or restore that would grant access through legacy
+assignment rules is also refused until the case-admission follow-up BI-FE6B6B2E
+separates assignment from authority.
+
+An admitted reader can use `get_workroom` to read the exact room's active
+`capsule.personWait`, including its assignee, due date and receipt ID. A
+sibling's hold is not returned as this room's hold. No new tool, grant or
+storage model is introduced. The carrier decision is DI-6E9268302E8E.
+
 ### Per-call effects under existing policy
 
 `consequenceForCall` may narrow a declared consequence when the exact call proves

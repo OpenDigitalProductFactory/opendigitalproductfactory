@@ -2252,6 +2252,7 @@
       "anchors": [
         "scoped-mcp-tool-packs",
         "the-shape",
+        "named-workroom-waits",
         "per-call-effects-under-existing-policy",
         "read-packs-for-standing-stages",
         "migration-discipline-parity-first",
