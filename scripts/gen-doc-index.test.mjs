@@ -92,3 +92,24 @@ for (const mutation of ["deleted", "renamed", "heading changed"]) {
     assert.equal(check(root).status, 0);
   });
 }
+
+test("a hand edit to the generated index fails strict and merge-queue freshness", t => {
+  const root = fixture(t);
+  const clean = generate(root);
+  const edited = JSON.parse(clean);
+  const firstPage = Object.values(edited.pages)[0];
+  firstPage.title = "Manually changed title";
+  writeFileSync(join(root, indexPath), JSON.stringify(edited, null, 2) + "\n");
+  assert.notEqual(readFileSync(join(root, indexPath), "utf8"), clean);
+
+  const result = check(root);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /is stale/);
+  for (const mergeQueue of [false, true]) {
+    const [classification] = evaluateCheckAll([entry], () => result.status === 0, { mergeQueue });
+    assert.equal(classification.ok, false);
+    assert.equal(classification.tolerated, false);
+  }
+  assert.equal(generate(root), clean);
+  assert.equal(check(root).status, 0);
+});
