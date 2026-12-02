@@ -236,19 +236,29 @@ with the distinct scope `close-allowlisted-items`. It stores a nonempty set of
 exact canonical backlog IDs (`allowedItemIds`) and the authorizing decision ID
 (`authorizingDecisionId`). Neither field is editable on a grant. Replacing the
 set requires a new grant, and revocation preserves both fields for readback.
-An absent or invalid field disables bounded closing. A reader that does not
-recognize the bounded scope must refuse it, never treat it as
+At write time an empty set, duplicate IDs, a blank or unknown decision ID, or
+a set that differs from the decision's set is refused without replacing the
+record. A malformed persisted bounded grant cannot run. Older readers must
+also refuse the unrecognized scope. No such grant falls back to
 `close-when-gate-allows`.
 
-The governed grant path verifies that the cited decision authorizes this action
-and exact set for the current installation and actor. A caller-supplied ID or
-the text of a ruling does not itself grant authority (BI-27701D0B). Required
-operator and coworker authority, revocation checks, the per-run limit, and the
-transactional completion gate in §3.6 still apply. The sweep refuses a
-gate-allowed candidate outside the set before spending a closure attempt. The
-close adapter also refuses an out-of-scope ID before calling the governed
-transition, and cites the authorizing decision separately from the item's
-completion decision when it does call the transition.
+The governed grant path reads the decision from its owning store and verifies
+the approved action's exact set for the current installation and actor. Set
+equality is independent of order. A subset, superset or differently named
+item does not match. A caller-supplied ID or the text of a ruling is not
+authority (BI-27701D0B).
+
+The sweep refuses a gate-allowed candidate outside the set before spending a
+closure attempt. Immediately before each governed transition, the close path
+re-reads the persisted grant or checks its exact version at the write
+boundary. A run-start snapshot is not sufficient. A revocation stops further
+closures, and a replacement cannot let the run close any ID that the current
+grant no longer allows. An unavailable or unprovable grant stops the transition.
+The adapter cites the authorizing decision separately from the item's
+completion decision. Existing operator and coworker authority and the
+transactional completion gate still apply. Each run keeps its own per-run
+counter, including overlapping runs. Refreshing a grant does not reset that
+counter or add authority to the running sweep.
 
 The existing capability-gated Admin readback shows the persisted exact set and
 decision ID, including on a revoked grant. A scope failure leaves the candidate

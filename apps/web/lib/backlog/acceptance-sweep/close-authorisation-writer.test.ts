@@ -85,6 +85,26 @@ describe("writeCloseAuthorisation", () => {
     expect(rows.has(CLOSE_AUTHORISATION_CONFIG_KEY)).toBe(false);
   });
 
+  it.each([
+    ["empty item set", [], "DI-A00000000001"],
+    ["duplicate item IDs", ["BI-A0000001", "BI-A0000001"], "DI-A00000000001"],
+    ["blank decision ID", ["BI-A0000001"], "  "],
+  ] as const)("refuses a bounded grant with %s without writing a legacy grant", async (_reason, ids, authorizingDecisionId) => {
+    const { rows, db } = store();
+    const grant = {
+      action: "grant" as const,
+      scope: "close-allowlisted-items" as const,
+      allowedItemIds: [...ids],
+      authorizingDecisionId,
+      userId: "user-operator",
+      reason: "Apply a bounded grant for this run.",
+      now: GRANT_AT,
+    };
+
+    expect((await writeCloseAuthorisation(db, grant)).ok).toBe(false);
+    expect(rows.has(CLOSE_AUTHORISATION_CONFIG_KEY)).toBe(false);
+  });
+
   it("revokes without erasing who granted it", async () => {
     const { rows, db } = store();
     await writeCloseAuthorisation(db, { action: "grant", userId: "user-operator", reason: "Operator pre-authorised it.", now: GRANT_AT });
