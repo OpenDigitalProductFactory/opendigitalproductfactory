@@ -522,37 +522,55 @@ over `platform-copy-only` and `required-plain-question`):
    Ids, tool names, parameters, provenance, caller, token, options and
    doctrine sit in one `<details>` (**Details**) that is closed on arrival,
    including on a deep link. A deep link renders the linked card first.
-2. **Who writes what.** The platform writes everything at the control: what
-   the answer does, the actual scope, whether it can be undone, and the
-   material terms. For `record_owner_ruling` these come from the registry
-   descriptor: the `quote` parameter (the owner's own answer) is the ask, in
-   full and never cut; `limit` and `limitWhen` state the real scope (this
-   review and every open review asking the same thing, plus publication as
-   standing business policy when `makeStanding` is set); `materialParams`
-   (the chosen option) are shown as exact terms. A caller may also supply
-   `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`, at most 60 words
-   in all, with no raw ids. Its `ask` may head a decision page. Its other
-   three sentences are explanation only: they appear after the control,
-   attributed to the coworker, and never replace a platform line. A brief is
-   refused at admission (the coworker tool authority gate, before any
-   proposal or decision persists) and ignored whole on the card if a stored
-   one is unusable.
+2. **Who writes what.** The platform writes everything at the control: the
+   proposition, what the answer does, the actual scope, whether it can be
+   undone, and the material terms.
+   - For `record_owner_ruling` the `quote` parameter (the owner's own answer)
+     is the proposition, in full and never cut. Its scope comes from the
+     review the call actually targets: the registry's
+     `resolveApprovalPresentation` reads the decision when the card is built.
+     A business review closes every open review asking the same thing, and is
+     published as standing business policy when `makeStanding` is set. A Build
+     Studio review closes that review only. An unknown target shows no
+     presentation rather than the static terms. `materialParams` (the chosen
+     option) are shown as exact terms.
+   - On a decision page the proposition is the recorded question's own first
+     sentence when it is plain (at most 25 words and 200 characters, no raw
+     ids). Otherwise it is the recorded question itself, in full, above the
+     control.
+   - A caller may supply `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`,
+     at most 60 words in all, with no raw ids. All four sentences, the ask
+     included, are explanation only: they appear after the control,
+     attributed to the coworker, and never stand in for a platform line.
+   - The brief is refused at the admission boundary every transport shares
+     (`governedExecuteTool`, before capability, authority or any approval
+     request), again at the coworker authority gate, and in the
+     `record_owner_ruling` and `evaluate_org_business_decision` handlers.
+     Before normalizing, the id check folds look-alike dashes, fullwidth
+     forms, and zero-width and bidi format characters, and it catches ids
+     split by spaces. Terms that cannot apply are refused before a proposal
+     exists: `makeStanding` on a Build Studio review.
 3. **What a caller never writes.** Effect, scope, undo, posture and material
    terms come from the registry, the declared consequence and the exact
    parameters only. This keeps the rule above: no model-written summary
    substitutes for exact consequences.
-4. **Fallback for a decision without a usable brief.** If the question's first
-   sentence is short and plain, it is the ask. Otherwise the page says "Your
-   coworker needs your answer on a business question" and points to Details.
-   It never headlines a wall of ids. Review & adjust uses the same ask, with
-   the recorded wording under **Full question**.
+4. **A question with no plain first sentence.** The page says "Your coworker
+   needs your answer on this question, as recorded:" and shows the recorded
+   question in full above the control, ids included. Truth outranks brevity
+   here: the platform cannot shorten a caller's question without writing a
+   summary of its own. `evaluate_org_business_decision` refuses a brief unless
+   the question opens with a plain sentence, so a caller that writes for the
+   owner gets the short form. Review & adjust leads its cards with the same
+   proposition.
 5. **Answer on the same page.** A WWWD decision waiting for a human answer
    renders the existing capture form on its own record page, with the same
-   server action. The page offers the form only for a row the owner queue
-   itself would show (`isOpenForOwnerRuling`: the owner-ruling queue
-   predicate plus no retraction marker), and the capture action applies the
-   same predicate before it writes, so a retracted, task-bound, foreign or
-   kernel-consult row is refused with nothing recorded.
+   server action. One rule (`isOpenForOwnerRuling`: the owner-ruling queue
+   predicate plus no retraction marker) decides what can be answered or
+   closed. The page and Review & adjust offer only those rows. The capture
+   action refuses any other row before it writes. It also applies the rule to
+   the matching questions one answer closes, both when it forms the cluster
+   and again inside the write, so a withdrawn, task-bound or foreign sibling
+   stays open and is not counted.
 6. **An explicit choice.** No option is preselected, the recommendation
    included. When options are offered, one must be chosen before the record
    button enables, and the button names it ("Record: Do not allow it").
@@ -562,9 +580,14 @@ over `platform-copy-only` and `required-plain-question`):
    policy. This replaces the pre-checked standing toggle of BI-9677364B on
    this form. After recording, the receipt is a polite status region and
    takes focus.
-7. **An arrival budget.** Everything before the answer control, including
-   scored options, is held to 160 words (`ANSWER_ARRIVAL_WORD_BUDGET`). The
-   60-word brief cap keeps a worst case inside it.
+7. **An arrival budget, bounded at input.** Everything before the answer
+   control, scored options included, is held to 160 words
+   (`ANSWER_ARRIVAL_WORD_BUDGET`) for every decision whose question opens with
+   a plain sentence. `evaluate_org_business_decision` bounds what feeds it:
+   at most 4 options of 12 words or fewer, and a plain opening sentence of
+   25 words or fewer whenever a brief is given (`OWNER_ANSWER_LIMITS`).
+   Decisions recorded earlier with longer options, and questions with no
+   plain first sentence, are shown in full and can exceed it.
 
 Labels stay **Authorize** and **Decline** on coworker requests (this spec's
 rule that neither stage is called approval).
@@ -574,16 +597,16 @@ rule that neither stage is called approval).
 | Surface | Words before control | Controls before | Clicks to approved words | Screens |
 | --- | --- | --- | --- | --- |
 | Inbox card, deep link (before → after) | 83 → 80 | 0 → 0 | 1 → 0 | 2 → 1 |
-| Decision page, with brief | 211 → 99 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
-| Decision page, no brief | 211 → 91 | 1 → 3 | n/a | 2 → 1 |
-| Decision page, 60-word brief and three 15-word options | n/a → 150 | 6 | n/a | 1 |
+| Decision page, plain opening question with brief | 211 → 92 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
+| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 158 | 7 | n/a | 1 |
+| Decision page, question with no plain first sentence | 211 → 193 (the recorded question in full) | 3 | n/a | 2 → 1 |
 
-The decision page counts rose after independent review because the platform
-now states effect, scope and undo at the control, and the form sits above
-them. No raw ids appear before the control on either surface. At 390px with
-the app stylesheet (page content only, without the app shell), no fixture
-scrolls sideways and the record button ends at 807px of an 844px viewport in
-the 150-word case. Human comprehension time is unmeasured until an operator
+The decision page counts rose after independent review, because the platform
+now states the proposition, effect, scope and undo at the control. At 390px
+with the app stylesheet (page content only, without the app shell), no fixture
+scrolls sideways. In the 158-word case the record button ends at 841px of an
+844px viewport. With the recorded question in full it starts at 885px, below
+the first viewport. Human comprehension time is unmeasured until an operator
 trial runs.
 
 ### Non-goals

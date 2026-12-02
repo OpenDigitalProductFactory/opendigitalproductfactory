@@ -1,5 +1,5 @@
 import "server-only";
-import { APPROVAL_BRIEF_PARAM, approvalBriefProblem } from "@/lib/tool-approval-presentation";
+import { admittedApprovalBriefProblem } from "@/lib/tool-approval-presentation";
 import { assertReassessmentOwnerSupport } from "@/lib/shared/reassessment-owner-versions";
 
 import { prisma, type Prisma } from "@dpf/db";
@@ -458,13 +458,6 @@ export async function releaseCoworkerAuthorityReservation(
     "@/lib/coworker/authority-approval-envelope"
   );
   await releaseAuthorityApprovalReservation(envelopeId, reservedAt);
-}
-
-/** The reason a supplied approvalBrief cannot be admitted, or null (absent or usable). */
-function admittedApprovalBriefProblem(rawParams: unknown): string | null {
-  if (!rawParams || typeof rawParams !== "object") return null;
-  const brief = (rawParams as Record<string, unknown>)[APPROVAL_BRIEF_PARAM];
-  return brief === undefined || brief === null ? null : approvalBriefProblem(brief);
 }
 
 export async function enforceCoworkerToolAuthority(

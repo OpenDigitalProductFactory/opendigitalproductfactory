@@ -180,6 +180,12 @@ export type ToolDefinition = {
    */
   approvalPresentation?: ToolApprovalPresentation;
   /**
+   * When the card's terms depend on the call's actual target, the presentation
+   * for these exact parameters (BI-713DF34D). Read server-side when the card is
+   * built; null, or a failure, shows no presentation rather than the static one.
+   */
+  resolveApprovalPresentation?: (params: Record<string, unknown>) => Promise<ToolApprovalPresentation | null>;
+  /**
    * Tool captures the coworker's own recommendation or work product as a
    * structured artifact (e.g. save_marketing_review). Persistence-only; no
    * external action. Coworkers running in `advise` mode are still permitted

@@ -1,15 +1,15 @@
 // Answer-first copy for one business decision a person is asked to answer
-// (BI-713DF34D). The person reads one plain sentence, then what answering and
-// not answering do and whether it can be undone, then the answer control.
-// Record ids, evidence, caller and doctrine stay on the record, under Details.
+// (BI-713DF34D). The person reads the question, then what answering and not
+// answering do and whether it can be undone, then the answer control. Record
+// ids, evidence, caller and doctrine stay on the record, under Details.
 //
-// The sentence comes from the caller's plain-words brief when it gave a usable
-// one, marked as the coworker's wording. Otherwise the question's first
-// sentence is used if it is short and free of raw ids, and failing that a
-// generic sentence says the full wording is under Details. What recording
-// does, its scope (matching questions, standing publication) and whether it
-// can be undone are the platform's, stated at the button; the caller's brief
-// is attributed explanation after the form, never a replacement.
+// The headline is always the platform's own question for the record: its
+// first sentence when that is short, plain and free of raw ids, and otherwise
+// the recorded question itself, shown in full above the answer control. A
+// caller's plain-words brief never stands in for it: the brief is attributed
+// explanation after the form. What recording does, its scope (matching
+// questions, standing publication) and whether it can be undone are the
+// platform's, stated at the button.
 
 import {
   containsRawId,
@@ -30,9 +30,9 @@ export const DECISION_ANSWER_COPY = {
   scope: "This question and any open questions asking the same thing.",
   standingScope: "Also every equivalent future question, as published business policy.",
   // The headline and where the rest is.
-  fallbackAsk: "Your coworker needs your answer on a business question.",
+  recordedAsk: "Your coworker needs your answer on this question, as recorded:",
+  recordedLabel: "The question, as recorded:",
   fullQuestionBelow: "The full question is under Details.",
-  inCoworkerWords: "In your coworker's words; the full question is under Details.",
   coworkerSaysLabel: "Your coworker's summary:",
   details: "Details",
   fullQuestion: "Full question",
@@ -57,14 +57,38 @@ export const DECISION_ANSWER_COPY = {
 
 export type DecisionAnswerRow = { label: string; text: string };
 
+/**
+ * What a person reads before answering, bounded where the decision is
+ * recorded (evaluate_org_business_decision), so the answer page's arrival
+ * budget holds for every decision recorded since: a plain first sentence of at
+ * most `maxAskWords`, and at most `maxOptions` options of `maxOptionWords`.
+ */
+export const OWNER_ANSWER_LIMITS = { maxAskWords: 25, maxOptions: 4, maxOptionWords: 12 } as const;
+
+function wordCount(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+/** Why these options cannot be put to a person as they are, or null when they can. */
+export function ownerAnswerOptionsProblem(options: readonly string[]): string | null {
+  if (options.length > OWNER_ANSWER_LIMITS.maxOptions) {
+    return `options: give at most ${OWNER_ANSWER_LIMITS.maxOptions}, so a person can weigh them at a glance; it has ${options.length}.`;
+  }
+  const long = options.findIndex((option) => wordCount(option) > OWNER_ANSWER_LIMITS.maxOptionWords);
+  return long === -1 ? null
+    : `options[${long}] must be ${OWNER_ANSWER_LIMITS.maxOptionWords} words or fewer; put detail in question, after its first sentence.`;
+}
+
 export type DecisionAnswerFirst = {
-  /** One plain sentence: what the person is deciding. */
+  /** The headline: the question's own plain first sentence, or the platform's lead-in to the recorded question. */
   ask: string;
-  /** Where the full wording is, or that the ask is the coworker's wording. */
+  /** Where the full wording is, when only its first sentence heads the page. */
   note: string | null;
+  /** The recorded question, shown in full above the answer control when it has no plain first sentence. */
+  recordedQuestion: string | null;
   /** The platform's terms at the answer button; empty when nothing awaits an answer. */
   terms: DecisionAnswerRow[];
-  /** The caller's attributed explanation, shown after the answer form; never a replacement for `terms`. */
+  /** The caller's attributed explanation, shown after the answer form; never a replacement for `ask` or `terms`. */
   coworkerSays: ProposerApprovalBrief | null;
   /** True when the ask is the whole recorded question, so Details need not repeat it. */
   askIsWholeQuestion: boolean;
@@ -77,7 +101,8 @@ export function plainAskFromQuestion(question: string): string | null {
   const text = question.trim().replace(/\s+/g, " ");
   if (!text) return null;
   const first = text.match(/^.+?[?.](?=\s|$)/)?.[0] ?? text;
-  return first.length <= ASK_MAX_CHARS && !containsRawId(first) ? first : null;
+  return first.length <= ASK_MAX_CHARS && wordCount(first) <= OWNER_ANSWER_LIMITS.maxAskWords && !containsRawId(first)
+    ? first : null;
 }
 
 export function presentDecisionAnswerFirst(input: {
@@ -92,10 +117,10 @@ export function presentDecisionAnswerFirst(input: {
     : {};
   const brief = parseProposerApprovalBrief(payload[APPROVAL_BRIEF_PARAM]);
   const whole = input.question.trim().replace(/\s+/g, " ");
-  const derived = brief ? null : plainAskFromQuestion(input.question);
-  const ask = brief?.ask ?? derived ?? copy.fallbackAsk;
-  const askIsWholeQuestion = !brief && derived !== null && derived === whole;
-  const note = brief ? copy.inCoworkerWords : askIsWholeQuestion || !whole ? null : copy.fullQuestionBelow;
+  const derived = plainAskFromQuestion(input.question);
+  const recordedQuestion = derived === null && whole ? input.question.trim() : null;
+  const askIsWholeQuestion = derived !== null && derived === whole;
+  const note = derived !== null && !askIsWholeQuestion ? copy.fullQuestionBelow : null;
   const terms: DecisionAnswerRow[] = input.awaitingAnswer
     ? [
       { label: copy.whenAnswered, text: copy.answered },
@@ -104,5 +129,6 @@ export function presentDecisionAnswerFirst(input: {
       { label: copy.limitLabel, text: copy.scope },
     ]
     : [];
-  return { ask, note, terms, coworkerSays: brief, askIsWholeQuestion };
+  const ask = derived ?? (input.awaitingAnswer ? copy.recordedAsk : copy.recordedLabel);
+  return { ask, note, recordedQuestion, terms, coworkerSays: brief, askIsWholeQuestion };
 }

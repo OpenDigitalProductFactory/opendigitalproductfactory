@@ -44,7 +44,7 @@ export const metadata = {
 };
 
 import { listCraftConsultDemand } from "@/lib/decision-perspective/craft-consult-demand";
-import { ownerRulingQueueWhere } from "@/lib/decision-perspective/owner-ruling-queue";
+import { OWNER_RULING_OPEN_SELECT, openForOwnerRuling, ownerRulingQueueWhere } from "@/lib/decision-perspective/owner-ruling-queue";
 
 import { humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
 
@@ -186,17 +186,12 @@ export default async function DecisionReviewPage({
         orderBy: { createdAt: "desc" },
         take: 20,
         select: {
+          ...OWNER_RULING_OPEN_SELECT,
           interactionId: true,
-          profileId: true,
-          domainClass: true,
-          question: true,
           riskTier: true,
-          outcomeType: true,
-          escalationRoute: true,
           createdAt: true,
           scoredOptions: true,
           recommendedOptionId: true,
-          outcomePayload: true,
         },
       }),
       // Live kernel commandment corpus — the input the golden-decision drift
@@ -267,14 +262,21 @@ export default async function DecisionReviewPage({
   // an outage must never widen what a single answer resolves. The capture action
   // re-derives the same clusters server-side, so what the card claims to close
   // and what actually closes cannot drift apart.
-  const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(openOrgRows);
+  // BI-713DF34D: the same rule as the answer page and the capture write, so a
+  // withdrawn row is neither offered nor counted among what one answer closes.
+  const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(
+    openForOwnerRuling(openOrgRows, organizationProfileIds),
+  );
   const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => ({
     interactionId: row.interactionId,
     // BI-713DF34D: the card leads with one plain sentence; the recorded
     // wording, ids and evidence included, stays one disclosure away.
     ...(() => {
-      const ask = presentDecisionAnswerFirst({ question: row.question, outcomePayload: row.outcomePayload, awaitingAnswer: true }).ask;
-      return { question: ask, fullQuestion: ask === row.question.trim() ? undefined : row.question };
+      // The platform's own question leads: its plain first sentence, or the
+      // recorded question itself when it has none; never a caller's brief.
+      const answerFirst = presentDecisionAnswerFirst({ question: row.question, outcomePayload: row.outcomePayload, awaitingAnswer: true });
+      if (answerFirst.recordedQuestion) return { question: answerFirst.recordedQuestion, fullQuestion: undefined };
+      return { question: answerFirst.ask, fullQuestion: answerFirst.askIsWholeQuestion ? undefined : row.question };
     })(),
     riskTier: row.riskTier,
     outcomeType: row.outcomeType,

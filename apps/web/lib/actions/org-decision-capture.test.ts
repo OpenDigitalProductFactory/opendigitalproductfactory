@@ -56,6 +56,15 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A cluster candidate carrying every field the owner queue's rule reads. */
+function sibling(id: string, question: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id, interactionId: `DI-${id}`, profileId: "org-profile", domainClass: "risk-assessment", question,
+    outcomeType: "escalate", escalationRoute: null, buildId: null, taskRunId: null, gateKey: null,
+    routeContext: "/coworker-business", humanOutcome: null, outcomePayload: {}, ...overrides,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireCapability.mockResolvedValue({ userId: "user-1" });
@@ -65,9 +74,7 @@ beforeEach(() => {
   mockPrisma.escalationCapture.create.mockResolvedValue({});
   mockPrisma.decisionInteraction.update.mockResolvedValue({});
   mockPrisma.decisionInteraction.updateMany.mockResolvedValue({ count: 0 });
-  mockPrisma.decisionInteraction.findMany.mockResolvedValue([
-    { id: "row-1", profileId: "org-profile", domainClass: "risk-assessment", question: "Refund this customer?" },
-  ]);
+  mockPrisma.decisionInteraction.findMany.mockResolvedValue([sibling("row-1", "Refund this customer?")]);
 });
 
 describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
@@ -107,9 +114,9 @@ describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
       question: "Sign this contract?",
     }));
     mockPrisma.decisionInteraction.findMany.mockResolvedValue([
-      { id: "row-1", profileId: "org-profile", domainClass: "risk-assessment", question: "Sign this contract?" },
-      { id: "row-2", profileId: "org-profile", domainClass: "risk-assessment", question: "  SIGN this contract?  " },
-      { id: "row-3", profileId: "org-profile", domainClass: "risk-assessment", question: "Renew this contract?" },
+      sibling("row-1", "Sign this contract?"),
+      sibling("row-2", "  SIGN this contract?  "),
+      sibling("row-3", "Renew this contract?"),
     ]);
 
     const res = await captureOrgDecisionOutcome({
@@ -198,5 +205,26 @@ describe("captureOrgDecisionOutcome — owner-queue hold on write (BI-713DF34D)"
     expect(result.ok).toBe(false);
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     expect(upsertWikiPage).not.toHaveBeenCalled();
+  });
+});
+
+describe("captureOrgDecisionOutcome — a withdrawn sibling is never closed (BI-713DF34D re-check M3)", () => {
+  it.each([
+    ["withdrawn", { outcomePayload: { retraction: { retractedAt: "2026-12-01T00:00:00.000Z", reason: "superseded", supersededByTool: "x" } } }],
+    ["task-bound", { taskRunId: "TR-1" }],
+    ["another profile's", { profileId: "platform-profile" }],
+  ])("leaves a %s matching question open", async (_label, overrides) => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
+    mockPrisma.decisionInteraction.findMany.mockResolvedValue([
+      sibling("row-1", "Sign this contract?"),
+      sibling("row-2", "Sign this contract?"),
+      sibling("row-4", "Sign this contract?", overrides),
+    ]);
+
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
+
+    expect(res).toMatchObject({ ok: true, resolvedCount: 2 });
+    const closed = mockPrisma.decisionInteraction.updateMany.mock.calls.flatMap(([args]) => (args as { where: { id: { in: string[] } } }).where.id.in);
+    expect(closed).toEqual(["row-2"]);
   });
 });

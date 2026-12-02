@@ -21,7 +21,7 @@ import type { DecisionDomainClass } from "@/lib/decision-perspective/types";
 import { storeWikiPage } from "@/lib/wiki/embeddings";
 import { clusterDecisionReviewRowsSemantic } from "@/lib/decision/review-clustering";
 import { humanCaptureOutcome, humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
-import { isOpenForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
+import { OWNER_RULING_OPEN_SELECT, isOpenForOwnerRuling, openForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   buildStandingStancePage,
   validateOrgDecisionCapture,
@@ -147,9 +147,11 @@ export async function captureOrgDecisionOutcomeAs(
       humanOutcome: { equals: Prisma.DbNull },
     },
     orderBy: { createdAt: "desc" },
-    select: { id: true, profileId: true, domainClass: true, question: true },
+    select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true },
   });
-  const { clusters } = await clusterDecisionReviewRowsSemantic(clusterCandidates);
+  // BI-713DF34D: only rows the owner queue would offer can be closed by this
+  // answer; a withdrawn, task-bound or foreign sibling stays as it is.
+  const { clusters } = await clusterDecisionReviewRowsSemantic(openForOwnerRuling(clusterCandidates, organizationProfileIds));
   const clusterIds = (
     clusters.find((cluster) => cluster.members.some((member) => member.id === row.id))?.members ?? []
   ).map((member) => member.id);
@@ -159,6 +161,7 @@ export async function captureOrgDecisionOutcomeAs(
   // below still require an unresolved row.
   if (!clusterIds.includes(row.id)) clusterIds.push(row.id);
 
+  let closedCount = 1;
   try {
     await prisma.$transaction(async (tx) => {
       if (captureOutcome === "escalate") {
@@ -205,7 +208,17 @@ export async function captureOrgDecisionOutcomeAs(
           },
         },
       });
-      const matchingIds = clusterIds.filter((id) => id !== row.id);
+      // Re-read the siblings inside the write: one withdrawn since the cluster
+      // was formed is left open, and the count below reports what closed.
+      const siblingIds = clusterIds.filter((id) => id !== row.id);
+      const matchingIds = siblingIds.length === 0 ? [] : openForOwnerRuling(
+        await tx.decisionInteraction.findMany({
+          where: { id: { in: siblingIds }, humanOutcome: { equals: Prisma.DbNull } },
+          select: { ...OWNER_RULING_OPEN_SELECT, id: true },
+        }),
+        organizationProfileIds,
+      ).map((sibling) => sibling.id).filter((id) => siblingIds.includes(id));
+      closedCount = 1 + matchingIds.length;
       if (matchingIds.length > 0) {
         await tx.decisionInteraction.updateMany({
           where: {
@@ -309,7 +322,7 @@ export async function captureOrgDecisionOutcomeAs(
     status: "captured",
     standingSlug,
     standingPromoted,
-    resolvedCount: clusterIds.length,
+    resolvedCount: closedCount,
     warning,
   };}
 

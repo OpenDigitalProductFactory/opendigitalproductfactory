@@ -1,7 +1,19 @@
 import type { ToolLifecycleEvent } from "./mcp-governed-execute-types";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./mcp-tool-types";
 
+import { admittedApprovalBriefProblem } from "./tool-approval-presentation";
+
 export const APPROVAL_COMPLETION = "approval-completion";
+
+/**
+ * Parameter rules every transport shares, checked before capability, authority
+ * or any approval request (BI-713DF34D): an approvalBrief is admitted usable or
+ * not at all.
+ */
+export function admissionParamRefusal(rawParams: Record<string, unknown>): ToolResult | null {
+  const briefProblem = admittedApprovalBriefProblem(rawParams);
+  return briefProblem ? { success: false, error: "invalid_params", message: briefProblem } : null;
+}
 
 export async function checkRecoveredReviewAuthority(userId: string, context?: ToolExecutionContext,
   phase?: "working" | "approval-resume"): Promise<ToolResult | null> {
@@ -40,6 +52,12 @@ export async function defaultGovernedToolPreflight(event: ToolLifecycleEvent,
       const { preflightSemanticReviewExemption } = await import("./change-review/semantic-review-policy-exemption");
       return preflightSemanticReviewExemption(event.rawParams, event.userId, { ...event.context, userContext: event.userContext });
     }
+  }
+  if (event.toolName === "record_owner_ruling") {
+    // A term that cannot apply to the targeted review is refused before the owner is asked.
+    const { preflightOwnerRuling } = await import("./mcp/packs/owner-ruling-pack");
+    const refusal = await preflightOwnerRuling(event.rawParams);
+    if (refusal) return refusal;
   }
   if (event.toolName === "invite_room_participant") {
     const { preflightRoomParticipantInvitation } = await import("./work-management/room-participant-invitation-preflight.server");

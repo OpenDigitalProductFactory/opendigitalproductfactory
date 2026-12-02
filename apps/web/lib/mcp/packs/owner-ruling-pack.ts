@@ -13,8 +13,94 @@
 
 import type { RegisteredToolDefinition, ToolResult } from "@/lib/mcp-tool-types";
 import type { ToolPack } from "../tool-pack";
-import { APPROVAL_BRIEF_INPUT_SCHEMA, APPROVAL_BRIEF_PARAM } from "@/lib/tool-approval-presentation";
+import {
+  APPROVAL_BRIEF_INPUT_SCHEMA,
+  APPROVAL_BRIEF_PARAM,
+  approvalBriefProblem,
+  type ToolApprovalPresentation,
+} from "@/lib/tool-approval-presentation";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
+
+const PARAM_LABELS: ToolApprovalPresentation["paramLabels"] = {
+  interactionId: { label: "Decision" },
+  answer: { label: "Your answer" },
+  rationale: { label: "Your reason" },
+  makeStanding: { label: "Standing answer", valueLabels: { true: "Yes, publish for equivalent decisions", false: "No, this decision only" } },
+  chosenOptionId: { label: "Chosen option" },
+  [APPROVAL_BRIEF_PARAM]: { label: "Your coworker's plain-words summary" },
+};
+
+/**
+ * A business review: the card leads with the owner's own words, quoted
+ * exactly, and states the real scope. The answer also closes the other open
+ * wordings of the same question (owner-ruling-capture clustering), and a
+ * standing ruling publishes business policy (BI-713DF34D).
+ */
+export const OWNER_RULING_BUSINESS_PRESENTATION: ToolApprovalPresentation = {
+  question: "Record your answer on this decision?",
+  quote: { param: "answer", lead: "Record your answer:" },
+  what: "Saves this as your answer, attributed to you, and closes this review and any open reviews asking the same thing.",
+  impact: "Only by a new decision.",
+  whyDefault: "Your coworker is carrying an answer you gave in conversation, so you do not have to enter it again.",
+  declineDoes: "Nothing is recorded; the review stays open for your answer.",
+  limit: "This review and any open reviews asking the same thing.",
+  limitWhen: [{
+    param: "makeStanding", equals: true,
+    limit: "This review, any open reviews asking the same thing, and published as your standing business answer for equivalent future decisions.",
+  }],
+  materialParams: ["chosenOptionId"],
+  reversibility: "authority",
+  allowedParams: ["interactionId", "answer", "rationale", "makeStanding", "chosenOptionId", APPROVAL_BRIEF_PARAM],
+  paramLabels: PARAM_LABELS,
+};
+
+/** A Build Studio review: the answer closes that review only and is never published. */
+export const OWNER_RULING_BUILD_PRESENTATION: ToolApprovalPresentation = {
+  ...OWNER_RULING_BUSINESS_PRESENTATION,
+  what: "Saves this as your answer on this build review, attributed to you, and closes that review only.",
+  limit: "This build review only.",
+  limitWhen: [],
+};
+
+async function loadRulingTarget(interactionId: string) {
+  const { prisma } = await import("@dpf/db");
+  return prisma.decisionInteraction.findUnique({
+    where: { interactionId },
+    select: { buildId: true, outcomeType: true, escalationRoute: true },
+  });
+}
+
+/** The card's terms for the review this exact call targets; null when it cannot be found. */
+export async function resolveOwnerRulingPresentation(
+  params: Record<string, unknown>,
+): Promise<ToolApprovalPresentation | null> {
+  const interactionId = trimmedString(params["interactionId"]);
+  if (!interactionId) return null;
+  const row = await loadRulingTarget(interactionId);
+  if (!row) return null;
+  return row.buildId ? OWNER_RULING_BUILD_PRESENTATION : OWNER_RULING_BUSINESS_PRESENTATION;
+}
+
+/**
+ * Refusals that need no approval to be true, run before a proposal exists and
+ * again when the handler runs: an unusable brief, and a standing answer on a
+ * Build Studio review, which covers that review only and is never published.
+ */
+export async function preflightOwnerRuling(params: Record<string, unknown>): Promise<ToolResult | null> {
+  const rawBrief = params[APPROVAL_BRIEF_PARAM];
+  const briefProblem = rawBrief === undefined || rawBrief === null ? null : approvalBriefProblem(rawBrief);
+  if (briefProblem) return { success: false, error: "invalid_params", message: briefProblem };
+  if (params["makeStanding"] !== true) return null;
+  const interactionId = trimmedString(params["interactionId"]);
+  const row = interactionId ? await loadRulingTarget(interactionId) : null;
+  if (row?.buildId) {
+    return {
+      success: false, error: "invalid_params",
+      message: `Decision ${interactionId} is a Build Studio review: its answer covers that review only and cannot be made a standing business answer. Propose it without makeStanding.`,
+    };
+  }
+  return null;
+}
 
 const definitions: RegisteredToolDefinition[] = [
   {
@@ -55,34 +141,10 @@ const definitions: RegisteredToolDefinition[] = [
       },
       required: ["interactionId", "answer"],
     },
-    // BI-713DF34D: the card leads with the owner's own words, quoted exactly,
-    // and states the real scope: a business ruling also closes the other open
-    // wordings of the same question (owner-ruling-capture clustering), and a
-    // standing ruling publishes business policy.
-    approvalPresentation: {
-      question: "Record your answer on this decision?",
-      quote: { param: "answer", lead: "Record your answer:" },
-      what: "Saves this as your answer, attributed to you, and closes this review and any open reviews asking the same thing.",
-      impact: "Only by a new decision.",
-      whyDefault: "Your coworker is carrying an answer you gave in conversation, so you do not have to enter it again.",
-      declineDoes: "Nothing is recorded; the review stays open for your answer.",
-      limit: "This review and any open reviews asking the same thing.",
-      limitWhen: [{
-        param: "makeStanding", equals: true,
-        limit: "This review, any open reviews asking the same thing, and published as your standing business answer for equivalent future decisions.",
-      }],
-      materialParams: ["chosenOptionId"],
-      reversibility: "authority",
-      allowedParams: ["interactionId", "answer", "rationale", "makeStanding", "chosenOptionId", APPROVAL_BRIEF_PARAM],
-      paramLabels: {
-        interactionId: { label: "Decision" },
-        answer: { label: "Your answer" },
-        rationale: { label: "Your reason" },
-        makeStanding: { label: "Standing answer", valueLabels: { true: "Yes, publish for equivalent decisions", false: "No, this decision only" } },
-        chosenOptionId: { label: "Chosen option" },
-        [APPROVAL_BRIEF_PARAM]: { label: "Your coworker's plain-words summary" },
-      },
-    },
+    // BI-713DF34D: the card states the real scope of the review this ruling
+    // targets; see OWNER_RULING_BUSINESS_PRESENTATION and resolveApprovalPresentation.
+    approvalPresentation: OWNER_RULING_BUSINESS_PRESENTATION,
+    resolveApprovalPresentation: resolveOwnerRulingPresentation,
     workroomAccess: "outside-workroom",
     requiredCapability: "view_platform",
     executionMode: "proposal",
@@ -109,12 +171,11 @@ async function recordOwnerRulingHandler(
     return { success: false, message: "answer must state the owner's ruling in a sentence or two." };
   }
   if (!userId) return { success: false, message: "No signed-in owner is attached to this call." };
+  // Every transport reaches here; the same refusals hold whoever called.
+  const refusal = await preflightOwnerRuling(params);
+  if (refusal) return refusal;
 
-  const { prisma } = await import("@dpf/db");
-  const row = await prisma.decisionInteraction.findUnique({
-    where: { interactionId },
-    select: { buildId: true, outcomeType: true, escalationRoute: true },
-  });
+  const row = await loadRulingTarget(interactionId);
   if (!row) return { success: false, message: `Decision ${interactionId} was not found.` };
 
   const core = await import("@/lib/decision/owner-ruling-capture");

@@ -14,7 +14,7 @@ vi.mock("@/lib/decision/owner-ruling-capture", () => ({
 }));
 
 import { resolveEscalation } from "@/lib/govern/authority/escalation-gate";
-import { ownerRulingPack } from "./owner-ruling-pack";
+import { ownerRulingPack, preflightOwnerRuling } from "./owner-ruling-pack";
 
 const tool = ownerRulingPack.definitions.find((definition) => definition.name === "record_owner_ruling")!;
 const run = (params: Record<string, unknown>, userId = "owner-1") =>
@@ -106,5 +106,56 @@ describe("record_owner_ruling handler", () => {
     const result = await run({ interactionId: "DI-Y", answer: RULING, chosenOptionId: "opt-9" });
     expect(result.success).toBe(false);
     expect(result.message).toContain("not one of this decision's options");
+  });
+});
+
+// BI-713DF34D: the card's terms come from the review the ruling actually
+// targets, and a term that cannot apply is refused before a proposal exists.
+describe("record_owner_ruling terms follow the actual review", () => {
+  const USABLE_BRIEF = { ask: "Record your answer on the hold question?", ifApproved: "Your answer is saved.",
+    ifDeclined: "Nothing is recorded.", limit: "This review only." };
+
+  it("describes a business review with its real cluster and standing scope", async () => {
+    findUnique.mockResolvedValue({ buildId: null, outcomeType: "escalate", escalationRoute: "human" });
+    const presentation = await tool.resolveApprovalPresentation!({ interactionId: "DI-ORG", answer: RULING });
+    expect(presentation?.limit).toMatch(/any open reviews asking the same thing/);
+    expect(presentation?.limitWhen?.[0]).toMatchObject({ param: "makeStanding", equals: true });
+  });
+
+  it("describes a Build Studio review as that review only, with no standing publication", async () => {
+    findUnique.mockResolvedValue({ buildId: "FB-1", outcomeType: "defer", escalationRoute: null });
+    const presentation = await tool.resolveApprovalPresentation!({ interactionId: "DI-BUILD", answer: RULING });
+    expect(presentation?.what).not.toMatch(/same thing/);
+    expect(presentation?.limit).toBe("This build review only.");
+    expect(presentation?.limitWhen ?? []).toHaveLength(0);
+  });
+
+  it("fails closed to no presentation when the review cannot be found", async () => {
+    findUnique.mockResolvedValue(null);
+    expect(await tool.resolveApprovalPresentation!({ interactionId: "DI-GONE", answer: RULING })).toBeNull();
+  });
+
+  it("refuses a standing answer on a Build Studio review before any proposal, and at execution", async () => {
+    findUnique.mockResolvedValue({ buildId: "FB-1", outcomeType: "defer", escalationRoute: null });
+    const params = { interactionId: "DI-BUILD", answer: RULING, makeStanding: true };
+    expect(await preflightOwnerRuling(params)).toMatchObject({ success: false, error: "invalid_params" });
+    const result = await run(params);
+    expect(result).toMatchObject({ success: false });
+    expect(result.message).toMatch(/cannot be made a standing/);
+    expect(captureBuild).not.toHaveBeenCalled();
+  });
+
+  it("refuses an id-laden brief in the handler itself, before reading the review", async () => {
+    const result = await run({ interactionId: "DI-ORG", answer: RULING,
+      approvalBrief: { ...USABLE_BRIEF, ask: "Record the answer on DI-DD C19ECBF795?" } });
+    expect(result).toMatchObject({ success: false });
+    expect(result.message).toMatch(/plain words/);
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(captureOrg).not.toHaveBeenCalled();
+  });
+
+  it("admits a one-off business ruling with a usable brief", async () => {
+    findUnique.mockResolvedValue({ buildId: null, outcomeType: "escalate", escalationRoute: "human" });
+    expect(await preflightOwnerRuling({ interactionId: "DI-ORG", answer: RULING, makeStanding: true, approvalBrief: USABLE_BRIEF })).toBeNull();
   });
 });

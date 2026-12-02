@@ -1,4 +1,4 @@
-import { APPROVAL_COMPLETION, checkRecoveredReviewAuthority, defaultGovernedToolPreflight } from "./mcp-governed-execute-preflight";
+import { APPROVAL_COMPLETION, admissionParamRefusal, checkRecoveredReviewAuthority, defaultGovernedToolPreflight } from "./mcp-governed-execute-preflight";
 import { assertReassessmentToolCall, runReassessmentEffect } from "./routing/reassessment-execution-scope";
 // Shared governed entry for user capability, agent grants and durable audit.
 
@@ -311,6 +311,13 @@ async function governedExecuteToolRun(args: GovernedExecuteArgs, run: ApprovalRu
     ...args,
     rawParams: coerceMcpToolArgs(args.rawParams, tool.inputSchema),
   };
+  const admission = admissionParamRefusal(args.rawParams); // BI-713DF34D: same rule on every transport
+  if (admission) {
+    const result: GovernedExecuteResult = { ...admission, governance: { rejected: "precondition_denied" } };
+    await writeAudit({ toolName: args.toolName, rawParams: args.rawParams, result, userId: args.userId,
+      source: args.source, context: args.context, durationMs: null });
+    return result;
+  }
   const consequence = classifyConsequentialTool({
     toolName: args.toolName,
     tool,

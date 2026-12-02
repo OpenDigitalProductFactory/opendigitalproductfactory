@@ -98,3 +98,17 @@ export function isOpenForOwnerRuling(
 ): boolean {
   return isOwnerRulingQueueRow(row, organizationProfileIds) && !retractionOf(row.outcomePayload);
 }
+
+/** The rows still open for the owner's answer, in their original order. */
+export function openForOwnerRuling<T extends OwnerRulingCandidate & { outcomePayload?: unknown }>(
+  rows: readonly T[],
+  organizationProfileIds: readonly string[],
+): T[] {
+  return rows.filter((row) => isOpenForOwnerRuling(row, organizationProfileIds));
+}
+
+/** The fields `isOpenForOwnerRuling` reads, for a Prisma `select`. */
+export const OWNER_RULING_OPEN_SELECT = {
+  outcomeType: true, escalationRoute: true, buildId: true, taskRunId: true, question: true, humanOutcome: true,
+  profileId: true, routeContext: true, domainClass: true, gateKey: true, outcomePayload: true,
+} as const;

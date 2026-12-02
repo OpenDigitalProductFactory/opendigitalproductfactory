@@ -196,6 +196,9 @@ export default async function DecisionRecordPage({ params }: { params: Params })
         <h1 className="mt-3 text-xl font-semibold text-[var(--dpf-text)]">
           {contextMissing ? "Incomplete record" : answerFirst.ask}
         </h1>
+        {answerFirst.recordedQuestion && !contextMissing ? (
+          <p className="mt-2 text-sm text-[var(--dpf-text)] whitespace-pre-wrap break-words">{answerFirst.recordedQuestion}</p>
+        ) : null}
         {answerFirst.note && !contextMissing ? (
           <p className="mt-2 text-xs text-[var(--dpf-muted)]">{answerFirst.note}</p>
         ) : null}
@@ -213,7 +216,8 @@ export default async function DecisionRecordPage({ params }: { params: Params })
             {answerFirst.coworkerSays ? (
               <p className="mt-2 text-xs text-[var(--dpf-muted)]">
                 <span className="font-semibold text-[var(--dpf-text)]">{DECISION_ANSWER_COPY.coworkerSaysLabel}</span>{" "}
-                {[answerFirst.coworkerSays.ifApproved, answerFirst.coworkerSays.ifDeclined, answerFirst.coworkerSays.limit].join(" ")}
+                {[answerFirst.coworkerSays.ask, answerFirst.coworkerSays.ifApproved, answerFirst.coworkerSays.ifDeclined,
+                  answerFirst.coworkerSays.limit].join(" ")}
               </p>
             ) : null}
           </>
@@ -305,7 +309,7 @@ export default async function DecisionRecordPage({ params }: { params: Params })
               <StatusBadge intent="warning" label="insufficient signal" variant="soft" />
             ) : null}
           </div>
-          {!contextMissing && !answerFirst.askIsWholeQuestion ? (
+          {!contextMissing && !answerFirst.askIsWholeQuestion && !answerFirst.recordedQuestion ? (
             <p className="mt-3 text-sm text-[var(--dpf-text)] whitespace-pre-wrap">{row.question}</p>
           ) : null}
           <p className="mt-2 text-xs text-[var(--dpf-muted)]">
