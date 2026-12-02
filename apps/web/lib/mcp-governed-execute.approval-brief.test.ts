@@ -24,7 +24,7 @@ let audits: Array<Record<string, unknown>>;
 beforeEach(() => {
   audits = [];
   executeMock = vi.fn(async (): Promise<ToolResult> => ({ success: true, message: "ok" }));
-  envelopeCreate = vi.fn(async () => ({ id: "ENV-1", status: "proposed", expiresAt: new Date("2026-12-31T00:00:00Z") }));
+  envelopeCreate = vi.fn(async () => ({ id: "ENV-1", status: "proposed", expiresAt: new Date(Date.now() + 30 * 86_400_000) }));
   _setGovernanceForTests({
     resolveAgentGrants: async () => ["decision_record_create"],
     isAllowedByGrants: () => true,

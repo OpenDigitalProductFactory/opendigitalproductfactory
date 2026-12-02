@@ -28,7 +28,7 @@ function envelope(): CoworkerEnvelopeRow {
   return {
     id: "env-fixture", coworkerAgentId: "AGT-FIXTURE", delegatingUserId: OWNER, manifestActionId: "record_ruling_fixture",
     rationale: "Needs the owner.", status: "proposed", taskRunId: null,
-    expiresAt: new Date("2026-12-02T20:00:00.000Z"), createdAt: new Date("2026-12-01T19:00:00.000Z"),
+    expiresAt: new Date(NOW + 24 * 3_600_000), createdAt: new Date(NOW - 3_600_000),
     argsJson: { interactionId: "DI-FIXTURE", answer: "Hold the release until the check runs." },
   } as CoworkerEnvelopeRow;
 }
