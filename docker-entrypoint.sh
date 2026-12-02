@@ -60,18 +60,24 @@ else
 fi
 
 # The mount is private to portal-init and the portal. Prepare and prime the
-# public trunk mirror without borrowing the host or Build Studio Git stores.
+# default trunk mirror without borrowing either source checkout. The portal
+# checks it against the managed repository before it trusts or refreshes it.
 # Blobless keeps the full commit/tree graph needed for ancestry and file names.
 prepare_merge_read_mirror() (
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
   cd /merge-read || exit 1
+  default_remote=https://github.com/OpenDigitalProductFactory/opendigitalproductfactory
   if [ -z "$(ls -A .)" ]; then
     git init --quiet --bare . || exit 1
+    git --git-dir=. config --local remote.origin.url "$default_remote" || exit 1
+    git --git-dir=. config --local remote.origin.promisor true || exit 1
+    git --git-dir=. config --local remote.origin.partialclonefilter blob:none || exit 1
   fi
   [ "$(git --git-dir=. rev-parse --is-bare-repository --is-shallow-repository)" = "$(printf 'true\nfalse')" ] || exit 1
-  git --git-dir=. config --local remote.origin.url https://github.com/OpenDigitalProductFactory/opendigitalproductfactory || exit 1
-  git --git-dir=. config --local remote.origin.promisor true || exit 1
-  git --git-dir=. config --local remote.origin.partialclonefilter blob:none || exit 1
+  # Never re-label refs already present under a different repository.
+  origin_url=$(git --git-dir=. config --local --get-all remote.origin.url) || exit 1
+  [ "$origin_url" = "$default_remote" ] || exit 0
+  [ "$(git --git-dir=. remote get-url --all origin)" = "$default_remote" ] || exit 1
   if ! git --git-dir=. rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null; then
     GIT_TERMINAL_PROMPT=0 timeout 120 git --git-dir=. fetch --quiet --no-tags --no-write-fetch-head \
       origin '+refs/heads/main:refs/remotes/origin/main'

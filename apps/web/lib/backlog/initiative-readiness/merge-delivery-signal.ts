@@ -4,6 +4,7 @@
 // the PR the platform itself recorded as delivering the item.
 
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 
@@ -11,6 +12,7 @@ import { prisma } from "@dpf/db";
 
 import { extractDeliveredBacklogItemIds, isDocPullRequest, PR_SUBMIT_ACTUATOR } from "@/lib/backlog/pr-submit-awaiting-acceptance";
 import { readImplementationChange, requiresImplementationChange } from "@/lib/backlog/implementation-change";
+import { CANONICAL_UPSTREAM_OWNER, CANONICAL_UPSTREAM_REPO } from "@/lib/build/contribution-egress";
 import { isReachableFromTrunk, refreshTrunkRef, trunkHasMergedPullRequest, trunkRefCommittedAt, trunkRefExists, trustedGitArgs, type TrunkRefreshResult } from "@/lib/work-capsules/git-scanner";
 
 const execFileAsync = promisify(execFile);
@@ -66,11 +68,28 @@ function configuredMergeSignalRoots(): string[] {
   return root ? [root] : [];
 }
 
+const DEFAULT_MERGE_SIGNAL_REMOTE = `https://github.com/${CANONICAL_UPSTREAM_OWNER}/${CANONICAL_UPSTREAM_REPO}.git`;
+
+export type MergeSignalConfigDb = {
+  platformDevConfig?: {
+    findUnique(args: { where: { id: string }; select: { upstreamRemoteUrl: true } }): Promise<{ upstreamRemoteUrl: string | null } | null>;
+  };
+};
+
 type MergeSignalMirror =
   | { kind: "mirror"; root: string }
-  | { kind: "signal-unavailable"; reason: "mirror-not-configured" | "mirror-unavailable" };
+  | { kind: "signal-unavailable"; reason: "mirror-not-configured" | "mirror-unavailable" | "mirror-repository-mismatch" };
 
-async function readMergeSignalMirror(roots: readonly string[]): Promise<MergeSignalMirror> {
+function repositoryIdentity(url: string): string {
+  const trimmed = url.trim();
+  // The managed-repository writer stores GitHub HTTPS URLs with .git. Treat
+  // equivalent GitHub spelling as the same repository, but do not partially
+  // parse arbitrary hosts, paths, query strings, or authenticated remotes.
+  const github = /^(?:https:\/\/github\.com\/|git@github\.com:)([a-z0-9_.-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(trimmed);
+  return github ? `github:${github[1]?.toLowerCase()}` : trimmed;
+}
+
+async function readMergeSignalMirror(roots: readonly string[], db: MergeSignalConfigDb): Promise<MergeSignalMirror> {
   if (roots.length === 0) return { kind: "signal-unavailable", reason: "mirror-not-configured" };
   const root = roots[0];
   // git -C alone would still honor a process-level Git directory override.
@@ -85,15 +104,36 @@ async function readMergeSignalMirror(roots: readonly string[]): Promise<MergeSig
       const { stdout } = await execFileAsync("git", trustedGitArgs(root, [
         "--git-dir=.", "rev-parse", "--is-bare-repository", "--is-shallow-repository",
       ]), { timeout: 5000, windowsHide: true });
-      if (stdout.trim().split(/\s+/).join(" ") === "true false") return { kind: "mirror", root };
+      if (stdout.trim().split(/\s+/).join(" ") !== "true false" || !db.platformDevConfig) {
+        return { kind: "signal-unavailable", reason: "mirror-unavailable" };
+      }
+      const cfg = await db.platformDevConfig.findUnique({
+        where: { id: "singleton" }, select: { upstreamRemoteUrl: true },
+      });
+      const expected = repositoryIdentity(cfg?.upstreamRemoteUrl ?? DEFAULT_MERGE_SIGNAL_REMOTE);
+      const git = (args: string[]) => execFileAsync("git", trustedGitArgs(root, ["--git-dir=.", ...args]), {
+        timeout: 5000, windowsHide: true,
+        env: { ...process.env, HOME: tmpdir(), GIT_TERMINAL_PROMPT: "0" },
+      });
+      const [configured, effective] = await Promise.all([
+        git(["config", "--local", "--get-all", "remote.origin.url"]),
+        git(["remote", "get-url", "--all", "origin"]),
+      ]);
+      // An old ref cannot prove delivery merely because a Git rewrite points
+      // its remote at the right repo now. Require both origins to agree.
+      const matches = (output: string) => !!expected && output.trim().split(/\r?\n/).length === 1
+        && repositoryIdentity(output) === expected;
+      return matches(configured.stdout) && matches(effective.stdout)
+        ? { kind: "mirror", root }
+        : { kind: "signal-unavailable", reason: "mirror-repository-mismatch" };
     } catch { /* Missing mount, invalid repository, or Git unavailable. */ }
   }
   return { kind: "signal-unavailable", reason: "mirror-unavailable" };
 }
 
 /** The only product-configured root from which to read trunk delivery. */
-export async function mergeSignalRoots(): Promise<string[]> {
-  const mirror = await readMergeSignalMirror(configuredMergeSignalRoots());
+export async function mergeSignalRoots(db: MergeSignalConfigDb = prisma): Promise<string[]> {
+  const mirror = await readMergeSignalMirror(configuredMergeSignalRoots(), db);
   return mirror.kind === "mirror" ? [mirror.root] : [];
 }
 
@@ -108,8 +148,9 @@ export type MergeSignalRefreshResult =
 export async function refreshMergeSignalTrunk(
   roots: readonly string[] = configuredMergeSignalRoots(),
   refresh: (root: string) => Promise<TrunkRefreshResult> = (root) => refreshTrunkRef(root, { timeoutMs: 15_000 }),
+  db: MergeSignalConfigDb = prisma,
 ): Promise<MergeSignalRefreshResult> {
-  const mirror = await readMergeSignalMirror(roots);
+  const mirror = await readMergeSignalMirror(roots, db);
   if (mirror.kind !== "mirror") return mirror;
   const result = await refresh(mirror.root);
   return result.status === "refreshed"
@@ -136,10 +177,18 @@ const TRUNK_FRESHNESS_WINDOW_MS = (() => {
  * changes it. Surfaced through `requirementReasons`, which `requirementNextAction`
  * puts at the FRONT of the next action.
  */
-export function mergeSignalUnavailableReason(): string {
+export type MergeSignalRefreshFailure = Extract<MergeSignalRefreshResult, { kind: "signal-unavailable" }>["reason"];
+
+export function mergeSignalUnavailableReason(reason?: MergeSignalRefreshFailure): string {
+  const recovery: Record<MergeSignalRefreshFailure, string> = {
+    "mirror-not-configured": "The dedicated DPF_MERGE_SIGNAL_ROOT mirror is not configured.",
+    "mirror-unavailable": "Check that DPF_MERGE_SIGNAL_ROOT is a readable, dedicated bare mirror.",
+    "mirror-repository-mismatch": "The mirror does not match the managed repository. Use a separately seeded mirror of the configured trunk with no refs from the old repository.",
+    "refresh-failed": "The mirror could not fetch the configured trunk. Check upstream access and origin/main.",
+  };
   return "The merge-through-gates signal could not run on this runtime, so whether this work "
     + 'landed on the trunk is UNKNOWN here, not answered "no". '
-    + "Check that DPF_MERGE_SIGNAL_ROOT points to the dedicated bare mirror with a current origin/main.";
+    + (reason ? recovery[reason] : "Check that DPF_MERGE_SIGNAL_ROOT is a dedicated mirror of the managed repository with a current origin/main.");
 }
 
 /** Pull-request numbers named by an item's evidence links (`.../pull/123`). */
@@ -274,7 +323,7 @@ export async function resolveMergeSignalFromRefs(input: {
   return "signal-unavailable";
 }
 
-type MergeDeliveryDb = {
+type MergeDeliveryDb = MergeSignalConfigDb & {
   workroom: { findMany(args: unknown): Promise<{ baseSha?: string | null; headSha: string | null; pullRequestNumber: number | null }[]> };
   backlogItemActivity: { findMany(args: unknown): Promise<{ kind: string; payload: unknown; recordedAt?: Date | null }[]> };
 };
@@ -326,7 +375,7 @@ export async function resolveMergeDeliveryFromDb(
       attestedPullRequests: deliveryAttemptPullRequests(transitions),
       item: { itemId, workType: workType ?? null },
       deliveredAfter: latestReopenAt(transitions),
-      roots: options.roots ?? await mergeSignalRoots(),
+      roots: options.roots ?? await mergeSignalRoots(db),
       ...(options.now ? { now: options.now } : {}),
       ...(options.readTrunkCommittedAt ? { readTrunkCommittedAt: options.readTrunkCommittedAt } : {}),
     });
@@ -334,9 +383,6 @@ export async function resolveMergeDeliveryFromDb(
     return "signal-unavailable";
   }
 }
-
-export const defaultResolveMergeDelivery: ResolveMergeDelivery = (args) =>
-  resolveMergeDeliveryFromDb(prisma as unknown as MergeDeliveryDb, args);
 
 /** A move back into the coding pool ends a delivery attempt. */
 const REOPENED_TO = new Set(["triaging", "open", "in-progress"]);
@@ -596,7 +642,7 @@ export type MergedDeliveryCommitResult =
   | { kind: "not-found" }
   | { kind: "signal-unavailable" };
 
-type MergedDeliveryCommitDb = {
+type MergedDeliveryCommitDb = MergeSignalConfigDb & {
   backlogItemActivity: MergeDeliveryDb["backlogItemActivity"];
 };
 
@@ -616,7 +662,7 @@ export async function resolveMergedDeliveryCommitFromDb(
       select: { kind: true, payload: true, recordedAt: true },
       take: 200,
     });
-    for (const root of options.roots ?? await mergeSignalRoots()) {
+    for (const root of options.roots ?? await mergeSignalRoots(db)) {
       if (!(await trunkRefExists(root))) continue;
       const commits = await findMergedDeliveryCommits(root, { itemId: args.itemId, workType: args.workType }, {
         roomPullRequests: args.roomPullRequests,

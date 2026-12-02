@@ -9,13 +9,19 @@ import { prepareSweepCompletionSignals } from "./prepare-completion-signals";
 function fixture() {
   const item = { id:"row",itemId:"BI-TEST",workType:"bug" };
   let head = "old-head";
+  let upstreamRemoteUrl = "https://github.com/fixture/old.git";
   const db = {
     backlogItem: { findUnique: vi.fn(async () => item) },
     workroom: { findMany: vi.fn(async () => [{headSha:head}]) },
+    platformDevConfig: { findUnique: vi.fn(async () => ({ upstreamRemoteUrl })) },
   };
+  external.refresh.mockImplementation(async (_roots, _fetch, readDb) => {
+    await readDb.platformDevConfig.findUnique({ where: { id: "singleton" }, select: { upstreamRemoteUrl: true } });
+    return { kind: "refreshed", root: "/mirror" };
+  });
   external.merge.mockImplementation(async readDb => { await readDb.workroom.findMany({where:{backlogItemId:item.itemId}}); return "merged"; });
   external.deployment.mockResolvedValue({kind:"unavailable",reason:"no deployment"});
-  return {db,item,change:()=>{head="new-head";}};
+  return {db,item,change:()=>{head="new-head";}, changeUpstream:()=>{upstreamRemoteUrl="https://github.com/fixture/new.git";}};
 }
 describe("completion signal preparation", () => {
   it("prepares external signals once and only replays reads under the fence", async () => {
@@ -32,6 +38,17 @@ describe("completion signal preparation", () => {
     const f=fixture(); const prepared=await prepareSweepCompletionSignals(f.db as never,"row");
     f.change();
     await expect(prepared.assertCurrent(f.db as never)).rejects.toThrow("inputs changed");
+  });
+  it("fences the managed upstream read before reusing prepared signals", async () => {
+    const f=fixture(); const prepared=await prepareSweepCompletionSignals(f.db as never,"row");
+    f.changeUpstream();
+    await expect(prepared.assertCurrent(f.db as never)).rejects.toThrow("inputs changed");
+  });
+  it("carries a typed mirror failure into completion recovery", async () => {
+    const f=fixture();
+    external.refresh.mockResolvedValueOnce({ kind: "signal-unavailable", reason: "mirror-repository-mismatch" });
+    const prepared=await prepareSweepCompletionSignals(f.db as never,"row");
+    expect(prepared.dependencies.mergeSignalRefreshReason).toBe("mirror-repository-mismatch");
   });
   it("binds prepared signals to the exact item and work type", async () => {
     const f=fixture(); const prepared=await prepareSweepCompletionSignals(f.db as never,"row");

@@ -110,9 +110,9 @@ export const codeGraphReconcileScheduled = jobs.createFunction(
 
     // BI-DC2758DE (founder decision on DI-B26D16D64C62): keep the workspace
     // clone's origin/main current. It is otherwise fetched only when Build
-    // Studio starts a build, so the graph indexed an old main, the merge signal
-    // reported merged work as unmerged, and reviewers could not read recent
-    // artifacts (BI-B61B4FF3). Best-effort: a failed fetch never fails the job.
+    // Studio starts a build, so the graph could index old main and reviewers
+    // could miss recent artifacts (BI-B61B4FF3). Merge delivery uses its own
+    // mirror. Best-effort: a failed fetch never fails this job.
     const trunkRefresh = await step.run("refresh-workspace-trunk", async () => {
       const { getGitRoot } = await import("@/lib/build/code-graph/git-snapshot");
       const { refreshTrunkRef, trunkRefExists } = await import("@/lib/work-capsules/git-scanner");

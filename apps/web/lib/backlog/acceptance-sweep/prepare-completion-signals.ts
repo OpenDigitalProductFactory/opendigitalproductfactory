@@ -4,7 +4,7 @@ import type { BacklogCompletionDependencies } from "@/lib/backlog/initiative-rea
 import { resolveBacklogDeploymentClosure } from "@/lib/backlog/initiative-readiness/deployment-closure";
 import { repositoryReadRoots, refreshMergeSignalTrunk, resolveMergeDeliveryFromDb } from "@/lib/backlog/initiative-readiness/merge-delivery-signal";
 
-type SignalDb = Pick<typeof prisma, "backlogItem" | "backlogItemActivity" | "workroom" | "selfUpgradeRun" | "contributorInventorySnapshot">;
+type SignalDb = Pick<typeof prisma, "backlogItem" | "backlogItemActivity" | "workroom" | "selfUpgradeRun" | "contributorInventorySnapshot" | "platformDevConfig">;
 type Model = keyof SignalDb;
 type ReadMethod = "findUnique" | "findFirst" | "findMany";
 type Read = { model: Model; method: ReadMethod; args: unknown; value: string };
@@ -26,7 +26,7 @@ export async function prepareSweepCompletionSignals(db: SignalDb, rowId: string)
 }> {
   const reads: Read[] = [];
   let readFailed = false;
-  const capture = Object.fromEntries((["backlogItem", "backlogItemActivity", "workroom", "selfUpgradeRun", "contributorInventorySnapshot"] as const).map(model => [model,
+  const capture = Object.fromEntries((["backlogItem", "backlogItemActivity", "workroom", "selfUpgradeRun", "contributorInventorySnapshot", "platformDevConfig"] as const).map(model => [model,
     Object.fromEntries((["findUnique", "findFirst", "findMany"] as const).map(method => [method, async (args: unknown) => {
       try {
         const value = await (db[model] as unknown as ReadDelegate)[method](args);
@@ -37,7 +37,7 @@ export async function prepareSweepCompletionSignals(db: SignalDb, rowId: string)
   ])) as unknown as SignalDb;
   const item = await capture.backlogItem.findUnique({ where: { id: rowId }, select: { id: true, itemId: true, workType: true } });
   if (!item) throw new Error("Acceptance completion item disappeared");
-  await refreshMergeSignalTrunk();
+  const refresh = await refreshMergeSignalTrunk(undefined, undefined, capture);
   const identity = { itemRowId: item.id, itemId: item.itemId, workType: item.workType };
   const merge = await resolveMergeDeliveryFromDb(capture, identity);
   const deployment = await resolveBacklogDeploymentClosure({ itemId: item.itemId, workType: item.workType, roots: repositoryReadRoots(), db: capture });
@@ -49,6 +49,7 @@ export async function prepareSweepCompletionSignals(db: SignalDb, rowId: string)
   };
   return {
     dependencies: {
+      ...(refresh?.kind === "signal-unavailable" ? { mergeSignalRefreshReason: refresh.reason } : {}),
       resolveMergeDelivery: async args => { sameItem(args); return merge; },
       resolveDeploymentClosure: async args => { sameItem(args); return deployment; },
     },
