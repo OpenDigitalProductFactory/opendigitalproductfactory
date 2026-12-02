@@ -23,6 +23,7 @@ import { resolveLeaseRequestTiming } from "@/lib/nonprod/environment-lease-timin
 import type { ToolPack, ToolPackHandler } from "../tool-pack";
 import { nonprodLeaseDefinitions as definitions } from "./nonprod-lease-definitions";
 import { listNonprodEnvironmentLeases, toolSafeLease } from "@/lib/nonprod/lease-queries";
+import { explainLocalCiObservationHold, localCiObservationHold, LOCAL_CI_ENVIRONMENT } from "@/lib/nonprod/local-ci-observation-hold";
 
 // Per-key trimmed string coercer — a copy of the inline helper the former switch
 // cases used, so the pack owns its inputs without depending on mcp-tools.ts
@@ -450,6 +451,11 @@ async function claimNonprodEnvironmentLeaseHandler(
     };
   }
   if (result.status === "queued") {
+    const observationHold = environmentKey === LOCAL_CI_ENVIRONMENT
+      ? localCiObservationHold(result.poolPolicy)
+      : undefined;
+    const estimatedWaitMs = observationHold ? undefined : result.estimatedWaitMs;
+    const queueReason = observationHold ? explainLocalCiObservationHold(observationHold) : result.queueReason;
     const { checkpointNonprodLeaseWait } = await import("@/lib/nonprod/durable-wait");
     // A fresh preview checkpoint is already atomic with admission. Repeating it
     // outside the lock could revive a wait that a concurrent release settled.
@@ -461,21 +467,23 @@ async function claimNonprodEnvironmentLeaseHandler(
       lease: result.lease,
       queuePosition: result.queuePosition,
       waitDeadlineAt,
+      ...(observationHold ? { observationHold } : {}),
     });
     return {
       success: true,
       entityId: result.lease.leaseId,
       message: `Queued nonproduction environment lease ${result.lease.leaseId} at position ${result.queuePosition}`
-        + (result.estimatedWaitMs !== undefined ? `, estimated wait about ${Math.max(1, Math.round(result.estimatedWaitMs / 60_000))} min` : "")
-        + (result.queueReason ? `: ${result.queueReason}` : "."),
+        + (estimatedWaitMs !== undefined ? `, estimated wait about ${Math.max(1, Math.round(estimatedWaitMs / 60_000))} min` : "")
+        + (queueReason ? `: ${queueReason}` : "."),
       data: {
-        lease: toolLease,
+        lease: observationHold ? { ...toolLease, observationHold } : toolLease,
         admission: {
           status: "queued",
           queuePosition: result.queuePosition,
           waitAgeMs: result.waitAgeMs,
-          ...(result.estimatedWaitMs !== undefined ? { estimatedWaitMs: result.estimatedWaitMs } : {}),
-          ...(result.queueReason ? { queueReason: result.queueReason } : {}),
+          ...(estimatedWaitMs !== undefined ? { estimatedWaitMs } : {}),
+          ...(queueReason ? { queueReason } : {}),
+          ...(observationHold ? { observationHold } : {}),
           ...(result.policyVersion ? { policyVersion: result.policyVersion } : {}),
           resumeMode: "durable-task",
           taskRunId: durableWait.taskRunId,

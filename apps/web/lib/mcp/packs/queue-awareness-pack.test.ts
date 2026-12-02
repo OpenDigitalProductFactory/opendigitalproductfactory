@@ -17,6 +17,11 @@ vi.mock("@/lib/queue/dead-letters", () => ({
   readDeadLetters: (...a: unknown[]) => readDeadLetters(...a),
 }));
 
+const readLocalCiQueueObservationAlarm = vi.fn();
+vi.mock("@/lib/nonprod/lease-queries", () => ({
+  readLocalCiQueueObservationAlarm: (...args: unknown[]) => readLocalCiQueueObservationAlarm(...args),
+}));
+
 import { queueAwarenessPack } from "./queue-awareness-pack";
 
 function snap(over: Record<string, unknown> = {}) {
@@ -46,6 +51,7 @@ beforeEach(() => {
   readDeadLetters.mockResolvedValue([]);
   readQueueSnapshots.mockReset();
   readAtRiskQueues.mockReset();
+  readLocalCiQueueObservationAlarm.mockReset().mockResolvedValue(null);
 });
 
 describe("queueAwarenessPack", () => {
@@ -73,6 +79,24 @@ describe("queueAwarenessPack", () => {
     expect(queues[0]!.waitP95).toBe("45s");
     expect(queues[0]!.cycleP50).toBe("500ms");
     expect(queues[0]!.firstPassYield).toBe("90%");
+  });
+
+  it("shows a live typed local-CI alarm without waiting for the hourly rollup", async () => {
+    const alarm = {
+      queueKey: "compute:nonprod-local-integration-ci", health: "at-risk", depth: 2,
+      reasons: ["Host observation unavailable for 2 queued leases"],
+      observationHolds: [{ kind: "host-observation", reason: "host-observation-unmeasurable", count: 2 }],
+    };
+    readQueueSnapshots.mockResolvedValue([]);
+    readAtRiskQueues.mockResolvedValue([]);
+    readLocalCiQueueObservationAlarm.mockResolvedValue(alarm);
+    const result = await queueAwarenessPack.handlers.get_queue_status!(
+      { queueKey: "compute:nonprod-local-integration-ci" }, "u1",
+    );
+    expect(result.data?.queues).toEqual([alarm]);
+    expect(result.message).toContain("at-risk");
+    const atRisk = await queueAwarenessPack.handlers.list_at_risk_queues!({}, "u1");
+    expect(atRisk.data?.queues).toEqual([alarm]);
   });
 
   it("get_queue_status returns an honest empty message when no snapshot exists", async () => {
