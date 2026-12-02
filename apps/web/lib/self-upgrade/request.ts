@@ -6,6 +6,7 @@ import {
   admitSelfUpgrade,
   resolveCurrentSelfUpgradeTarget,
 } from "@/lib/self-upgrade/admission";
+import { validateExactUpgradeConfirmation, type ExactUpgradeConfirmation } from "./exact-confirmation";
 import { readSelfUpgradeSupport } from "@/lib/self-upgrade/support";
 import { prisma } from "@dpf/db";
 import { loadInstanceStance, prismaInstanceStanceStore } from "@/lib/install/instance-stance";
@@ -20,11 +21,18 @@ import {
 
 type RequestActorKind = UpgradeRequesterKind;
 
-type RequestSelfUpgradeInput = {
+type RoutineUpgradeRequest = {
   requestedBy: string;
   actorKind: RequestActorKind;
   now?: Date;
+  exact?: never;
 };
+type RequestSelfUpgradeInput = RoutineUpgradeRequest | (
+  Omit<RoutineUpgradeRequest, "actorKind" | "exact"> & {
+    actorKind: "agent";
+    exact: { confirmation: ExactUpgradeConfirmation; agentId?: string };
+  }
+);
 
 export type RequestSelfUpgradeResult =
   | {
@@ -84,12 +92,29 @@ export type RequestSelfUpgradeResult =
       targetKind: "unknown";
       message: string;
     }
+  | { success: false; status: "exact_confirmation_refused"; reason: string; message: string }
   | {
       success: false;
       status: "dispatch_failed";
       runId: string;
       message: string;
     };
+
+const exactConfirmationMessages: Record<string, string> = {
+  "human-override-required": "Only a human operator can confirm this release from /ops/self-upgrade on this installation.",
+  "self-upgrade-grant-required": "The requesting coworker needs a current self-upgrade grant on this installation.",
+  "target-unavailable": "No verified release target is available. Read the self-upgrade queue status again.",
+  "target-binding-invalid": "The exact release binding is invalid. Read the self-upgrade queue status again.",
+  "target-changed": "The release changed. Read the self-upgrade queue status and review the new target.",
+  "maintenance-limit-changed": "Refresh and review the new maintenance limit before installing.",
+  disabled: "Self-upgrade is disabled on this installation.",
+  "outside-window": "This exact release was not queued. Re-read the release and confirm inside the maintenance window.",
+  "blackout-period": "This exact release was not queued. Re-read the release and confirm after the operator blackout.",
+};
+
+function refuseExactConfirmation(reason: string): RequestSelfUpgradeResult {
+  return { success: false, status: "exact_confirmation_refused", reason, message: exactConfirmationMessages[reason] ?? "The exact upgrade confirmation was refused." };
+}
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "pending"]);
 
@@ -149,6 +174,8 @@ export async function readSelfUpgradeAdmission(
     };
   }
 
+  if (input.exact && !support.enabled) return { kind: "terminal", result: refuseExactConfirmation("disabled") };
+
   let instanceStance: Awaited<ReturnType<typeof loadInstanceStance>> | undefined;
   if (input.actorKind === "agent") {
     try {
@@ -202,9 +229,15 @@ export async function readSelfUpgradeAdmission(
   return { kind: "ready", now, timing };
 }
 
-export async function requestSelfUpgrade(
-  input: RequestSelfUpgradeInput,
-): Promise<RequestSelfUpgradeResult> {
+export function requestSelfUpgrade(
+  input: RoutineUpgradeRequest,
+): Promise<Exclude<RequestSelfUpgradeResult, { status: "exact_confirmation_refused" }>>;
+export function requestSelfUpgrade(input: RequestSelfUpgradeInput): Promise<RequestSelfUpgradeResult>;
+export async function requestSelfUpgrade(input: RequestSelfUpgradeInput): Promise<RequestSelfUpgradeResult> {
+  const confirmed = input.exact
+    ? await validateExactUpgradeConfirmation(input.exact.confirmation, input.exact.agentId)
+    : null;
+  if (confirmed && !confirmed.ok) return refuseExactConfirmation(confirmed.error);
   const admissionCheck = await readSelfUpgradeAdmission(input);
   if (admissionCheck.kind === "terminal") return admissionCheck.result;
   const { now, timing } = admissionCheck;
@@ -212,6 +245,7 @@ export async function requestSelfUpgrade(
 
   // BI-2128872C AC-1: an agent outside the window is queued for the next one.
   if (timing.kind === "defer") {
+    if (input.exact) return refuseExactConfirmation(timing.reason);
     const deferral = await deferUpgradeToWindow({ requestedBy, decision: timing, now });
     return { success: true, status: "deferred_to_window", ...deferral };
   }
@@ -219,7 +253,7 @@ export async function requestSelfUpgrade(
   // Preserve the actual requester on any allowed outside-window run.
   const triggeredBy = timing.windowBypassed ? withWindowBypass(requestedBy) : requestedBy;
 
-  const target = await resolveCurrentSelfUpgradeTarget();
+  const target = confirmed?.data ?? await resolveCurrentSelfUpgradeTarget();
   if (!target) {
     return {
       success: true,
@@ -234,8 +268,9 @@ export async function requestSelfUpgrade(
     target,
     requestedForce: false,
     dryRun: false,
-    routine: input.actorKind === "agent",
+    routine: input.actorKind === "agent" && !input.exact,
     impactSummaryId: null,
+    ...(input.exact ? { confirmedReadyToSwapMaxMs: input.exact.confirmation.confirmedReadyToSwapMaxMs } : {}),
   });
   if (!admission.admitted) {
     return { success: true, status: "already_active", runId: admission.runId };
