@@ -113,7 +113,7 @@ describe("the design a gate judges (BI-4592CF69)", () => {
     const recovery = await resolveInitiativeReviewerRecovery({
       decision,
       currentAgentId: "AGT-AUTHOR",
-      db: { agentToolGrant: { findMany: async () => grants.map((grantKey) => ({
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: async () => grants.map((grantKey) => ({
         grantKey, agent: { agentId: "AGT-REVIEWER", displayName: "Reviewer", status: "active", archived: false, lifecycleStage: "production" },
       })) } },
       dispatchContext: { workroomId: "WC-1", repositoryFullName: "org/repo", branchName: "feat/x", headSha: "a".repeat(40) },

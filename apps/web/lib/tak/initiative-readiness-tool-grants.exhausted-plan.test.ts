@@ -23,7 +23,7 @@ describe("exact exhausted plan reviewer selection", () => {
       decision: { ...decision, unmet: [readinessRequirement({ code, state: "missing", accountableRole })] },
       currentAgentId: "AGT-AUTHOR", dispatchContext,
       canonicalArtifact: { resolved: true as const, path: "docs/superpowers/specs/recovery.md", providerBlobId: "b".repeat(40) },
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue([
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue([
         ...boundGrantRows(grant, "AGT-A", "First"), ...boundGrantRows(grant, "AGT-B", "Next"),
       ]) } },
       isPlanReviewExhausted: async (packet: { targetAgent: string }) => packet.targetAgent === "AGT-A",
@@ -34,7 +34,7 @@ describe("exact exhausted plan reviewer selection", () => {
     expect(recovery.reviewerRoutes[0]?.requestCoworker.requestKey).not.toBe(original.reviewerRoutes[0]?.requestCoworker.requestKey);
     expect(recovery.reviewerRoutes[0]?.requestCoworker.initiativeReviewBinding).toEqual(original.reviewerRoutes[0]?.requestCoworker.initiativeReviewBinding);
     const nextOnly = await resolveInitiativeReviewerRecovery({ ...input,
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows(grant, "AGT-B", "Next")) } },
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows(grant, "AGT-B", "Next")) } },
     });
     expect(nextOnly.reviewerRoutes[0]?.requestCoworker.requestKey).toBe(recovery.reviewerRoutes[0]?.requestCoworker.requestKey);
     const exhausted = await resolveInitiativeReviewerRecovery({ ...input, isPlanReviewExhausted: async () => true });

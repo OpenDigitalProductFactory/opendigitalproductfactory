@@ -210,3 +210,30 @@ The four stranded closeout BIs (BI-9FF39058, BI-33E1E5D7, BI-154689E7, BI-755653
 first work this capability closes: their rooms, at full proactivity, drive their own
 spec-approval (via `AGT-WS-REVIEW`, since a human authored the spec) and read PR #4946's
 merge as delivery/acceptance — reaching `done` without a hand-built receipt chain.
+
+## Scoped fix: independent spec approval after design review (BI-B420985F)
+
+BI-B420985F owns this implementation. On a repository-backed Workroom, a current
+`design-spec` pass establishes two identities the `spec-approval` route must not
+reuse: the actor who passed the checklist and the artifact author. The requesting
+actor is not a substitute for either identity.
+
+1. Reproduce against a named revision of the shared readiness resolver. Cover a
+   qualified alternate and no qualified alternate, with the same immutable design
+   in both regressions. Record author research before claiming implementation.
+2. In the shared resolver, read the latest governed design-spec receipt for the
+   item. Apply separation only to a passing receipt for the selected repository,
+   path, and blob. Unchanged bytes remain the same design at a later Workroom
+   head. Compare both recorded agent identities and their canonical principal
+   aliases. Apply the existing eligibility, exhaustion, and packet construction
+   rules without changing the grants or the exact Workroom-head/source binding.
+3. If the remaining roster has no eligible coworker, return the existing
+   `no-eligible-reviewer` staffing hold, naming the accountable
+   `design-checklist-reviewer` role and the need to staff a qualified distinct
+   approver. If the receipt or identity lookup is unavailable, report that
+   explicitly instead of silently routing. Neither hold satisfies the gate.
+   Confirm both paths and the stale-receipt control before independent review.
+
+This slice does not add a grant, change the receipt writer, or alter design-spec,
+plan-review, or non-repository review routing. It does not publish a temporary
+design branch or declare another independently shippable plan deliverable.

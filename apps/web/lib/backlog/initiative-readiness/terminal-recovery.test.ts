@@ -212,7 +212,7 @@ describe("terminal initiative recovery", () => {
     const architect = { agentId: "AGT-EA", displayName: "Enterprise Architect", status: "active", archived: false, lifecycleStage: "production" };
     ports.resolveRecovery.mockImplementation((input) => resolveInitiativeReviewerRecovery({
       ...input,
-      db: { agentToolGrant: { findMany: async () => [
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: async () => [
         { grantKey: "initiative_design_review", agent: reviewer },
         { grantKey: "file_read", agent: reviewer },
         { grantKey: "initiative_architecture_review", agent: architect },

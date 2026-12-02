@@ -124,7 +124,7 @@ function prepare(gate: readonly [typeof gates[number][0], typeof gates[number][1
     dispatchContext: { workroomId: "WC-ROUNDTRIP", repositoryFullName: "org/repo", branchName: "feat/roundtrip", headSha: "a".repeat(40) },
     canonicalArtifact: { resolved: true as const, path: "docs/superpowers/specs/roundtrip.md", providerBlobId: "b".repeat(40) },
     planArtifact: { resolved: true as const, path: "docs/superpowers/plans/roundtrip.md", commitSha: "a".repeat(40), providerBlobId: "c".repeat(40) },
-    db: { backlogItem: { findUnique: async () => ({ claimedByAgentId: claimant() }) },
+    db: { backlogItemActivity: { findMany: async () => [] }, backlogItem: { findUnique: async () => ({ claimedByAgentId: claimant() }) },
       agentToolGrant: { findMany: async () => (disposesDependency ? ["AGT-CLAIMANT", "AGT-REVIEWER"] : ["AGT-REVIEWER"])
         .flatMap(agentId => ["initiative_design_review", "initiative_architecture_review", "initiative_evidence_write", "file_read"].map(grantKey => ({
           grantKey, agent: { agentId, displayName: "Reviewer", status: "active", archived: false, lifecycleStage: "production" },

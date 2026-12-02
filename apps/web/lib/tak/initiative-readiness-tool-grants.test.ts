@@ -89,7 +89,7 @@ describe("initiative readiness recovery routing", () => {
         readinessRequirement({ code: "SPEC_APPROVAL_REQUIRED", state: "missing", accountableRole: "design-checklist-reviewer" }),
       ] },
       currentAgentId: "AGT-AUTHOR",
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows("initiative_design_review", "AGT-REVIEW", "Reviewer")) } },
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows("initiative_design_review", "AGT-REVIEW", "Reviewer")) } },
       dispatchContext, canonicalArtifact, planArtifact,
     });
     const plan = recovery.reviewerRoutes.find((route) => route.gate === "plan-review")!.requestCoworker;
@@ -323,7 +323,7 @@ describe("initiative readiness recovery routing", () => {
     const recovery = await resolveInitiativeReviewerRecovery({
       decision,
       currentAgentId: "AGT-AUTHOR",
-      db: { agentToolGrant: { findMany } },
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany } },
       dispatchContext,
       canonicalArtifact,
       expectedCurrentBaselineId: null,
@@ -613,7 +613,7 @@ describe("initiative readiness recovery routing", () => {
         ],
       },
       currentAgentId: "AGT-AUTHOR",
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue([
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue([
         ...boundGrantRows("initiative_design_review", "AGT-WS-REVIEW", "Independent Reviewer"),
         grantRow("backlog_write", "AGT-WS-BUILD", "Build Specialist"),
       ]) } },
