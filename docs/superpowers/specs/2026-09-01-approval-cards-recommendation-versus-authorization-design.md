@@ -680,3 +680,61 @@ standing-ruling behaviour. Nothing is auto-approved. The `question` field of
 the decision tool is unchanged: it still carries context for scoring.
 Requiring a brief would break existing callers, so a missing brief degrades
 to the fallback.
+
+## Served check that an ordinary tool's effect is established — BI-5C5DF972, 2026-12-01
+
+### Observed problem
+
+The served approval script (`apps/web/scripts/approval-disclosure-verification.ts`,
+run by the UX route sweep) asserted that the discovery-triage card did not
+show "Reversibility is not established." After BI-713DF34D the card no longer
+renders that sentence, so the assertion could not fail: a card that reverted
+to an unverified effect would still pass.
+
+### Decision
+
+The discovery-triage branch fails on any primary-copy wording that says the
+effect is not established: `effectUnknown`, `effectNotEstablished`,
+`posture.unverified`, or `undo.unverified` as the value of the "Can it be
+undone" row. The card text is the same `innerText` read the scenario already
+makes, so text inside a closed Details or a hidden element is left out. The
+undo value is the `innerText` of the row's own `dd`, read in the page, so text
+the value keeps inside a closed Details does not count. Visibility is judged on
+the undo term and value elements themselves: either one hidden by `display`,
+`visibility` or `opacity` makes the row absent. Styling on elements inside the
+value is not judged. The read skips extra terms but stops at another
+recognised row label, matched by its markup text so that a hidden label still
+counts, and a value is never borrowed from the next row.
+
+The per-card checks are one function, `checkInitialCard`, called by the
+scenario loop. Before the scenarios run, `verifyInitialCardChecks` drives that
+same function in headless Chromium against seventeen local card fixtures. A
+known effect must pass, and so must each wording kept only inside a closed
+Details, in a hidden row, under a hidden label, as a hidden or transparent
+value, inside a closed Details within the undo value, or before a hidden
+next-row label. Each wording on view
+must fail, as must an undo value read past an extra term or after a hidden
+row. The served run records the number of fixtures it actually mounted and
+checked as `initialCardSelfTest`.
+
+`verifyScenarioRunner` then drives the scenario runner itself offline. CI
+identity, the signed-in owner, fixture records and result files are stubbed
+through one `ScenarioBoundaries` object; the browser, pages and checks are the
+runner's own. Every fixture must mount before the first scenario page opens,
+and a visibly bad first discovery-triage card must stop the run with the
+triage failure before anything is measured or written. The served run starts
+with this guard, and `--self-test` runs both without a running install.
+
+Whatever the run acquires is released on any throw, last acquired first:
+envelope removal, then the scoped fixture cleanup, then the browser, then the
+database connection. Each release is attempted even when an earlier one
+throws, and the run's own error is the one reported. A release error fails a
+run that otherwise passed, so a cleanup failure never leaves a passing
+receipt. Unit tests drive the served binding over a mocked database and
+session with a failed browser launch, a failed first result write, and a
+failed envelope removal.
+
+### Non-goals
+
+No change to card copy, budgets, fixtures, authority or the scenarios
+themselves.
