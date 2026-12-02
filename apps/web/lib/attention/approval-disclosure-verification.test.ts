@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { APPROVAL_FIXTURE_WORKROOM_SOURCE, assertApprovalVerificationRuntime, assertApprovalScenarioBudget } from "../../scripts/approval-disclosure-verification";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  APPROVAL_FIXTURE_WORKROOM_SOURCE,
+  assertApprovalVerificationRuntime,
+  assertApprovalScenarioBudget,
+  bindServedBoundaries,
+  verifyApprovalDisclosure,
+} from "../../scripts/approval-disclosure-verification";
 
 import { isWorkCapsuleSource } from "../work-capsules";
 
@@ -52,5 +61,73 @@ describe("approval scenario acceptance", () => {
   });
   it("rejects any serious or critical violation in the approval card", () => {
     expect(() => assertApprovalScenarioBudget(sample(), 1)).toThrow();
+  });
+});
+
+// The served run releases everything it acquired on any throw: the scoped
+// fixture cleanup is still attempted when removing the envelopes fails, the
+// browser closes, the database disconnects, and the run's own error is the one
+// reported. The real served binding runs over a mocked database and session.
+describe("approval scenario run releases what it acquired", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  function served(blockResults = false) {
+    const dir = mkdtempSync(join(tmpdir(), "approval-release-"));
+    dirs.push(dir);
+    // A file where the result directory should be makes the first result write throw.
+    const out = blockResults ? join(dir, "results") : dir;
+    if (blockResults) writeFileSync(out, "a file, not a directory");
+    const tx = {
+      coworkerActionEnvelope: { count: vi.fn(async () => 0), deleteMany: vi.fn(async () => ({ count: 0 })) },
+      workroom: { count: vi.fn(async () => 0), create: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({ count: 0 })) },
+      taskRun: { count: vi.fn(async () => 0), create: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({ count: 0 })) },
+      agentThread: { count: vi.fn(async () => 0), create: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    };
+    const prisma = {
+      $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
+      $disconnect: vi.fn(async () => {}),
+      user: { findUniqueOrThrow: vi.fn(async () => ({ email: "owner@example.test" })) },
+      principalAlias: { findFirstOrThrow: vi.fn(async () => ({ principalId: "principal-1" })) },
+      coworkerActionEnvelope: { deleteMany: vi.fn(async () => { throw new Error("envelope removal refused"); }) },
+    };
+    const page = { setContent: vi.fn(async () => { throw new Error("offline page refused"); }) };
+    const context = {
+      newPage: vi.fn(async () => page),
+      route: vi.fn(async () => {}),
+      request: { get: vi.fn(async () => ({ ok: () => true,
+        json: async () => ({ user: { id: "user-1", email: "owner@example.test" } }) })) },
+    };
+    const browser = { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
+    const boundaries = bindServedBoundaries({ origin: "http://localhost:3000", sourceSha: "a".repeat(40), runKey: "ux-approval-1-1" },
+      () => "a".repeat(40), prisma as never, out);
+    boundaries.launch = vi.fn(async () => browser as never);
+    return { boundaries, prisma, tx, browser };
+  }
+
+  it("disconnects the database when the browser cannot launch", async () => {
+    const run = served();
+    run.boundaries.launch = vi.fn(async () => { throw new Error("browser launch refused"); });
+    await expect(verifyApprovalDisclosure(run.boundaries)).rejects.toThrow("browser launch refused");
+    expect(run.prisma.$disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the browser and disconnects when the first result cannot be written", async () => {
+    const run = served(true);
+    await expect(verifyApprovalDisclosure(run.boundaries)).rejects.toThrow(/EEXIST|ENOTDIR/);
+    expect(run.browser.close).toHaveBeenCalledTimes(1);
+    expect(run.prisma.$disconnect).toHaveBeenCalledTimes(1);
+    expect(run.tx.workroom.create).not.toHaveBeenCalled();
+  });
+
+  it("still cleans up the scoped fixtures when removing the envelopes throws, and reports the run's own error", async () => {
+    const run = served();
+    await expect(verifyApprovalDisclosure(run.boundaries)).rejects.toThrow("offline page refused");
+    expect(run.tx.workroom.create).toHaveBeenCalledTimes(1);
+    expect(run.prisma.coworkerActionEnvelope.deleteMany).toHaveBeenCalledTimes(1);
+    expect(run.tx.workroom.deleteMany).toHaveBeenCalledTimes(1);
+    expect(run.tx.coworkerActionEnvelope.deleteMany).toHaveBeenCalledTimes(1);
+    expect(run.browser.close).toHaveBeenCalledTimes(1);
+    expect(run.prisma.$disconnect).toHaveBeenCalledTimes(1);
   });
 });

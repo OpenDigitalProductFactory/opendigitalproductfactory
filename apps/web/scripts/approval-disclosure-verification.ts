@@ -196,6 +196,8 @@ function initialCardFixtures(): Array<{ name: string; html: string; fails: boole
     { name: "hidden undo row before the real row", html: triageFixture({ rows: hiddenRow(PRIMARY_COPY.undo.unverified) + knownRow }), fails: false },
     { name: "hidden undo value under a shown term",
       html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dd hidden>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
+    { name: "transparent undo value",
+      html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dd style="opacity: 0">${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
     { name: "hidden undo term over a shown value",
       html: triageFixture({ rows: `<div><dt hidden>${PRIMARY_COPY.undoLabel}</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
     { name: "shown undo value after a hidden row", html: triageFixture({ rows: hiddenRow("Known") + unverifiedRow }), fails: true },
@@ -237,6 +239,7 @@ type FixtureScope = ReturnType<typeof approvalFixtureScope>;
 export type ScenarioBoundaries = {
   runtime: { origin: string; sourceSha: string; runKey: string };
   headSha(): string;
+  launch(): Promise<Browser>;
   newContext(browser: Browser, options: BrowserContextOptions): Promise<BrowserContext>;
   owner(context: BrowserContext): Promise<{ userId: string; principalId: string }>;
   fixtures: {
@@ -256,9 +259,16 @@ async function servedBoundaries(): Promise<ScenarioBoundaries> {
   check(headSha() === runtime.sourceSha, "CI source identity differs from its declared build");
   // No database import, browser launch or fixture access before the boundary above.
   const { prisma } = await import("@dpf/db");
+  return bindServedBoundaries(runtime, headSha, prisma, OUT);
+}
+
+/** The served boundaries over an already-imported database client and a result directory. */
+export function bindServedBoundaries(runtime: ScenarioBoundaries["runtime"], headSha: () => string,
+  prisma: Parameters<typeof prepareApprovalFixtures>[0], out: string): ScenarioBoundaries {
   return {
     runtime,
     headSha,
+    launch: () => chromium.launch({ headless: true }),
     newContext: (browser, options) => browser.newContext({ ...options, storageState: resolve(ROOT, "e2e/.auth/state.json") }),
     async owner(context) {
       const response = await context.request.get(runtime.origin + "/api/auth/session");
@@ -283,10 +293,10 @@ async function servedBoundaries(): Promise<ScenarioBoundaries> {
       cleanup: scope => cleanupApprovalFixtures(prisma, scope),
     },
     writeResult(name, data) {
-      mkdirSync(OUT, { recursive: true });
-      writeFileSync(resolve(OUT, name), data);
+      mkdirSync(out, { recursive: true });
+      writeFileSync(resolve(out, name), data);
     },
-    resultPath: name => resolve(OUT, name),
+    resultPath: name => resolve(out, name),
     close: () => prisma.$disconnect(),
   };
 }
@@ -294,20 +304,26 @@ async function servedBoundaries(): Promise<ScenarioBoundaries> {
 export async function verifyApprovalDisclosure(boundaries?: ScenarioBoundaries) {
   const io = boundaries ?? await servedBoundaries();
   const { runtime } = io;
-  const browser = await chromium.launch({ headless: true });
   const contexts: Array<{ context: BrowserContext; page: Page; layout: "desktop" | "mobile"; theme: "light" | "dark" }> = [];
   let unexpectedDecisionPosts = 0;
   const roomId = "WC-" + runtime.runKey.toUpperCase();
   let ownedScope: FixtureScope | undefined;
   const captures: unknown[] = [];
   let execution: Record<string, unknown> | undefined;
-  io.writeResult("execution.json", JSON.stringify({ status: "running", sourceSha: runtime.sourceSha, runKey: runtime.runKey }));
+  // Released last-acquired first; each release is attempted even when an earlier one throws.
+  const releases: Array<() => Promise<unknown>> = [() => io.close()];
+  let failure: { error: unknown } | undefined;
 
   async function removeEnvelopes() {
     if (ownedScope) await io.fixtures.removeEnvelopes(ownedScope);
   }
 
   try {
+    const browser = await io.launch();
+    releases.push(() => browser.close());
+    releases.push(async () => { if (ownedScope) await io.fixtures.cleanup(ownedScope); });
+    releases.push(removeEnvelopes);
+    io.writeResult("execution.json", JSON.stringify({ status: "running", sourceSha: runtime.sourceSha, runKey: runtime.runKey }));
     for (const layout of ["desktop", "mobile"] as const) for (const theme of ["light", "dark"] as const) {
       const context = await io.newContext(browser, {
         viewport: layout === "mobile" ? { width: 320, height: 900 } : { width: 1440, height: 1000 },
@@ -478,14 +494,14 @@ export async function verifyApprovalDisclosure(boundaries?: ScenarioBoundaries) 
     execution = { status: "passed", sourceSha: runtime.sourceSha, runKey: runtime.runKey,
       cases: cases.length, closedCaptures: captures.length, initialCardSelfTest, keyboardCaptures: 2, stateRetentionFaultInjection: "passed",
       interceptedDecisionPosts: interceptedPosts, serverAuthorizations: 0, fixtureCleanup: "completed", captures };
-  } finally {
-    try {
-      await removeEnvelopes();
-      if (ownedScope) await io.fixtures.cleanup(ownedScope);
-    } finally {
-      try { await browser.close(); } finally { await io.close(); }
-    }
+  } catch (error) {
+    failure = { error };
   }
+  // The run's own error is the one reported; a release error is reported only when the run itself passed.
+  for (const release of releases.reverse()) {
+    try { await release(); } catch (error) { failure ??= { error }; }
+  }
+  if (failure) throw failure.error;
   check(execution, "No complete scenario result was produced");
   // A cleanup failure cannot leave a passing receipt or success message.
   io.writeResult("execution.json", JSON.stringify(execution, null, 2));
@@ -526,6 +542,7 @@ export async function verifyScenarioRunner(): Promise<number> {
   const boundaries: ScenarioBoundaries = {
     runtime: { origin, sourceSha: "0".repeat(40), runKey: "ux-approval-0-0" },
     headSha: () => "0".repeat(40),
+    launch: () => chromium.launch({ headless: true }),
     async newContext(browser, options) {
       const context = await browser.newContext(options);
       await context.route(origin + "/**", (route, request) => {
