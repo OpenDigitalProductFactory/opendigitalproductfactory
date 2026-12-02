@@ -97,12 +97,13 @@ class InstalledCopyFreshnessTest(unittest.TestCase):
         line = lines[0]
         self.assertTrue(line.startswith("WARN: "), line)
         self.assertIn(str(shared), line)
-        self.assertIn("0.2.5", line)
-        self.assertIn("0.2.8", line)
-        self.assertIn(STALE_URL, line)
-        self.assertIn("bearer", line)
-        self.assertIn("https://localhost/api/mcp/v1", line)
-        self.assertIn("OAuth", line)
+        diagnostic = line.partition(f" at {shared}: ")[2].partition(". A client")[0]
+        self.assertIn("version 0.2.5", diagnostic)
+        self.assertIn("0.2.8", diagnostic)
+        self.assertIn(STALE_URL, diagnostic)
+        self.assertIn("bearer", diagnostic)
+        self.assertIn("https://localhost/api/mcp/v1", diagnostic)
+        self.assertIn("OAuth", diagnostic)
         self.assertIn(str(self.reference / "scripts" / "update_agent_toolchain.py"), line)
 
     def test_current_copies_everywhere_stay_quiet(self):
@@ -132,7 +133,7 @@ class InstalledCopyFreshnessTest(unittest.TestCase):
         lines = self.assess()
         self.assertEqual(len(lines), 1, lines)
         self.assertIn(str(cache), lines[0])
-        self.assertIn("content differs", lines[0])
+        self.assertTrue(lines[0].partition(f" at {cache}: ")[2].startswith("content differs"), lines)
 
     def test_cache_records_for_other_checkouts_are_not_this_sessions_concern(self):
         cache = install_copy(self.reference, self.home / ".claude" / "plugins" / "cache" / "dpf-platform-local" / "dpf-platform" / "0.2.5")
@@ -153,7 +154,7 @@ class InstalledCopyFreshnessTest(unittest.TestCase):
         self.assertEqual(self.assess({"DPF_MCP_URL": STALE_URL}), [])
         lines = self.assess()
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("connector", lines[0])
+        self.assertTrue(lines[0].partition(f" at {shared}: ")[2].startswith("connector "), lines)
 
     def test_a_poisoned_shared_endpoint_does_not_outrank_claudes_own(self):
         # BI-D6A6462A: stale checkouts set the shared DPF_MCP_URL to
@@ -170,7 +171,7 @@ class InstalledCopyFreshnessTest(unittest.TestCase):
         make_stale(shared)
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("WARN: ", result.stdout)
+        self.assertTrue(result.stdout.startswith("WARN: "), result.stdout)
         self.assertIn(str(shared), result.stdout)
 
     def test_cli_never_fails_the_session_on_unreadable_state(self):
@@ -296,15 +297,16 @@ class ManifestReferenceTest(unittest.TestCase):
         self.assertEqual(report["status"], "stale", report)
         self.assertEqual(len(report["lines"]), 1, report)
         self.assertIn(str(shared), report["lines"][0])
-        self.assertIn("0.2.10", report["lines"][0])
-        self.assertIn(self.origin, report["lines"][0])
+        diagnostic, _, repair = report["lines"][0].partition(f" at {shared}: ")[2].partition(". Repair: ")
+        self.assertIn("0.2.10", diagnostic)
+        self.assertTrue(repair.startswith(f"update the DPF agent toolchain from {self.origin},"), repair)
 
     def test_same_version_different_content_is_stale(self):
         self.server.manifest = {**self.server.manifest, "packDigest": "0" * 64}  # type: ignore[attr-defined]
-        self.shared_copy()
+        shared = self.shared_copy()
         report = self.run_cli()
         self.assertEqual(report["status"], "stale", report)
-        self.assertIn("content differs", report["lines"][0])
+        self.assertTrue(report["lines"][0].partition(f" at {shared}: ")[2].startswith("content differs"), report)
 
     def test_explicit_manifest_url_wins_over_the_connector(self):
         self.shared_copy("https://elsewhere.invalid/api/mcp/v1")
@@ -337,8 +339,9 @@ class ManifestReferenceTest(unittest.TestCase):
         report = self.run_cli(env_extra={"DPF_MCP_URL": "http://127.0.0.1:9/api/mcp/v1"},
                               project=self.root / "repo")
         self.assertEqual(report["status"], "current", report)
-        self.assertIn(str(self.pack.resolve()), report["reference"])
-        self.assertIn("unreachable", report["reference"])
+        prefix = f"the reference pack at {self.pack.resolve()} ("
+        self.assertTrue(report["reference"].startswith(prefix), report)
+        self.assertIn("unreachable", report["reference"][len(prefix):])
 
     def test_malformed_manifest_is_unknown(self):
         self.server.manifest = {"hello": "world"}  # type: ignore[attr-defined]

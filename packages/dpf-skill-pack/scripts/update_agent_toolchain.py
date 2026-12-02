@@ -14,11 +14,12 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Mapping, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.parse import urlparse
@@ -2395,12 +2396,12 @@ def codex_hooks_file(home: Path) -> Path:
 
 
 def _dpf_hook_command(command: str, managed_hooks_dir: Path) -> bool:
-    if not command:
+    script = hook_script_path(command)
+    if script is None:
         return False
-    managed_prefix = str(managed_hooks_dir)
-    if managed_prefix in command and ".mjs" in command:
-        return True
-    return any(name in command for name in (*CODEX_BASH_GUARDS, *CODEX_ASK_GUARDS, *CODEX_WRITE_GUARDS, CLAIM_REFRESH_SCRIPT))
+    return script.parent == managed_hooks_dir or script.name in (
+        *CODEX_BASH_GUARDS, *CODEX_ASK_GUARDS, *CODEX_WRITE_GUARDS, CLAIM_REFRESH_SCRIPT
+    )
 
 
 def _build_codex_pre_tool_use_groups(managed: Path, *, dry_run: bool) -> list[dict[str, Any]]:
@@ -2683,10 +2684,35 @@ def hook_purposes(skill_pack: Path, event: str) -> dict[str, str]:
     return purposes
 
 
+def hook_script_path(command: str) -> PurePath | None:
+    """Read the script operand of a direct Node hook without evaluating the command."""
+    if not command or "\n" in command or "\r" in command:
+        return None
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    # The emitted form quotes paths, including literal Windows backslashes.
+    # Do not interpret a shell wrapper, redirect, or command chain as one hook.
+    lexer.escape = ""
+    try:
+        argv = list(lexer)
+    except ValueError:
+        return None
+    if len(argv) < 2 or any(token and all(c in "();<>|&" for c in token) for token in argv):
+        return None
+
+    def path_token(token: str) -> PurePath:
+        return PureWindowsPath(token) if PureWindowsPath(token).drive else PurePath(token)
+
+    if path_token(argv[0]).name.casefold() not in {"node", "node.exe"} or argv[1].startswith("-"):
+        return None
+    script = path_token(argv[1])
+    return script if script.suffix == ".mjs" else None
+
+
 def hook_script_basename(command: str) -> str | None:
-    """Extract the `*.mjs` script name from a hook `command` string."""
-    match = re.search(r"([A-Za-z0-9_.-]+\.mjs)", command or "")
-    return match.group(1) if match else None
+    script = hook_script_path(command)
+    return script.name if script is not None else None
 
 
 def hook_roster(skill_pack: Path) -> list[str]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -81,10 +82,10 @@ class GrokCredentialTest(unittest.TestCase):
         status, printed = self.converge(CLIENT, runner)
         self.assertEqual(status, "converged: refreshed")
         text = self.config.read_text(encoding="utf-8")
-        self.assertIn(f"bearer_token_file = {json.dumps(str(self.home / '.grok' / 'dpf-mcp-token'))}", text)
-        self.assertNotIn("bearer_token_env_var", text)
-        self.assertIn('url = "https://localhost/api/mcp/v1?tier=full"', text)
-        self.assertIn("tool_timeout_sec = 90", text)
+        self.assertIn(f"bearer_token_file = {json.dumps(str(self.home / '.grok' / 'dpf-mcp-token'))}", text.splitlines())
+        self.assertEqual(self._key_count(text, "bearer_token_env_var"), 0, text)
+        self.assertIn('url = "https://localhost/api/mcp/v1?tier=full"', text.splitlines())
+        self.assertIn("tool_timeout_sec = 90", text.splitlines())
         self.assertIn('[plugins]\nenabled = [ "dpf-platform" ]', text)
         write, refresh = runner.calls
         self.assertEqual(write["argv"][2:], ["write-client", "--config", str(self.config)])
@@ -142,12 +143,19 @@ class GrokCredentialTest(unittest.TestCase):
         status, _ = self.converge(CLIENT, FakeRunner(), )
         self.assertEqual(status, "converged: refreshed")
         text = self.config.read_text(encoding="utf-8")
-        self.assertIn("[mcp_servers.dpf]", text)
-        self.assertIn("url = ", text)
+        self.assertIn("[mcp_servers.dpf]", text.splitlines())
+        self.assertEqual(self._key_count(text, "url"), 1, text)
+
+    @staticmethod
+    def _key_count(text: str, key: str) -> int:
+        # Stock macOS Python has no tomllib. Count assignment lines, not
+        # substrings in values (such as the absolute token-file path).
+        key = re.escape(key)
+        return len(re.findall(rf"""(?m)^[ \t]*(?:{key}|"{key}"|'{key}')[ \t]*=""", text))
 
     @staticmethod
     def _dpf_tables(text: str) -> int:
-        return text.count('["mcp_servers"."dpf"]') + text.count("[mcp_servers.dpf]")
+        return sum(line.strip() in {'["mcp_servers"."dpf"]', "[mcp_servers.dpf]"} for line in text.splitlines())
 
     def test_finds_the_table_grok_itself_wrote_with_quoted_keys(self) -> None:
         # BI-E7806C0F: Grok rewrites its config as ["mcp_servers"."dpf"]. The
@@ -162,8 +170,8 @@ class GrokCredentialTest(unittest.TestCase):
         text = self.config.read_text(encoding="utf-8")
         self.assertEqual(self._dpf_tables(text), 1, text)
         # The quoted "url" key is the managed url: replaced, never left beside a second one.
-        self.assertEqual(text.count("url"), 1, text)
-        self.assertIn('["ui"]', text)
+        self.assertEqual(self._key_count(text, "url"), 1, text)
+        self.assertIn('["ui"]', text.splitlines())
 
     def test_heals_a_config_that_already_holds_two_dpf_tables(self) -> None:
         # What a 10-26 converge left on the dev host: Grok's quoted table plus
@@ -177,9 +185,9 @@ class GrokCredentialTest(unittest.TestCase):
         self.converge(CLIENT, FakeRunner())
         text = self.config.read_text(encoding="utf-8")
         self.assertEqual(self._dpf_tables(text), 1, text)
-        self.assertIn('"startup_timeout_sec" = 30', text)
-        self.assertIn('["sandbox"]', text)
-        self.assertEqual(text.count("url"), 1, text)
+        self.assertIn('"startup_timeout_sec" = 30', text.splitlines())
+        self.assertIn('["sandbox"]', text.splitlines())
+        self.assertEqual(self._key_count(text, "url"), 1, text)
         if tomllib is not None:
             self.assertIn("dpf", tomllib.loads(text)["mcp_servers"])
 
