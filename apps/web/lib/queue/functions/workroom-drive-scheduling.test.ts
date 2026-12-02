@@ -85,6 +85,11 @@ describe("dispatch identity across sequential stages", () => {
     h.tx.workroom.findUnique.mockImplementation(async () => ({ ...await readRoom(), id: "room", status: "working",
       leaseExpiresAt: h.input.lease.expiresAt, scopeClaims: [{ workShape: `${shape.key}@${shape.version}` }] }));
     const db = { ...h.tx, $executeRaw: vi.fn(),
+      $queryRaw: vi.fn(async () => [{
+        capsuleId: "WC-TEST",
+        drive: (h.readWorkspaceState() as { workroomDrive?: unknown }).workroomDrive ?? null,
+        itemId: "BI-TEST", organizationId: null, outcome: null, outcomeSource: null,
+      }]),
       $transaction: async <T>(work: (tx: unknown) => Promise<T>) => work(db),
       backlogItem: { findFirst: vi.fn(async () => ({ itemId: "BI-TEST" })) },
       workroomActivity: { ...h.tx.workroomActivity, findMany: vi.fn(async () => []) },

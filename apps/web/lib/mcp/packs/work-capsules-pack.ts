@@ -130,6 +130,7 @@ const definitions: RegisteredToolDefinition[] = [
         continuationTaskId: { type: "string", minLength: 1, maxLength: 512, description: "Continuation only: exact scheduled task whose own checkpoint must match this current room, branch, source and lease." },
         continuationStageKey: { type: "string", minLength: 1, maxLength: 512, description: "Continuation only: select a current manual branch instead of a task. Required when several stages are current; no task identity is invented." },
         continuationVersion: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Continuation only: prior digest. Changed facts or authenticated authority require a fresh read; this is not an execution permit." },
+        outcomeBindingVersion: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Continuation only: the outcomeBindingVersion a bound thread stored. Checked after admission, the stage/task binding (continuation_binding_stale wins) and the fresh final admission; then a changed organization, room, run, cycle, bound item or outcome content is refused as outcome_binding_mismatch, before any continuationVersion check. The outcome contentDigest is content equivalence, not a generation. The tuple itself is never accepted from the request." },
       },
       required: ["capsuleId"],
     },
