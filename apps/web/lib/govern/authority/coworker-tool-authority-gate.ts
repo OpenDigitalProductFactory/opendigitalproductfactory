@@ -495,12 +495,12 @@ export async function enforceCoworkerToolAuthority(
   }
 
   let decision = evaluateCoworkerAuthority(input);
-  if (decision.outcome === "require-approval" && !input.approval
-    && execution.context?.approvalCompletion !== "platform"
-    && execution.context?.allowApprovalRequest !== false
-    && execution.toolName === "request_self_upgrade") {
+  if (decision.outcome === "require-approval" && execution.toolName === "request_self_upgrade") {
     const { preflightUnadmittedUpgrade } = await import("@/lib/self-upgrade/request-approval-preflight");
-    const result = await preflightUnadmittedUpgrade(execution, decision.approvalBinding);
+    const result = await preflightUnadmittedUpgrade(execution, decision.approvalBinding, {
+      observeRoutineQueue: !input.approval && execution.context?.approvalCompletion !== "platform"
+        && execution.context?.allowApprovalRequest !== false,
+    });
     if (result) return { outcome: "not-admitted", result };
   }
   if (decision.outcome !== "deny" && ["release_workroom_scope", "release_capsule_scope"].includes(execution.toolName)) {
