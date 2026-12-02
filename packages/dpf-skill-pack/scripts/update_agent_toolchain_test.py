@@ -976,6 +976,122 @@ class ClaudeInstallTest(unittest.TestCase):
 
 
 class ClaudeCopyOnlyTest(unittest.TestCase):
+    def _signed_copy_fixture(self, root: Path):
+        import shutil
+        from installed_copy_freshness import delivered_digest, delivered_version
+        from portal_source_test import signed_manifest
+
+        home, pack, report = root / "home", root / "pack", root / "report.json"
+        origin = "https://localhost:9443"
+        updater.write_json(pack / ".claude-plugin/plugin.json", {"name": updater.PLUGIN_NAME, "version": "0.2.22"})
+        updater.write_text_if_changed(pack / "skills/fake/SKILL.md", "new signed content")
+        digest, version = delivered_digest(pack), delivered_version(pack)
+        manifest = signed_manifest({"packVersion": "0.2.22", "packDigest": digest,
+                                    "archiveSha256": "a" * 64, "mcpEndpoint": origin + "/api/mcp/v1"})
+        manifest_file = root / "manifest.json"
+        updater.write_json(manifest_file, manifest)
+        updater.write_json(home / ".dpf/trusted-installations.json",
+                           {"installations": {origin: {"deviceId": manifest["deviceId"], "pinnedAt": "original"}}})
+        shared = updater.shared_managed_plugin_path(home)
+        shutil.copytree(pack, shared)
+        updater.write_text_if_changed(shared / "skills/fake/SKILL.md", "old content")
+        updater.ensure_claude_marketplace(home, "0.2.22", dry_run=False)
+        args = ["--claude-copy-only", "--copy-source-origin", origin, "--portal-manifest", str(manifest_file),
+                "--skill-pack-path", str(pack), "--report-json", str(report)]
+        return home, shared, version, digest, report, args
+
+    def test_failed_project_refresh_is_visible_and_resumes_the_missing_registration(self) -> None:
+        import shutil
+        from installed_copy_freshness import delivered_digest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, shared, version, digest, report, args = self._signed_copy_fixture(root)
+            project, cache = root / "project", root / "cache"
+            settings = project / ".claude/settings.json"
+            updater.write_json(settings, {"enabledPlugins": {"unrelated": True}})
+            original_settings = settings.read_bytes()
+            shutil.copytree(shared, cache)
+            registration = {"scope": "project", "projectPath": str(project), "version": "0.2.22", "installPath": str(cache)}
+            entries = [registration]
+            installed = {"version": 2, "plugins": {updater.CLAUDE_PLUGIN_ID: entries, "unrelated": [{"scope": "user"}]}}
+            registrations = updater.claude_installed_plugins_path(home)
+            updater.write_json(registrations, installed)
+            recovery = home / ".dpf/toolchain-agent/claude-copy-recovery.json"
+            attempts = []
+            recovery_targets_at_cli = []
+
+            def run(command, **kwargs):
+                if command[2:] == ["marketplace", "list", "--json"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps([
+                        {"name": updater.MARKETPLACE_NAME, "path": str(home / ".agents/plugins")}
+                    ]), "")
+                self.assertEqual(Path(kwargs["cwd"]), project)
+                self.assertEqual(command[3:6], [updater.CLAUDE_PLUGIN_ID, "--scope", "project"])
+                recovery_targets_at_cli.append(json.loads(recovery.read_text())["targets"] if recovery.is_file() else None)
+                attempts.append(command[2])
+                if command[2] == "uninstall":
+                    entries.clear()
+                    updater.write_json(registrations, installed)
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                self.assertEqual(command[2], "install")
+                if attempts.count("install") == 1:
+                    return subprocess.CompletedProcess(command, 7, "", "")
+                shutil.copytree(shared, cache, dirs_exist_ok=True)
+                entries.append({**registration, "version": version})
+                updater.write_json(registrations, installed)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary", return_value="/fake/claude"
+            ), patch("subprocess.run", side_effect=run) as native:
+                self.assertEqual(updater._main(args), 1)
+                self.assertEqual(entries, [])
+                self.assertTrue(json.loads(report.read_text()).get("recoveryPending"))
+                self.assertEqual(delivered_digest(shared), digest)
+                self.assertEqual(json.loads(updater.claude_marketplace_path(home).read_text())["plugins"][0]["version"],
+                                 version)
+                self.assertEqual(settings.read_bytes(), original_settings)
+                before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                native.reset_mock()
+                self.assertEqual(updater._main(args + ["--dry-run"]), 0)
+                self.assertTrue(json.loads(report.read_text())["recoveryPending"])
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
+                native.assert_not_called()
+                self.assertEqual(updater._main(args), 0)
+                self.assertEqual(attempts, ["uninstall", "install", "install"])
+                self.assertEqual(recovery_targets_at_cli, [[{"scope": "project", "projectPath": str(project)}]] * 3)
+                self.assertFalse(json.loads(report.read_text())["recoveryPending"])
+                self.assertFalse(recovery.exists())
+                self.assertEqual(delivered_digest(cache), digest)
+                self.assertEqual(settings.read_bytes(), original_settings)
+                self.assertEqual(json.loads(registrations.read_text())["plugins"]["unrelated"], [{"scope": "user"}])
+
+    def test_unsupported_or_malformed_dpf_registration_refuses_before_any_repair(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, shared, version, _digest, report, args = self._signed_copy_fixture(root)
+            registrations = updater.claude_installed_plugins_path(home)
+            for record, reason in (
+                ("not a record", "object"),
+                ({"scope": "managed", "version": version, "installPath": str(shared)}, "scope"),
+                ({"scope": "project", "projectPath": str(root / "missing"), "version": version,
+                  "installPath": str(shared)}, "projectPath"),
+                ({"scope": "user", "version": version}, "installPath"),
+            ):
+                with self.subTest(reason=reason):
+                    updater.write_json(registrations, {"version": 2, "plugins": {updater.CLAUDE_PLUGIN_ID: [record]}})
+                    before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                    with patch.object(updater, "home_dir", return_value=home), patch.object(
+                        updater, "resolve_claude_binary", return_value=None
+                    ) as native:
+                        self.assertEqual(updater._main(args), 3)
+                        native.assert_not_called()
+                    refusal = json.loads(report.read_text())["refusal"]
+                    self.assertEqual(refusal["code"], "copy_registration_refused")
+                    self.assertIn(reason, refusal["reason"])
+                    self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
+
     def test_signed_preview_is_read_only_and_apply_refreshes_only_stale_dpf_copies(self) -> None:
         import shutil
         from installed_copy_freshness import delivered_digest, delivered_version
