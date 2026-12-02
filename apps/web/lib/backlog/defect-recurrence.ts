@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
+import { err, ok, type ActionResult } from "@/lib/shared/action-result";
 import { CLEAR_DEFERRAL_PROJECTION } from "./deferral-contract";
 import { isOwnedPreventionTarget, readPreventionReference } from "./defect-prevention";
 import { peerOwnedStatusRefusal } from "./peer-owned-item";
@@ -10,8 +11,15 @@ const selectItem = {
   workType: true, completedAt: true, status: true,
 } as const;
 
-type ReopenResult = { ok: true; itemId: string; preventionItemId: string | null; status: string; replayed?: true }
-  | { ok: false; error: string; message: string };
+type ReopenedDefect = { itemId: string; preventionItemId: string | null; status: string; replayed?: true };
+
+export const RECURRENCE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  recurrence_item_unavailable: "Report the recurrence on the installation that owns the original defect.",
+  recurrence_item_not_closed: "A recurrence must name a completed defect.",
+  invalid_recurrence_evidence: "Cite attributed failure evidence recorded on this defect after its last completion.",
+  recurrence_not_defect: "The item was not classified as a defect or declared break-fix.",
+  recurrence_prevention_unavailable: "The recorded prevention item is missing or not owned in this scope. No status changed.",
+};
 
 /** Only the governed status command enters here. A status edit alone is not recurrence. */
 export async function reopenDefectOnRecurrence(input: {
@@ -21,11 +29,11 @@ export async function reopenDefectOnRecurrence(input: {
   userId: string;
   agentId: string | null;
   reason: string | null;
-}): Promise<ReopenResult> {
-  return input.db.$transaction(async (tx): Promise<ReopenResult> => {
+}): Promise<ActionResult<ReopenedDefect>> {
+  return input.db.$transaction(async (tx): Promise<ActionResult<ReopenedDefect>> => {
     const item = await tx.backlogItem.findUnique({ where: { itemId: input.itemId }, select: selectItem });
     if (!item || peerOwnedStatusRefusal(item.itemId, item.body)) {
-      return { ok: false, error: "recurrence_item_unavailable", message: "Report the recurrence on the installation that owns the original defect." };
+      return err("recurrence_item_unavailable");
     }
     if (item.status !== "done" || !item.completedAt) {
       const prior = await tx.backlogItemActivity.findFirst({
@@ -35,11 +43,11 @@ export async function reopenDefectOnRecurrence(input: {
         ] },
         select: { payload: true },
       });
-      if (prior && isRecord(prior.payload)) return {
-        ok: true, itemId: item.itemId, status: item.status, replayed: true,
+      if (prior && isRecord(prior.payload)) return ok({
+        itemId: item.itemId, status: item.status, replayed: true,
         preventionItemId: typeof prior.payload.preventionItemId === "string" ? prior.payload.preventionItemId : null,
-      };
-      return { ok: false, error: "recurrence_item_not_closed", message: "A recurrence must name a completed defect." };
+      });
+      return err("recurrence_item_not_closed");
     }
     const failure = await tx.backlogItemActivity.findFirst({
       where: { id: input.evidenceId, backlogItemId: item.id, kind: "evidence",
@@ -52,7 +60,7 @@ export async function reopenDefectOnRecurrence(input: {
       ? Date.parse(payload.createdAt) : null;
     if ((failureKind !== "test_fail" && failureKind !== "ux_fail" && failureKind !== "manual_fail")
       || (observedAt !== null && (!Number.isFinite(observedAt) || observedAt <= item.completedAt.getTime() || observedAt > Date.now()))) {
-      return { ok: false, error: "invalid_recurrence_evidence", message: "Cite attributed failure evidence recorded on this defect after its last completion." };
+      return err("invalid_recurrence_evidence");
     }
     const closure = await tx.backlogItemActivity.findFirst({
       where: { backlogItemId: item.id, kind: "status_change", recordedAt: { gte: item.completedAt },
@@ -64,7 +72,7 @@ export async function reopenDefectOnRecurrence(input: {
     if (item.workType !== "bug" && !closedWith && !await tx.backlogItemActivity.findFirst({
       where: { backlogItemId: item.id, kind: "break_fix_declared" }, select: { id: true },
     })) {
-      return { ok: false, error: "recurrence_not_defect", message: "The item was not classified as a defect or declared break-fix." };
+      return err("recurrence_not_defect");
     }
     // For legacy done records only, use the explicitly linked item in the body.
     // A typed closure is authoritative even if someone edited the body later.
@@ -72,7 +80,7 @@ export async function reopenDefectOnRecurrence(input: {
     const target = previous?.kind === "backlog" && typeof previous.itemId === "string"
       ? await tx.backlogItem.findUnique({ where: { itemId: previous.itemId }, select: selectItem }) : null;
     if (previous?.kind === "backlog" && (!target || !isOwnedPreventionTarget(item, target))) {
-      return { ok: false, error: "recurrence_prevention_unavailable", message: "The recorded prevention item is missing or not owned in this scope. No status changed." };
+      return err("recurrence_prevention_unavailable");
     }
     const preventionItemId = target?.itemId ?? null;
     for (const entry of [item, ...(target && REOPEN.has(target.status) ? [target] : [])]) {
@@ -90,6 +98,6 @@ export async function reopenDefectOnRecurrence(input: {
         recordedById: input.userId, recordedByAgentId: input.agentId,
       } });
     }
-    return { ok: true, itemId: item.itemId, preventionItemId, status: "open" };
+    return ok({ itemId: item.itemId, preventionItemId, status: "open" });
   }, { isolationLevel: "Serializable" });
 }

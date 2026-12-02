@@ -355,11 +355,13 @@ async function updateBacklogItemStatus(
     if (target !== "open" || !evidenceId) return {
       success: false, error: "invalid_recurrence_evidence", message: "Recurrence needs status=open and a failure activity ID.",
     };
-    const { reopenDefectOnRecurrence } = await import("@/lib/backlog/defect-recurrence");
-    const reopened = await reopenDefectOnRecurrence({
+    const { reopenDefectOnRecurrence, RECURRENCE_ERROR_MESSAGES } = await import("@/lib/backlog/defect-recurrence");
+    const recurrence = await reopenDefectOnRecurrence({
       db: prisma, itemId: itemIdRaw, evidenceId, userId, agentId: context?.agentId ?? null, reason,
     });
-    if (!reopened.ok) return { success: false, error: reopened.error, message: reopened.message };
+    if (!recurrence.ok) return { success: false, error: recurrence.error,
+      message: RECURRENCE_ERROR_MESSAGES[recurrence.error] ?? "No recurrence was recorded." };
+    const reopened = recurrence.data;
     if (!reopened.replayed) {
       void import("@/lib/queue/bridges/backlog-bridge").then(async ({ bridgeBacklogItemToWorkItem }) => {
         await bridgeBacklogItemToWorkItem(reopened.itemId);
