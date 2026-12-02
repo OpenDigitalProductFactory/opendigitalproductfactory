@@ -14,10 +14,20 @@ let head: string;
 let baseTree: string;
 let headTree: string;
 let expected: Buffer;
+const inheritedGitConfig = new Map<string, string>();
 const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args]);
 const out = (...args: string[]) => git(...args).toString().trim();
 
 beforeAll(() => {
+  // The real gate and portal readers inherit this worker's environment.
+  // Pregate's process overrides must not mask the fixture repos' local widths.
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && /^GIT_CONFIG_(?:COUNT$|PARAMETERS$|KEY_|VALUE_)/.test(name)) {
+      inheritedGitConfig.set(name, value);
+      delete process.env[name];
+    }
+  }
+
   repo = mkdtempSync(join(tmpdir(), "review-artifact-source-"));
   git("init", "-q", "-b", "main");
   git("config", "user.email", "fixture@example.invalid");
@@ -38,8 +48,12 @@ beforeAll(() => {
   execFileSync("git", ["-C", authorRepo, "config", "core.abbrev", "9"]);
 });
 afterAll(() => {
-  rmSync(authorRepo, { recursive: true, force: true });
-  rmSync(repo, { recursive: true, force: true });
+  try {
+    rmSync(authorRepo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  } finally {
+    for (const [name, value] of inheritedGitConfig) process.env[name] = value;
+  }
 });
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -50,6 +64,10 @@ const request = (overrides: Record<string, unknown> = {}) => ({
 
 describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
   it("accepts the gate's digest from another clone with a different core.abbrev (BI-228253DB)", async () => {
+    const authorWidth = execFileSync("git", ["-C", authorRepo, "config", "--get", "core.abbrev"], { encoding: "utf8" }).trim();
+    const portalWidth = out("config", "--get", "core.abbrev");
+    expect([authorWidth, portalWidth]).toEqual(["9", "12"]);
+
     const legacyAuthorBytes = execFileSync("git", ["-C", authorRepo, "diff", "--binary", base, head]);
     expect(digest(legacyAuthorBytes)).not.toBe(digest(git("diff", "--binary", base, head)));
 
