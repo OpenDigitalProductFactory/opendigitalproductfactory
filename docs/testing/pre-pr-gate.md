@@ -888,6 +888,17 @@ its separate quiescence fence. A release or expiry preserves the queue without
 blind promotion; the FIFO head is admitted only after its next poll supplies
 fresh safe host evidence.
 
+A configured pool needs a real, current physical-host sample even for slot-0.
+A missing or stale measurement is a typed `observationHold` on the queued
+request (BI-38E39BBC, WWMD DI-E037CC1A7927). The lease read and durable wait
+retain the last failed measurement reason without promising a wait estimate.
+`get_queue_status` for `compute:nonprod-local-integration-ci` and
+`list_at_risk_queues` surface the hold before the hourly metrics rollup. A wake
+is only a hint and does not clear it. A fresh claim with a usable observation,
+or leaving the queue, clears it. The portal's Docker VM readings cannot stand
+in for the physical-host sample. Collect that sample on the requesting host
+through the governed local-CI path, or check the named portal probe if it failed.
+
 A live queued `local-integration-ci` claim also reserves the next safe host
 window against **new** local-provider dispatch. Active local inference is never
 terminated: it finishes normally, while completions, embeddings, semantic

@@ -1,6 +1,7 @@
 import { buildServiceHistory, isAiTurnClaimKey, orderWaiters, SERVICE_LOOKBACK_MS, type OverseerLease } from "./environment-lease-overseer";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { explainLocalCiObservationHold, type LocalCiObservationHold } from "./local-ci-observation-hold";
 
 export const NONPROD_WAIT_SCHEMA_VERSION = 1 as const;
 
@@ -26,6 +27,7 @@ export type NonprodLeaseWaitProjection = {
   lastTransitionAt: string;
   eventId: string | null;
   eventConsumed: boolean;
+  observationHold?: LocalCiObservationHold;
 };
 
 export type NonprodCapacityEvent = {
@@ -151,13 +153,15 @@ export function capacityEventId(
 function waitPayload(existing: unknown, wait: NonprodLeaseWaitProjection) {
   return {
     ...(record(existing) ?? {}),
-    summary: wait.state === "waiting"
-      ? `Waiting durably for ${wait.environmentKey} capacity at queue position ${wait.queuePosition ?? "unknown"}.`
-      : wait.state === "capacity-available"
-        ? `Capacity may be available for ${wait.environmentKey}; re-read this task and make one fresh claim.`
-        : wait.state === "admitted"
-          ? `Lease ${wait.leaseId} was admitted.`
-          : `Lease ${wait.leaseId} reached a terminal state.`,
+    summary: wait.observationHold
+      ? explainLocalCiObservationHold(wait.observationHold)
+      : wait.state === "waiting"
+        ? `Waiting durably for ${wait.environmentKey} capacity at queue position ${wait.queuePosition ?? "unknown"}.`
+        : wait.state === "capacity-available"
+          ? `Capacity may be available for ${wait.environmentKey}; re-read this task and make one fresh claim.`
+          : wait.state === "admitted"
+            ? `Lease ${wait.leaseId} was admitted.`
+            : `Lease ${wait.leaseId} reached a terminal state.`,
     nonprodLeaseWait: wait,
   };
 }
@@ -229,10 +233,12 @@ export async function checkpointNonprodLeaseWait(input: {
   queuePosition: number;
   waitDeadlineAt: Date;
   now?: Date;
+  observationHold?: LocalCiObservationHold;
 }): Promise<{ taskRunId: string; wait: NonprodLeaseWaitProjection }> {
   const now = input.now ?? new Date();
   const taskRunId = deterministicNonprodWaitTaskRunId(input.userId, input.lease.leaseId);
   const wait = leaseWaitProjection({ ...input, now, state: "waiting" });
+  if (input.observationHold) wait.observationHold = input.observationHold;
   if (input.lease.environmentKey === "active-candidate" && input.lease.taskRunId
     && input.lease.taskRunId !== taskRunId) {
     const linked = await input.db.taskRun.findUnique({ where: { taskRunId: input.lease.taskRunId } });
@@ -448,8 +454,9 @@ async function settleNonprodLeaseWaitOnce(input: SettleNonprodLeaseWaitInput): P
   if (task.status === "completed" && wait.eventConsumed
     && (wait.state === "admitted" || wait.state === "terminal")) return { settled: true };
   const now = input.now ?? new Date();
+  const { observationHold: _settledHold, ...settledWait } = wait;
   const next: NonprodLeaseWaitProjection = {
-    ...wait,
+    ...settledWait,
     state: input.state,
     queuePosition: null,
     lastTransitionAt: now.toISOString(),

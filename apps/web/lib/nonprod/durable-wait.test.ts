@@ -73,6 +73,27 @@ describe("durable nonproduction lease wait", () => {
     });
   });
 
+  it("retains a measurement hold across wake hints and clears it on a new clear decision or settlement", async () => {
+    const mock = db();
+    const row = lease();
+    const request = { db: mock, userId: "user-1", lease: row, queuePosition: 1,
+      waitDeadlineAt: new Date("2026-08-30T20:00:00.000Z"), now: NOW };
+    const observationHold = { kind: "host-observation", reason: "host-observation-unmeasurable", checkedAt: NOW.toISOString() } as const;
+    const held = await checkpointNonprodLeaseWait({ ...request, observationHold });
+    expect(parseNonprodLeaseWait(mock.task().progressPayload)).toMatchObject({ observationHold });
+    await applyNonprodCapacityEvent({ db: mock, event: {
+      eventId: "wake-1", taskRunId: held.taskRunId, leaseId: row.leaseId, claimKey: row.claimKey,
+      environmentKey: row.environmentKey, ownerSessionId: row.ownerSessionId,
+      candidateKey: row.claimKey, occurredAt: NOW.toISOString(),
+    } });
+    expect(parseNonprodLeaseWait(mock.task().progressPayload)).toMatchObject({ state: "capacity-available", observationHold });
+    await checkpointNonprodLeaseWait(request);
+    expect(parseNonprodLeaseWait(mock.task().progressPayload)).not.toHaveProperty("observationHold");
+    await checkpointNonprodLeaseWait({ ...request, observationHold });
+    await settleNonprodLeaseWait({ db: mock, taskRunId: held.taskRunId, leaseId: row.leaseId, state: "terminal", now: NOW });
+    expect(parseNonprodLeaseWait(mock.task().progressPayload)).not.toHaveProperty("observationHold");
+  });
+
   it("does not rewrite existing queued history or bind another user's task", async () => {
     const mock = db();
     await checkpointNonprodLeaseWait({ db: mock, userId: "user-1", lease: lease(),
