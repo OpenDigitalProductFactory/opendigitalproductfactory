@@ -253,12 +253,21 @@ def target_candidates(home: Path, config: Mapping[str, Any]) -> tuple[list[tuple
         device_id = next(iter(pins.values()))
     # BI-C20AD3F0: several origins pinned to one device id are one installation
     # reached by more than one address (https://localhost and the plain-http
-    # loopback on a dev host). Try the explicit origin first, then HTTPS before
-    # HTTP in stable order. Never switch to another device, even on failure.
-    origins = sorted(
-        (origin for origin, pinned_id in pins.items() if pinned_id == device_id),
-        key=lambda origin: (origin != chosen, not origin.startswith("https://"), origin),
-    )
+    # loopback on a dev host). Never downgrade a device with HTTPS to HTTP,
+    # even when HTTP was explicitly selected or every HTTPS address fails.
+    origins = []
+    for origin, pinned_id in pins.items():
+        if pinned_id != device_id:
+            continue
+        try:
+            if origin == portal_source.normalize_origin(origin) and portal_source.transport_allowed(origin):
+                origins.append(origin)
+        except portal_source.PortalRefusal:
+            continue
+    if not origins:
+        return [], "insecure-origin"
+    https_origins = [origin for origin in origins if origin.startswith("https://")]
+    origins = sorted(https_origins or origins, key=lambda origin: (origin != chosen, origin))
     return [(origin, device_id) for origin in origins], None
 
 
@@ -416,8 +425,10 @@ def run_once(
     is_ancestor: Callable[[str, str, str], Optional[bool]] = _git_is_ancestor,
 ) -> dict[str, Any]:
     """One convergence pass. Returns, and persists, this host's state."""
+    import portal_source
     import update_agent_toolchain as updater
 
+    fixed_time = now is not None
     now = time.time() if now is None else now
     state: dict[str, Any] = {"schemaVersion": 1, **load_state(home)}
     state.setdefault("failureSince", None)
@@ -439,6 +450,8 @@ def run_once(
         # Another run owns the state file; report without writing over it.
         return {**state, "status": "busy"}
     try:
+        observations: list[dict[str, Any]] = []
+        state["securityObservations"] = observations
         candidates, problem = target_candidates(home, config)
         if problem:
             return finish("needs-operator", problem)
@@ -450,9 +463,20 @@ def run_once(
             try:
                 manifest = fetch_manifest(origin, device_id, home, env)
             except Exception as error:  # PortalRefusal and malformed manifests
-                code = getattr(error, "code", "manifest-refused")
-                detail = str(getattr(error, "message", error))[:200]
-                if isinstance(error, OSError) or code == "unreachable":
+                failure = (portal_source.transport_refusal(origin, error) if isinstance(error, OSError) else error)
+                code = getattr(failure, "code", "manifest-refused")
+                detail = str(failure)[:200]
+                if code in ("tls_alert", "cert_verify_failed", "http_status"):
+                    at = now if fixed_time else time.time()
+                    observation = {"origin": origin, "code": code, "at": at}
+                    http_status = getattr(failure, "http_status", None)
+                    if http_status is not None:
+                        observation["httpStatus"] = http_status
+                    observations.append(observation)
+                    suffix = f" HTTP {http_status}" if http_status is not None else ""
+                    _log(home, at, f"security-observation {code} {origin}{suffix}")
+                if code in ("unreachable", "timeout", "connection_refused", "tls_alert",
+                            "cert_verify_failed", "http_status"):
                     offline_detail = offline_detail or detail
                     continue
                 # A reachable origin that fails verification is not offline.

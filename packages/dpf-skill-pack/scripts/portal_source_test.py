@@ -15,12 +15,14 @@ import http.server
 import io
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import unittest
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -155,6 +157,28 @@ class OriginTest(unittest.TestCase):
             cfg.write_text(json.dumps({"mcpServers": {"dpf": {"serverUrl": "https://agy.example/api/mcp/v1", "disabled": False}}}))
             origins = portal_source.configured_origins(home, {})
         self.assertEqual(origins, ["https://agy.example"])
+
+
+class FetchTransportTest(unittest.TestCase):
+    def test_transport_refusals_keep_their_own_codes_and_http_status(self) -> None:
+        url = "https://localhost" + portal_source.MANIFEST_PATH
+        cases = (
+            (URLError(ssl.SSLError("TLS alert")), "tls_alert", None),
+            (URLError(ssl.SSLCertVerificationError("certificate verification failed")), "cert_verify_failed", None),
+            (ssl.SSLCertVerificationError("certificate verification failed"), "cert_verify_failed", None),
+            (TimeoutError(), "timeout", None),
+            (URLError(ConnectionRefusedError()), "connection_refused", None),
+            (HTTPError(url, 401, "Unauthorized", None, None), "http_status", 401),
+            (HTTPError(url, 500, "Server error", None, None), "http_status", 500),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for error, code, status in cases:
+                with self.subTest(code=code, status=status), patch.object(portal_source.urllib.request, "build_opener") as build:
+                    build.return_value.open.side_effect = error
+                    with self.assertRaises(portal_source.PortalRefusal) as caught:
+                        portal_source.fetch(url, portal_source.MAX_MANIFEST_BYTES, Path(tmp), {})
+                    self.assertEqual(caught.exception.code, code)
+                    self.assertEqual(getattr(caught.exception, "http_status", None), status)
 
 
 def _tar(entries: list[tuple[str, bytes, bytes]]) -> bytes:

@@ -69,10 +69,11 @@ _PORTAL_FLAGS = ("--approve-identity-change",)
 class PortalRefusal(Exception):
     """A check failed; nothing was extracted or run."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, http_status: Optional[int] = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.http_status = http_status
 
 
 # ---------------------------------------------------------------- origins
@@ -286,6 +287,24 @@ def _ssl_context(home: Path, env: Mapping[str, str]) -> ssl.SSLContext:
     return context
 
 
+def transport_refusal(url: str, error: OSError) -> PortalRefusal:
+    """Keep the observed HTTP, TLS and connectivity failures distinct."""
+    if isinstance(error, urllib.error.HTTPError):
+        return PortalRefusal("http_status", f"{url} answered HTTP {error.code}", http_status=error.code)
+    cause = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        code = "cert_verify_failed"
+    elif isinstance(cause, ssl.SSLError):
+        code = "tls_alert"
+    elif isinstance(cause, TimeoutError):
+        code = "timeout"
+    elif isinstance(cause, ConnectionRefusedError):
+        code = "connection_refused"
+    else:
+        code = "unreachable"
+    return PortalRefusal(code, f"cannot reach {url}: {error}")
+
+
 def fetch(url: str, limit: int, home: Path, env: Mapping[str, str]) -> bytes:
     host = urlsplit(url).hostname or ""
     handlers: list[Any] = [_NoRedirect(), urllib.request.HTTPSHandler(context=_ssl_context(home, env))]
@@ -296,12 +315,8 @@ def fetch(url: str, limit: int, home: Path, env: Mapping[str, str]) -> bytes:
     try:
         with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
             body = response.read(limit + 1)
-    except PortalRefusal:
-        raise
-    except urllib.error.HTTPError as error:
-        raise PortalRefusal("unreachable", f"{url} answered HTTP {error.code}") from error
-    except (urllib.error.URLError, OSError, ssl.SSLError) as error:
-        raise PortalRefusal("unreachable", f"cannot reach {url}: {error}") from error
+    except OSError as error:  # also HTTPError and URLError
+        raise transport_refusal(url, error) from error
     if len(body) > limit:
         raise PortalRefusal("too_large", f"{url} is larger than {limit} bytes")
     return body
@@ -412,6 +427,8 @@ def _write_refusal(report_path: Optional[str], origin: str, refusal: PortalRefus
         "refusal": {"code": refusal.code, "reason": refusal.message},
         "clients": [],
     }
+    if refusal.http_status is not None:
+        payload["refusal"]["httpStatus"] = refusal.http_status
     # BI-04A16AB8: a first run's report directory may not exist yet; a refusal
     # that cannot be written is a refusal nobody sees.
     report = Path(report_path)
