@@ -4,7 +4,6 @@ import {
   buildStandingStancePage,
   deriveStandingTitle,
   validateOrgDecisionCapture,
-  MAX_ALSO_CLOSES,
 } from "./org-decision-capture";
 
 describe("validateOrgDecisionCapture", () => {
@@ -32,18 +31,16 @@ describe("validateOrgDecisionCapture", () => {
       makeStanding: true,
       standingTitle: null,
       chosenOptionId: null,
-      alsoCloses: [],
+      disclosure: null,
     });
   });
 
-  // BI-713DF34D: the other questions shown with this one, deduplicated,
-  // without the selected question itself, and bounded.
-  it("normalizes the questions shown as closed by this answer", () => {
+  // BI-713DF34D: the signed list passes through unread; the capture verifies it.
+  it("passes the card's signed list through and drops a client id list", () => {
     const base = { interactionId: "DI-1", answer: "Refund it in full.", makeStanding: false };
-    const v = validateOrgDecisionCapture({ ...base, alsoCloses: [" DI-2 ", "DI-2", "DI-1", "", 7 as never] });
-    expect(v).toMatchObject({ ok: true, alsoCloses: ["DI-2"] });
-    expect(validateOrgDecisionCapture({ ...base, alsoCloses: Array.from({ length: MAX_ALSO_CLOSES + 1 }, (_, i) => `DI-${i + 2}`) }))
-      .toEqual({ ok: false, error: "Too many other questions to close with one answer." });
+    expect(validateOrgDecisionCapture({ ...base, disclosure: " abc.def " })).toMatchObject({ ok: true, disclosure: "abc.def" });
+    expect(validateOrgDecisionCapture({ ...base, disclosure: 7 as never })).toMatchObject({ ok: true, disclosure: null });
+    expect(validateOrgDecisionCapture({ ...base, alsoCloses: ["DI-2"] } as never)).not.toHaveProperty("alsoCloses");
   });
 });
 

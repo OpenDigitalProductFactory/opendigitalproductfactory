@@ -33,9 +33,11 @@ export type OpenOrgDecision = {
   /** Number of unresolved audit occurrences represented by this one work item. */
   occurrenceCount: number;
   /** The other open questions this one answer will close (BI-932C2A81), as
-   *  shown to the operator. Their ids are submitted with the answer, and only
-   *  these can close (BI-713DF34D). */
+   *  shown to the operator. Only these can close (BI-713DF34D). */
   alsoCloses?: { interactionId: string; question: string }[];
+  /** The server's signature over `alsoCloses` for this person and question,
+   *  returned with the answer in place of an id list (BI-713DF34D). */
+  disclosure?: string | null;
 };
 
 /**
@@ -59,6 +61,7 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
     standing: boolean;
     resolvedCount: number;
     notClosedCount: number;
+    listRefused: boolean;
     warning?: string;
   }>(null);
   const [pending, startTransition] = useTransition();
@@ -81,7 +84,7 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
         answer,
         makeStanding,
         chosenOptionId: chosen?.id,
-        alsoCloses: (decision.alsoCloses ?? []).map((other) => other.interactionId),
+        disclosure: decision.disclosure ?? null,
       });
       if (!result.ok) {
         setError(result.error);
@@ -91,6 +94,8 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
         standing: result.standingPromoted === true,
         resolvedCount: result.resolvedCount,
         notClosedCount: result.notClosedCount ?? 0,
+        // Shown others could not close: the signed list was refused, or none was issued.
+        listRefused: (decision.alsoCloses?.length ?? 0) > 0 && (Boolean(result.disclosureRefused) || !decision.disclosure),
         warning: result.warning,
       });
       router.refresh();
@@ -105,6 +110,9 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
             {done.resolvedCount === 1 ? COPY.recordedOne : COPY.recordedMany.replace("{count}", String(done.resolvedCount))}
             {done.standing ? ` ${COPY.recordedStanding}` : ""}
           </p>
+          {done.listRefused && (
+            <p className="mt-1 text-xs text-[var(--dpf-muted)]">{COPY.listRefused}</p>
+          )}
           {done.notClosedCount > 0 && (
             <p className="mt-1 text-xs text-[var(--dpf-muted)]">
               {done.notClosedCount === 1 ? COPY.notClosedOne : COPY.notClosedMany.replace("{count}", String(done.notClosedCount))}

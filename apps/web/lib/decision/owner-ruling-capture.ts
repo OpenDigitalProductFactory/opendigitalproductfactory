@@ -35,6 +35,7 @@ import {
 } from "@/lib/wiki/org-decision-capture";
 import { syncWikiPageLinks } from "@/lib/wiki/page-links";
 import type { DecisionGateCaptureDraft } from "@/lib/decision-perspective/capture-types";
+import { questionHash, verifyReviewDisclosure, type DisclosureRefusal } from "./review-disclosure";
 
 export type CaptureOrgDecisionResult =
   | {
@@ -52,6 +53,12 @@ export type CaptureOrgDecisionResult =
        * longer asking the same thing (BI-713DF34D).
        */
       notClosedCount: number;
+      /**
+       * Set when the card's signed list was refused (expired, another
+       * person's, another question's, or altered), so only the selected
+       * question closed (BI-713DF34D).
+       */
+      disclosureRefused?: DisclosureRefusal;
       /** Non-fatal follow-on failure after the ruling itself was recorded. */
       warning?: string;
     }
@@ -96,6 +103,15 @@ export async function captureOrgDecisionOutcomeAs(
   if (!v.ok) {
     return { ok: false, error: v.error };
   }
+  // BI-713DF34D: the other questions this answer may close are the ones the
+  // server signed for this person's card on this question, nothing else.
+  const disclosure = v.disclosure === null
+    ? null
+    : verifyReviewDisclosure(v.disclosure, { actor: userId, selected: v.interactionId });
+  const disclosed = disclosure?.ok
+    ? disclosure.data.filter((question) => question.interactionId !== v.interactionId)
+    : [];
+  const disclosureRefused = disclosure && !disclosure.ok ? disclosure.reason : undefined;
 
   const row = await prisma.decisionInteraction.findUnique({
     where: { interactionId: v.interactionId },
@@ -116,7 +132,7 @@ export async function captureOrgDecisionOutcomeAs(
     return { ok: false, error: "This decision was resolved by the gate and needs no answer." };
   }
   if (row.humanOutcome !== null || row.escalationCapture || row.deferralCapture) {
-    return { ok: true, status: "already-captured", resolvedCount: 0, notClosedCount: v.alsoCloses.length };
+    return { ok: true, status: "already-captured", resolvedCount: 0, notClosedCount: disclosed.length, disclosureRefused };
   }
   // BI-713DF34D: the owner queue's own rule (ownership, task-bound and kernel
   // exclusions, retraction) holds on write too, so a stale page or a coworker
@@ -148,24 +164,27 @@ export async function captureOrgDecisionOutcomeAs(
   const capturedAt = new Date().toISOString();
   const rationale = v.rationale ?? v.answer;
   // BI-713DF34D: one answer closes only the other questions the owner was
-  // shown with it (`alsoCloses`), and of those only the ones still open here,
-  // in the same profile, and still in the same cluster as the selected row
-  // (BI-932C2A81), re-derived server-side by the clustering the page ran. A
-  // row the owner never saw is never closed, however closely it matches.
-  const shown = v.alsoCloses.length === 0 ? [] : openForOwnerRuling(
+  // shown with it (the verified disclosure), and of those only the ones still
+  // open here, in the same profile, still worded exactly as shown, and still
+  // in the same cluster as the selected row (BI-932C2A81), re-derived
+  // server-side by the clustering the page ran. A row the owner never saw is
+  // never closed, however closely it matches.
+  const shownHash = new Map(disclosed.map((question) => [question.interactionId, question.questionHash]));
+  const shown = disclosed.length === 0 ? [] : openForOwnerRuling(
     await prisma.decisionInteraction.findMany({
       where: {
         AND: [
           ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull),
           { profileId: row.profileId },
-          { interactionId: { in: v.alsoCloses } },
+          { interactionId: { in: [...shownHash.keys()] } },
         ],
       },
       orderBy: { createdAt: "desc" },
       select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true, question: true, profileId: true, domainClass: true },
     }),
     organizationProfileIds,
-  ).filter((candidate) => candidate.id !== row.id);
+  ).filter((candidate) => candidate.id !== row.id
+    && questionHash(candidate.question) === shownHash.get(candidate.interactionId));
   // The selected row leads, as the representative it was on the page, so
   // each shown row is compared with it exactly as the page compared it.
   const lead = row as unknown as (typeof shown)[number];
@@ -326,7 +345,8 @@ export async function captureOrgDecisionOutcomeAs(
     standingSlug,
     standingPromoted,
     resolvedCount: closedCount,
-    notClosedCount: v.alsoCloses.length - (closedCount - 1),
+    notClosedCount: disclosed.length - (closedCount - 1),
+    disclosureRefused,
     warning,
   };}
 

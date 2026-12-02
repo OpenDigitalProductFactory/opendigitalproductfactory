@@ -29,19 +29,17 @@ export type OrgDecisionCaptureInput = {
    */
   chosenOptionId?: string | null;
   /**
-   * BI-713DF34D: the interaction ids of the other open questions the page
-   * showed the owner as closed by this answer. Only these can close, and only
-   * while each is still open and still asks the same thing. Omitted, the
-   * answer closes the selected question alone.
+   * BI-713DF34D: the server-signed list of other open questions the review
+   * card showed as closed by this answer (lib/decision/review-disclosure.ts).
+   * Only those can close, and only while each is still open and still asks
+   * the same thing. Omitted or refused, the answer closes the selected
+   * question alone.
    */
-  alsoCloses?: readonly string[] | null;
+  disclosure?: string | null;
 };
 
-/** More than any review page shows at once; a longer list is not one the owner read. */
-export const MAX_ALSO_CLOSES = 100;
-
 export type OrgDecisionCaptureValidation =
-  | { ok: true; interactionId: string; answer: string; rationale: string | null; makeStanding: boolean; standingTitle: string | null; chosenOptionId: string | null; alsoCloses: string[] }
+  | { ok: true; interactionId: string; answer: string; rationale: string | null; makeStanding: boolean; standingTitle: string | null; chosenOptionId: string | null; disclosure: string | null }
   | { ok: false; error: string };
 
 export function validateOrgDecisionCapture(
@@ -55,13 +53,6 @@ export function validateOrgDecisionCapture(
   if (answer.length < 8) {
     return { ok: false, error: "Describe what the business should do in a sentence or two." };
   }
-  const alsoCloses = [...new Set((Array.isArray(input.alsoCloses) ? input.alsoCloses : [])
-    .filter((id): id is string => typeof id === "string")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0 && id !== interactionId))];
-  if (alsoCloses.length > MAX_ALSO_CLOSES) {
-    return { ok: false, error: "Too many other questions to close with one answer." };
-  }
   return {
     ok: true,
     interactionId,
@@ -70,7 +61,7 @@ export function validateOrgDecisionCapture(
     makeStanding: input.makeStanding === true,
     standingTitle: (input.standingTitle ?? "").trim() || null,
     chosenOptionId: (input.chosenOptionId ?? "").trim() || null,
-    alsoCloses,
+    disclosure: typeof input.disclosure === "string" && input.disclosure.trim() ? input.disclosure.trim() : null,
   };
 }
 

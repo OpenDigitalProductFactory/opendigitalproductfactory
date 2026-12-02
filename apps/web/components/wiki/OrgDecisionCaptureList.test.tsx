@@ -112,22 +112,35 @@ describe("OrgDecisionCaptureList", () => {
     await waitFor(() => expect(document.activeElement).toBe(receipt));
   });
 
-  // BI-713DF34D: the card sends exactly the questions it showed as closed by
-  // this answer, and the receipt says plainly when some of them did not close.
-  it("submits the ids of the questions it showed and reports any that did not close", async () => {
-    captureOrgDecisionOutcome.mockResolvedValue({ ok: true, resolvedCount: 2, notClosedCount: 1 });
-    render(<OrgDecisionCaptureList decisions={[{
-      interactionId: "DI-1", question: "Refund this customer?", riskTier: "medium", outcomeType: "escalate",
-      createdAt: "2026-08-08T12:00:00.000Z", occurrenceCount: 3,
-      alsoCloses: [{ interactionId: "DI-2", question: "Refund the customer?" }, { interactionId: "DI-3", question: "Should we refund them?" }],
-    }]} />);
-    expect(screen.getByText(/also closes 2 other wordings/)).toBeInTheDocument();
+  // BI-713DF34D: the card returns the server's signature over the questions it
+  // showed, never an id list, and the receipt says plainly what did not close.
+  const LISTED = {
+    interactionId: "DI-1", question: "Refund this customer?", riskTier: "medium", outcomeType: "escalate",
+    createdAt: "2026-08-08T12:00:00.000Z", occurrenceCount: 3, disclosure: "signed-list",
+    alsoCloses: [{ interactionId: "DI-2", question: "Refund the customer?" }, { interactionId: "DI-3", question: "Should we refund them?" }],
+  };
+  const answerIt = () => {
     fireEvent.change(screen.getByPlaceholderText("What should the business do?"), { target: { value: "Refund it in full." } });
     fireEvent.click(screen.getByRole("button", { name: "Record answer" }));
-    await waitFor(() => expect(captureOrgDecisionOutcome).toHaveBeenCalledWith(expect.objectContaining({ interactionId: "DI-1", alsoCloses: ["DI-2", "DI-3"] })));
+  };
+
+  it("submits the signed list of the questions it showed and reports any that did not close", async () => {
+    captureOrgDecisionOutcome.mockResolvedValue({ ok: true, resolvedCount: 2, notClosedCount: 1 });
+    render(<OrgDecisionCaptureList decisions={[LISTED]} />);
+    expect(screen.getByText(/also closes 2 other wordings/)).toBeInTheDocument();
+    answerIt();
+    await waitFor(() => expect(captureOrgDecisionOutcome).toHaveBeenCalledWith(expect.objectContaining({ interactionId: "DI-1", disclosure: "signed-list" })));
+    expect(captureOrgDecisionOutcome.mock.calls[0]![0]).not.toHaveProperty("alsoCloses");
     const receipt = await screen.findByRole("status");
     expect(receipt.textContent).toMatch(/Answer recorded for 2 matching items/);
     expect(receipt.textContent).toMatch(/1 other question shown here was not closed/);
   });
-});
 
+  it("says only this question closed when the signed list was refused", async () => {
+    captureOrgDecisionOutcome.mockResolvedValue({ ok: true, resolvedCount: 1, notClosedCount: 0, disclosureRefused: "expired" });
+    render(<OrgDecisionCaptureList decisions={[LISTED]} />);
+    answerIt();
+    const receipt = await screen.findByRole("status");
+    expect(receipt.textContent).toMatch(/Only this question was closed: the list of other questions shown with it had expired/);
+  });
+});

@@ -49,6 +49,7 @@ export const DECISION_ANSWER_COPY = {
   recordedStanding: "It is now your standing answer for cases like this.",
   notClosedOne: "1 other question shown here was not closed: it was already answered or withdrawn, or no longer asks the same thing.",
   notClosedMany: "{count} other questions shown here were not closed: they were already answered or withdrawn, or no longer ask the same thing.",
+  listRefused: "Only this question was closed: the list of other questions shown with it had expired or could not be checked. Reload to see what is still open.",
   risk: "risk:",
   matchingAsks: "{count} matching asks",
   alsoClosesOne: "Answering this also closes {count} other wording",

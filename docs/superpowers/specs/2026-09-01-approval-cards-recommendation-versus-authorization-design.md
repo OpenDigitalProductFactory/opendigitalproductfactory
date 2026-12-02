@@ -588,18 +588,32 @@ over `platform-copy-only` and `required-plain-question`):
 
    An answer closes only what its owner was shown. Review & adjust shows its
    newest 20 open rows, clustered (BI-932C2A81), and each card lists the other
-   questions one answer closes. The card submits exactly those interaction
-   ids (`alsoCloses`). The decision page and a coworker's proposal show one
-   question and submit none, and their scope line says "This question only."
-   On the server a submitted row closes only if it is still open under the
-   rule above, is in the selected row's profile, and is still in the selected
-   row's cluster. That is re-derived with the page's clustering function, the
-   selected row leading as the representative it was on the page, with the
-   same exact-lexical fallback when embeddings are unavailable. A row that was
-   not submitted is never closed, however closely it matches, and no
-   `take` limit applies to the write. The receipt states how many submitted
-   questions did not close (already answered or withdrawn, no longer open
-   here, or no longer asking the same thing).
+   questions one answer closes. The server signs that list when it renders
+   the card (`lib/decision/review-disclosure.ts`): an HMAC over the session
+   principal, the selected interaction id, each listed id with a SHA-256 of
+   the exact question text shown, sorted by id, and the time issued. The card
+   returns that signature, never an id list; a client-supplied id list is
+   ignored. The decision page and a coworker's proposal show one question
+   and send no list, and their scope line says "This question only."
+
+   On the server the signature is checked first, under the established
+   dedicated-key helper (`DPF_DECISION_DISCLOSURE_SECRET` when set, otherwise
+   the session secret, with no grace fallback), then its age (30 minutes),
+   then that it was issued to the person answering and for the question
+   being answered. A listed row then closes only if it is still open under
+   the rule above, is in the selected row's profile, still has the exact
+   question text the owner was shown, and is still in the selected row's
+   cluster. The cluster is re-derived with the page's clustering function,
+   the selected row leading as the representative it was on the page, with
+   the same exact-lexical fallback when embeddings are unavailable. A row the
+   card did not list is never closed, however closely it matches, and no
+   `take` limit applies to the write. A missing, altered, expired or
+   mismatched list closes the selected question alone, and the receipt says
+   that only this question closed and to reload. Otherwise the receipt states
+   how many listed questions did not close (already answered or withdrawn, no
+   longer open here, or no longer asking the same thing). The signature only
+   narrows what an authenticated owner's own answer closes; it grants
+   nothing, and it cannot be revoked before it expires, hence the short life.
 6. **An explicit choice.** No option is preselected, the recommendation
    included. When options are offered, one must be chosen before the record
    button enables, and the button names it ("Record: Do not allow it").

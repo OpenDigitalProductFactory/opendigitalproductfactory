@@ -31,6 +31,12 @@ vi.mock("@/lib/wiki/page-links", () => ({ syncWikiPageLinks: vi.fn(async () => (
 
 import { captureOrgDecisionOutcome } from "./org-decision-capture";
 import { upsertWikiPage } from "@dpf/db/wiki-store";
+import { issueReviewDisclosure } from "@/lib/decision/review-disclosure";
+
+/** What the review card signed for this person on this question: the listed rows, as worded on screen. */
+function shown(rows: Array<{ interactionId: string; question: string }>, actor = "user-1", selected = "DI-ORG-1"): string {
+  return issueReviewDisclosure({ actor, selected, shown: rows.map(({ interactionId, question }) => ({ interactionId, question })) })!;
+}
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
@@ -81,6 +87,8 @@ function sibling(id: string, question: string, overrides: Record<string, unknown
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("DPF_DECISION_DISCLOSURE_SECRET", "");
+  vi.stubEnv("AUTH_SECRET", "fixture-session-secret");
   mockRequireCapability.mockResolvedValue({ userId: "user-1" });
   mockPrisma.organization.findFirst.mockResolvedValue({ id: "org-1" });
   mockPrisma.decisionPerspectiveProfile.findMany.mockResolvedValue([{ profileId: "org-profile" }]);
@@ -138,7 +146,7 @@ describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
       interactionId: "DI-ORG-1",
       answer: "Do not sign until the risk review is complete.",
       makeStanding: false,
-      alsoCloses: ["DI-row-2", "DI-row-3"],
+      disclosure: shown([sibling("row-2", "  SIGN this contract?  "), sibling("row-3", "Renew this contract?")]),
     });
 
     expect(res).toMatchObject({ ok: true, status: "captured", resolvedCount: 2, notClosedCount: 1 });
@@ -232,7 +240,7 @@ describe("captureOrgDecisionOutcome — a withdrawn sibling is never closed (BI-
       sibling("row-4", "Sign this contract?", overrides),
     ]);
 
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2", "DI-row-4"] });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, disclosure: shown([sibling("row-2", "Sign this contract?"), sibling("row-4", "Sign this contract?")]) });
 
     expect(res).toMatchObject({ ok: true, resolvedCount: 2, notClosedCount: 1 });
     expect(writtenIds()).toEqual(["row-1", "row-2"]);
@@ -280,7 +288,7 @@ describe("captureOrgDecisionOutcome — conditional writes and counted receipts"
     mockPrisma.decisionInteraction.updateMany.mockImplementation(async (args: { where: { AND: Array<Record<string, unknown>> } }) =>
       ({ count: args.where.AND.some((clause) => (clause as { id?: string }).id === "row-2") ? 0 : 1 }));
 
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2", "DI-row-3"] });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, disclosure: shown([sibling("row-2", "Sign this contract?"), sibling("row-3", "Sign this contract?")]) });
 
     expect(res).toMatchObject({ ok: true, resolvedCount: 2, notClosedCount: 1 });
     expect(writtenIds()).toEqual(["row-1", "row-2", "row-3"]);
@@ -295,14 +303,14 @@ describe("captureOrgDecisionOutcome — conditional writes and counted receipts"
     mockPrisma.decisionInteraction.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2"] });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, disclosure: shown([sibling("row-2", "Sign this contract?")]) });
     expect(res).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 1 });
   });
 });
 
 // BI-713DF34D fifth review: closure is bound to what the owner was shown.
 describe("captureOrgDecisionOutcome — closes only what the page showed", () => {
-  it("closes no matching question that was not submitted", async () => {
+  it("closes no matching question when the page listed none", async () => {
     mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
     display([sibling("row-1", "Sign this contract?"), sibling("row-2", "Sign this contract?")]);
     const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
@@ -311,10 +319,26 @@ describe("captureOrgDecisionOutcome — closes only what the page showed", () =>
     expect(mockPrisma.decisionInteraction.findMany).not.toHaveBeenCalled();
   });
 
-  it("looks up only the submitted ids, within the owner queue and the selected row's profile", async () => {
+  it("ignores a client-supplied id list", async () => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
+    display([sibling("row-1", "Sign this contract?"), sibling("row-2", "Sign this contract?")]);
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2"] } as never);
+    expect(res).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 0 });
+    expect(mockPrisma.decisionInteraction.findMany).not.toHaveBeenCalled();
+  });
+
+  it("closes only the selected question when the list was signed for someone else, and says why", async () => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
+    display([sibling("row-1", "Sign this contract?"), sibling("row-2", "Sign this contract?")]);
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, disclosure: shown([sibling("row-2", "Sign this contract?")], "user-2") });
+    expect(res).toMatchObject({ ok: true, resolvedCount: 1, disclosureRefused: "actor" });
+    expect(writtenIds()).toEqual(["row-1"]);
+  });
+
+  it("looks up only the listed ids, within the owner queue and the selected row's profile", async () => {
     mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
     display([sibling("row-2", "Sign this contract?")]);
-    await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: [" DI-row-2 ", "DI-row-2", "DI-ORG-1"] });
+    await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, disclosure: shown([sibling("row-2", "Sign this contract?"), sibling("ORG-1", "Sign this contract?")]) });
     const where = JSON.stringify(mockPrisma.decisionInteraction.findMany.mock.calls[0]![0]);
     expect(where).toContain('"interactionId":{"in":["DI-row-2"]}');
     expect(where).toContain('"profileId":"org-profile"');
@@ -322,4 +346,3 @@ describe("captureOrgDecisionOutcome — closes only what the page showed", () =>
     expect(where).not.toContain('"take"');
   });
 });
-

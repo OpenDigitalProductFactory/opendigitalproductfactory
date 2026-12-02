@@ -24,6 +24,8 @@ import {
   type OpenOrgDecision,
 } from "@/components/wiki/OrgDecisionCaptureList";
 import { presentDecisionAnswerFirst } from "@/lib/decision/decision-answer-first";
+import { issueReviewDisclosure } from "@/lib/decision/review-disclosure";
+import { auth } from "@/lib/auth";
 import { GapAnswerForm } from "./gap-answer-form";
 import { WeightProposalForm } from "./weight-proposal-form";
 import { listOpenWeightAdjustmentProposals } from "@/lib/decision-perspective/weight-proposal-store";
@@ -267,7 +269,15 @@ export default async function DecisionReviewPage({
   const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(
     openForOwnerRuling(openOrgRows, organizationProfileIds),
   );
-  const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => ({
+  // BI-713DF34D: each card's list is signed for this person and this
+  // question, and the answer returns the signature, not ids, so an answer
+  // can close only what this card showed.
+  const actor = (await auth())?.user?.id ?? null;
+  const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => {
+    const alsoCloses = members
+      .filter((m) => m.interactionId !== row.interactionId)
+      .map((m) => ({ interactionId: m.interactionId, question: m.question }));
+    return {
     interactionId: row.interactionId,
     // BI-713DF34D: the card leads with one plain sentence; the recorded
     // wording, ids and evidence included, stays one disclosure away.
@@ -289,12 +299,14 @@ export default async function DecisionReviewPage({
     recommendedOptionId: row.recommendedOptionId ?? null,
     occurrenceCount: members.length,
     // The operator must see what one answer will close (design §"show the
-    // operator what is being collapsed"), not just a count. These ids are
-    // submitted with the answer, and only they can close (BI-713DF34D).
-    alsoCloses: members
-      .filter((m) => m.interactionId !== row.interactionId)
-      .map((m) => ({ interactionId: m.interactionId, question: m.question })),
-  }));
+    // operator what is being collapsed"), not just a count. Only these can
+    // close, through the signed disclosure (BI-713DF34D).
+    alsoCloses,
+    disclosure: actor && alsoCloses.length > 0
+      ? issueReviewDisclosure({ actor, selected: row.interactionId, shown: alsoCloses })
+      : null,
+    };
+  });
 
   const findings = buildReviewFindings({
     conflicts: conflictRows as ConflictRow[],
