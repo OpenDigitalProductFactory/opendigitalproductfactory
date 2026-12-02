@@ -710,7 +710,7 @@ async function routeAndCallAttempt(
     decision.executionPlan,
     options?.previousResponseId,
     options?.mcpSession,
-    { traceId, agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId },
+    { traceId, agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId, ...(options?.semanticReviewSettlement ? { semanticReviewSettlement: options.semanticReviewSettlement } : {}) },
     dispatchScreenInput,
     ...(cancellation ? [cancellation] as [AbortSignal] : [] as []),
   );

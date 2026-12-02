@@ -1,3 +1,4 @@
+import { bindRoutedReviewAttempt, type ReviewAttemptObserver } from "./request-attempt-observer";
 import { preserveResponseProducer, type ResponseProducer } from "./response-producer";
 /**
  * EP-INF-001: Dispatch HTTP calls using the RouteDecision's endpoint selection
@@ -47,14 +48,12 @@ import {
   isEligibleForScreenedDispatch, tokenizedAttemptRefusal, throwIfOnlyProjectionRefusals, PROJECTION_ROUTE_REFUSAL,
   requiresInferenceDispatchScreen,
 } from "./inference-dispatch-guard";
-import {
-  screenInferencePayload,
-  type ScreenInferencePayloadInput,
-} from "@/lib/inference/data-screening/screen-inference-payload";
+import { screenInferencePayload, type ScreenInferencePayloadInput } from "@/lib/inference/data-screening/screen-inference-payload";
 import { assertReassessmentActive, assertReassessmentPlan, refuseReassessmentExecution } from "./reassessment-execution-scope";
 import { isConfirmedReauthenticationRequired } from "@/lib/govern/oauth-renewal-errors";
 
 type RouteOutcomeAttribution = {
+  semanticReviewSettlement?: ReviewAttemptObserver;
   /** Provider-managed conversation state is bound to the account that created it. */
   previousResponseProviderConnectionId?: string;
   /** Request-scoped correlation shared by decision, attempts, outcomes, and usage. */
@@ -302,6 +301,10 @@ export async function callWithFallbackChain(
       await new Promise(r => setTimeout(r, baseMs + jitterMs));
     }
 
+    const observer = outcomeAttribution?.semanticReviewSettlement;
+    const review = observer ? await bindRoutedReviewAttempt(observer, entry, traceId) : null;
+    if (review?.unavailable) { attempts.push({ endpointId: entry.endpointId, error: "selected review route unavailable before dispatch" }); continue; }
+
     // Look up the provider row to get its display name for downgrade messages
     // and its auth method (so an auth error on a refreshable OAuth provider can
     // be self-healed rather than permanently disabling the provider).
@@ -318,6 +321,7 @@ export async function callWithFallbackChain(
     }) : null;
     const accountBlock = providerAccountExecutionBlock(account, entry);
     if (accountBlock) {
+      if (review) await review.refused();
       if (reassessment) return refuseReassessmentExecution("reassessment-selected-account-changed", accountBlock);
       attempts.push({ endpointId: entry.endpointId, error: accountBlock });
       changedAccounts.push(new ProviderAccountSelectionChangedError(entry.providerId, accountBlock));
@@ -325,13 +329,15 @@ export async function callWithFallbackChain(
     }
 
     if (!provider) {
+      if (review) await review.refused();
       if (reassessment) return refuseReassessmentExecution("reassessment-selected-provider-unavailable");
       attempts.push({ endpointId: entry.providerId, error: "provider not found in database" });
       continue;
     }
 
-    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
+    const projectionRefusal = tokenizedAttemptRefusal(decision, entry.providerId, (i === 0 && plan ? plan : buildFallbackPlan(entry, decision, tools, plan)).executionAdapter); if (projectionRefusal) { if (review) await review.refused(); attempts.push({ endpointId: entry.endpointId, error: projectionRefusal, code: PROJECTION_ROUTE_REFUSAL }); continue; } // BI-D95E97B1
     const releaseAccount = reserveProviderAccount(entry);
+    let enteredProvider = false;
     try {
       // A retry or fallback can happen well after routing. Re-screen the actual
       // dispatch payload at every provider attempt so route-time evidence cannot
@@ -342,10 +348,13 @@ export async function callWithFallbackChain(
           ? plan
           : buildFallbackPlan(entry, decision, tools, plan);
 
+      if (review) cancellation?.throwIfAborted();
       const result = await withInferenceAuthorityCheck(async () => {
         revalidateDispatchScreen(decision, screeningInput, messages, systemPrompt, tools);
         return true;
-      }, () => callProvider(
+      }, () => {
+        if (review) enteredProvider = true;
+        return callProvider(
         entry.providerId,
         entry.modelId,
         messages,
@@ -357,8 +366,10 @@ export async function callWithFallbackChain(
           : !entry.providerConnectionId || entry.providerConnectionId === `provider-default-${entry.providerId}`)
           ? previousResponseId : undefined,
         mcpSession,
-        { traceId, agentId, agentMessageId, buildId, threadId, projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
-      ));
+        { traceId, agentId, agentMessageId, buildId, threadId, ...(review ? { boundReviewAttemptId: review.attemptId } : {}), projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
+      ); });
+
+      const reviewResponseUnusable = review ? await review.completed(result) : false;
 
       // EP-INF-004: Record successful request for rate tracking
       recordRequest(entry.providerId, entry.modelId,
@@ -420,7 +431,7 @@ export async function callWithFallbackChain(
         ...(result.asyncOperation !== undefined && {
           asyncOperation: result.asyncOperation,
         }),
-        truncated: result.truncated,
+        truncated: reviewResponseUnusable || result.truncated,
         downgraded,
         downgradeReason,
         downgradeMessage: downgraded
@@ -438,6 +449,7 @@ export async function callWithFallbackChain(
           : {}),
       });
     } catch (e) {
+      if (review) { await (enteredProvider ? review.failed(e, cancellation) : review.refused()); throw e; }
       if (reassessment) throw e;
       let accountRenewalUnavailable = false;
       // A caller deadline is not provider failure and cannot authorize a retry.
@@ -780,20 +792,8 @@ export async function callWithFallbackChain(
   );
 }
 
-function revalidateDispatchScreen(
-  decision: RouteDecision,
-  screeningInput: ScreenInferencePayloadInput | undefined,
-  messages: ChatMessage[],
-  systemPrompt: string,
-  tools: Array<Record<string, unknown>> | undefined,
-): void {
-  const currentReceipt = screeningInput
-    ? screenInferencePayload({
-        ...screeningInput,
-        messages,
-        systemPrompt,
-        tools,
-      }).receipt
-    : undefined;
-  assertInferenceDispatchScreen(decision, currentReceipt);
+function revalidateDispatchScreen(decision: RouteDecision, screeningInput: ScreenInferencePayloadInput | undefined,
+  messages: ChatMessage[], systemPrompt: string, tools: Array<Record<string, unknown>> | undefined): void {
+  const receipt = screeningInput ? screenInferencePayload({ ...screeningInput, messages, systemPrompt, tools }).receipt : undefined;
+  assertInferenceDispatchScreen(decision, receipt);
 }

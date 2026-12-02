@@ -1,3 +1,4 @@
+import type { ReviewAttemptObserver } from "../routing/request-attempt-observer";
 import { previewRoute, routeAndCall, type RouteAndCallOptions } from "@/lib/inference/routed-inference";
 import { NoEligibleEndpointsError, WorkroomPayloadBoundaryError } from "@/lib/routing/inference-error";
 import { CHANGE_REVIEWER_ROUTE_AGENT } from "@/lib/tak/change-reviewer-route";
@@ -185,7 +186,7 @@ export async function previewRoutedSemanticReview(prompt: string, context: Seman
 export async function dispatchRoutedSemanticReview(
   prompt: string,
   context: SemanticChangeReviewDispatchContext,
-  runBranch: (agentId: string, execute: () => Promise<SemanticReviewResult>) => Promise<SemanticReviewResult>
+  runBranch: (agentId: string, execute: (observer?: ReviewAttemptObserver) => Promise<SemanticReviewResult>) => Promise<SemanticReviewResult>
     = (_agentId, execute) => execute(),
   // BI-39C7D449: injectable so tests need no Prisma. Defaults to the live
   // client inside the function, not here, so importing this module does not
@@ -200,9 +201,9 @@ export async function dispatchRoutedSemanticReview(
       inconclusiveReason: "unsupported-required-specialist" };
   }
   const branches = await prepareBranches(prompt, context, craftDb, resolveRoute);
-  const settled = await Promise.allSettled(branches.map((branch) => runBranch(branch.agentId, async () => {
+  const settled = await Promise.allSettled(branches.map((branch) => runBranch(branch.agentId, async (observer) => {
     const response = await routeAndCall([{ role: "user", content: prompt }], branch.systemPrompt,
-      branch.sensitivity, branch.options);
+      branch.sensitivity, observer ? { ...branch.options, semanticReviewSettlement: observer } : branch.options);
     if (response.truncated) return {
       decision: "inconclusive" as const, issues: [],
       summary: "The provider stopped before the review response was complete.",

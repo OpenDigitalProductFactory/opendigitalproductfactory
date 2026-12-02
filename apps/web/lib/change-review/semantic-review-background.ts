@@ -1,3 +1,5 @@
+import { boundReviewAttemptCoverage, reviewAttemptObserver } from "./semantic-review-attempt-store";
+import type { ReviewAttemptObserver } from "../routing/request-attempt-observer";
 import { classifyDispatchFailure } from "../inference/dispatch-failure-class";
 import { executionUncertaintyFromError } from "../shared/execution-uncertainty";
 import { randomUUID } from "node:crypto";
@@ -110,8 +112,8 @@ function allowanceRefusal(failure: ReturnType<typeof safeBranchFailure> | undefi
 export const DAILY_ALLOWANCE_USED_ACTION = "Today's allowance for paid AI is used. Submit a fresh review after it resets, or after an owner raises it in Admin > Platform Development > Paid AI allowance.";
 
 async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generation: string,
-  agentId: string, execute: () => Promise<SemanticReviewResult>,
-  onPhase: (phase: BranchPhase) => void): Promise<SemanticReviewResult> {
+  agentId: string, execute: (observer?: ReviewAttemptObserver) => Promise<SemanticReviewResult>,
+  onPhase: (phase: BranchPhase) => void, executorRef: string | null): Promise<SemanticReviewResult> {
   const recoveryAttempt = state(row).recoveryAttempt ?? 0;
   if (typeof recoveryAttempt !== "number" || !Number.isSafeInteger(recoveryAttempt) || recoveryAttempt < 0 || recoveryAttempt > MAX_DISPATCH_ATTEMPTS) {
     throw new Error("semantic-review-recovery-counter-invalid");
@@ -187,7 +189,10 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
         return current?.status === "working" && state(current).generation === generation
           && await verifySemanticReviewAuthority(packet, row.taskRunId);
       },
-    }, execute);
+    }, () => execute(reviewAttemptObserver({
+      taskRunId: row.taskRunId, taskNodeId, requestDigest: packet.digest, generation,
+      ...(packet.input.identity.sourceHeadSha ? { sourceHeadSha: packet.input.identity.sourceHeadSha } : {}),
+    }, executorRef, tx => assertFence(tx, row.taskRunId, generation))));
   }
   catch (error) {
     // Only a direct typed pre-dispatch refusal proves no provider work began.
@@ -276,6 +281,10 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
   const budget = semanticReviewRecoveryBudget(reviewDeadline(row, packet), previousAttempt);
   const recordedNodes = await prisma.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
   if (recordedNodes.length > 100) throw new Error("semantic-review-checkpoint-limit-exceeded");
+  if (recordedNodes.some(node => boundReviewAttemptCoverage(node, { taskRunId, requestDigest: packet.digest,
+    sourceHeadSha: packet.input.identity.sourceHeadSha })?.settled === false)) {
+    throw new Error("semantic-review-execution-unresolved");
+  }
   if (recordedNodes.some(node => {
     const snapshot = object(node.outputSnapshot);
     return node.status === "completed" && snapshot.requestDigest === packet.digest
@@ -353,7 +362,9 @@ export async function executePersistedSemanticReview(taskRunId: string) {
   }
   const automaticRecovery = ["capacity-restored", "restart-from-persisted-checkpoints"].includes(String(state(row).recoveryReason));
   const reviewRoom = await prisma.workroom.findUnique({ where: { capsuleId: packet.input.identity.capsuleId },
-    select: { id: true, headSha: true, repositoryFullName: true } });
+    select: { id: true, headSha: true, repositoryFullName: true, taskRunId: true, executorRef: true, leaseExpiresAt: true } });
+  const executorRef = reviewRoom?.taskRunId === row.id && (reviewRoom.leaseExpiresAt?.getTime() ?? 0) > Date.now()
+    ? reviewRoom.executorRef : null;
   if (automaticRecovery) {
     if (!currentReviewSource(packet, reviewRoom)) return settle(row, "failed", "review-source-changed", {
       action: "Submit a refreshed immutable review request for the current source.", capacityRecovery: null });
@@ -396,7 +407,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
       dispatch: (prompt, context) =>
       dispatchRoutedSemanticReview(prompt, context, async (agentId, execute) => {
         let phase: BranchPhase = "checkpoint-read";
-        try { return await checkpointBranch(row, packet, generation, agentId, execute, value => { phase = value; }); }
+        try { return await checkpointBranch(row, packet, generation, agentId, execute, value => { phase = value; }, executorRef); }
         catch (error) {
           branchFailure ??= safeBranchFailure(error, agentId, phase);
           throw error;
