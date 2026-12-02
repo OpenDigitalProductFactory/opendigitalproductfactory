@@ -17,6 +17,7 @@
 // measure agreement before any autonomy is released. Fail-closed: any resolver/evaluator
 // error escalates to a human and is still recorded.
 
+import type { ProposerApprovalBrief } from "@/lib/tool-approval-presentation";
 import { createHash } from "crypto";
 import { evaluatePerspectiveGate } from "./evaluator";
 import type { DecisionDeclarations } from "@/lib/govern/authority/escalation-gate";
@@ -173,6 +174,8 @@ export async function evaluateOrgBusinessDecisionGate(input: {
   triggeredByUserId?: string | null;
   taskRunId?: string | null;
   caller?: DecisionGateCaller;
+  /** The caller's plain-words brief for the person who may have to answer (BI-713DF34D). */
+  approvalBrief?: ProposerApprovalBrief;
   evaluator?: GateEvaluator;
   resolver?: typeof resolveProfileMaterialForOrg;
   now?: Date;
@@ -206,7 +209,10 @@ export async function evaluateOrgBusinessDecisionGate(input: {
     now: input.now,
     recentOverrideCount: input.recentOverrideCount,
     alignmentCorpora,
-    outcomePayloadExtra: { instanceDirection: instanceDirectionLedger(alignmentCorpora) },
+    outcomePayloadExtra: {
+      instanceDirection: instanceDirectionLedger(alignmentCorpora),
+      ...(input.approvalBrief ? { approvalBrief: input.approvalBrief } : {}),
+    },
   });
 
   return {

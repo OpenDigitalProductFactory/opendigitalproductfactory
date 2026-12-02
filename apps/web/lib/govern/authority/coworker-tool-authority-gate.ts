@@ -1,4 +1,5 @@
 import "server-only";
+import { admittedApprovalBriefProblem } from "@/lib/tool-approval-presentation";
 import { assertReassessmentOwnerSupport } from "@/lib/shared/reassessment-owner-versions";
 
 import { prisma, type Prisma } from "@dpf/db";
@@ -464,6 +465,12 @@ export async function enforceCoworkerToolAuthority(
   tool: ToolDefinition,
   agentGrantAllowed: boolean,
 ): Promise<CoworkerToolAuthorityGateResult> {
+  // BI-713DF34D: a plain-words brief for the person who must answer is
+  // admitted with the call or not at all, before any approval request exists.
+  const briefProblem = admittedApprovalBriefProblem(execution.rawParams);
+  if (briefProblem) {
+    return { outcome: "not-admitted", result: { success: false, error: "invalid_params", message: briefProblem } };
+  }
   let input: CoworkerAuthorityInput;
   try {
     input = await resolveAuthorityInput(execution, tool, agentGrantAllowed);

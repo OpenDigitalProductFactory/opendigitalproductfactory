@@ -166,9 +166,10 @@ describe("CoworkerEnvelopeApproval", () => {
     expect(screen.queryByText(/^AI recommendation:/)).toBeNull();
     expect(screen.queryByText("Why am I being asked?")).toBeNull();
     expect(
-      screen.getByText("Record that receipt so implementation planning may continue."),
+      // BI-713DF34D: it is the "If you authorize" line, followed by its consequence.
+      screen.getByText(/^Record that receipt so implementation planning may continue\./),
     ).toBeTruthy();
-    const technical = screen.getByText("Technical evidence").closest("details")!;
+    const technical = screen.getByText("Details").closest("details")!;
     expect(technical.open).toBe(false);
     expect(technical.textContent).toContain("BI-MCP-EFF-0285909C");
     expect(technical.textContent).toContain("research");
@@ -499,9 +500,9 @@ describe("OwnerDecisionCards routing", () => {
     expect(before).not.toContain("record_initiative_evidence");
     expect(before).not.toContain("89e875eb49be0604ee8fa4156d0903b6a0932e62");
 
-    const disclosure = screen.getByText("Technical evidence").closest("details")!;
+    const disclosure = screen.getByText("Details").closest("details")!;
     expect(disclosure.open).toBe(false);
-    fireEvent.click(screen.getByText("Technical evidence"));
+    fireEvent.click(screen.getByText("Details"));
     expect(disclosure.open).toBe(true);
 
     expect(screen.getAllByText("record_initiative_evidence")).toHaveLength(1);
@@ -543,7 +544,7 @@ describe("CoworkerEnvelopeApproval — exact effect (BI-12E5DD91)", () => {
     expect(screen.getAllByText("Workroom WC-04ED087E").length).toBeGreaterThan(0);
     expect(screen.getByText("Request details")).toBeTruthy();
     expect(screen.getByText("Acceptance A.")).toBeTruthy();
-    const technical = screen.getByText("Technical evidence").closest("details")!;
+    const technical = screen.getByText("Details").closest("details")!;
     expect(technical.open).toBe(false);
     expect(technical.textContent).toMatch(/no recorded delegation/);
     expect(technical.textContent).toMatch(/does not review the content/);
@@ -632,12 +633,12 @@ describe("CoworkerEnvelopeApproval — room handover", () => {
     expect(screen.getByText(/no access to other rooms/)).toBeTruthy();
     expect(screen.getByText(/Next step it was given: Run the regression tests/)).toBeTruthy();
     expect(screen.getByText("If you authorize")).toBeTruthy();
-    expect(screen.getByText("If you decline")).toBeTruthy();
+    expect(screen.getByText("If you decline or don't answer")).toBeTruthy();
   });
 
   it("keeps the tool name, ids and handoff manifest in collapsed technical evidence", () => {
     render(<CoworkerEnvelopeApproval approval={handover()} />);
-    const details = screen.getByText("Technical evidence").closest("details")!;
+    const details = screen.getByText("Details").closest("details")!;
     expect(details.open).toBe(false);
     expect(details.textContent).toContain("reassign_workroom_executor");
     expect(details.textContent).toContain(handover().envelopeId);
@@ -788,7 +789,7 @@ describe("CoworkerEnvelopeApproval — room admission with a data access raise",
 
   it("keeps the tool name and parameters in collapsed technical evidence", () => {
     render(<CoworkerEnvelopeApproval approval={admission()} />);
-    const details = screen.getByText("Technical evidence").closest("details")!;
+    const details = screen.getByText("Details").closest("details")!;
     expect(details.open).toBe(false);
     expect(details.textContent).toContain("invite_room_participant");
   });

@@ -86,6 +86,7 @@ export default async function WorkspaceInboxPage({ searchParams }: { searchParam
     nowMs,
     audience: audience === "worker" ? "worker" : "operator",
   }), focusItemId);
+  const linkedCardShown = focusItemId !== undefined && projection.needsYouNow.some((entry) => entry.item.id === focusItemId);
   const digest = buildWeeklyDigest(projection.weeklyDigest, nowMs);
   const digestDisposition =
     digest.status === "ready"
@@ -96,10 +97,13 @@ export default async function WorkspaceInboxPage({ searchParams }: { searchParam
     <main className="space-y-4 text-[var(--dpf-text)]">
       <div>
         <h1 className="text-lg font-semibold">What needs you now</h1>
-        <p className="mt-1 max-w-prose text-sm text-[var(--dpf-muted)]">
-          Business choices only, written in plain language. Your digital team keeps technical recovery
-          and low-urgency review out of today&apos;s count. The work backlog stays in Operations.
-        </p>
+        {/* BI-713DF34D: an approval link goes straight to its request. */}
+        {linkedCardShown ? null : (
+          <p className="mt-1 max-w-prose text-sm text-[var(--dpf-muted)]">
+            Business choices only, written in plain language. Your digital team keeps technical recovery
+            and low-urgency review out of today&apos;s count. The work backlog stays in Operations.
+          </p>
+        )}
       </div>
       {approvalId ? <ApprovalOutcomeHistory outcomes={outcomes} copy={outcomeCopy} exact /> : null}
       <AttentionInbox

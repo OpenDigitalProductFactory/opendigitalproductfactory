@@ -33,10 +33,13 @@ Amounts, recipients, permission changes and deadlines stay visible when they
 matter. An unresolved effect is labelled so you can hold the request until it is
 clear. A reported result is the coworker's claim, not proof that the work passed.
 
-Choose **Authorize** or **Decline** on the card. Open **Why am I being asked?**
-for context or **Technical evidence** for the full proposal and supporting
-records. Opening a request's link keeps those details collapsed. Authorizing
-one request covers that exact change once.
+The card opens with the one sentence you are saying yes to, then four short
+lines: **If you authorize**, **If you decline or don't answer**, **Can it be
+undone** and **Limited to**. **Authorize** and **Decline** come right after, so
+one press answers it. Why now, who asked, and **Details** (the full proposal,
+ids and supporting records, kept collapsed) come after the buttons. A link to a
+request puts that request first in your inbox. Authorizing one request covers
+that exact change once.
 
 ## Connecting business mail
 

@@ -16,6 +16,12 @@ import { getErrorMessage } from "@/lib/shared/get-error-message";
 // and gives the bundler a second copy of the same chunk to place.
 import { admitToOrgBusinessGate, DECISION_SCOPE_PICK_LIST } from "@/lib/decision-perspective/decision-scope-admission";
 import { TOOL_CONSEQUENCES, type ToolConsequence } from "@/lib/tool-consequence";
+import {
+  APPROVAL_BRIEF_INPUT_SCHEMA,
+  APPROVAL_BRIEF_PARAM,
+  approvalBriefProblem,
+  parseProposerApprovalBrief,
+} from "@/lib/tool-approval-presentation";
 
 const definitions: RegisteredToolDefinition[] = [
   {
@@ -50,12 +56,12 @@ const definitions: RegisteredToolDefinition[] = [
   {
     name: "evaluate_org_business_decision",
     description:
-      "Weigh a business decision against your organization's recorded stance and record its evaluation and escalation route. Damaging decisions require a person; unresolved non-damaging decisions require independent review. Platform fallback is advisory when the organization has no applicable stance. Declare known consequences and configured threshold crossings so they remain visible even when evaluation fails.",
+      "Weigh a business decision against your organization's recorded stance and record its evaluation and escalation route. Damaging decisions require a person; unresolved non-damaging decisions require independent review. Platform fallback is advisory when the organization has no applicable stance. Declare known consequences and configured threshold crossings so they remain visible even when evaluation fails. When a person may have to answer, open question with one plain sentence (25 words or fewer, no ids) and put ids and evidence after it: that sentence heads the page they answer on. Offer at most 4 options of 12 words or fewer. You may add approvalBrief, a plain-words explanation shown after the answer control, never in place of the question.",
     inputSchema: {
       type: "object",
       properties: {
         question: { type: "string", description: "The business decision to weigh, e.g. 'Should we send this customer a free replacement?'" },
-        options: { type: "array", items: { type: "string" }, description: "The distinct options under consideration (at least one)." },
+        options: { type: "array", items: { type: "string" }, maxItems: 4, description: "The distinct options under consideration (1 to 4, each 12 words or fewer)." },
         optionFeatures: {
           type: "array",
           items: { type: "object", additionalProperties: { type: "number" } },
@@ -82,6 +88,7 @@ const definitions: RegisteredToolDefinition[] = [
             + DECISION_SCOPE_PICK_LIST.map(({ ref, definition }) => `${ref}: ${definition}`).join(" ")
             + " If no scope is declared, the tool returns decision_scope_required with a pick list. Consult the owning scope and re-call with the explicit choice. The tool does not infer scope from the question wording.",
         },
+        [APPROVAL_BRIEF_PARAM]: APPROVAL_BRIEF_INPUT_SCHEMA,
       },
       required: ["question", "options", "domainClass", "riskTier"],
     },
@@ -148,6 +155,24 @@ async function evaluateOrgBusinessDecision(
     };
   }
 
+  // What the person who may have to answer reads is bounded here, where the
+  // decision is recorded (BI-713DF34D): a few short options, and a brief that
+  // is usable and sits beside a question that opens with one plain sentence,
+  // since that sentence (not the brief) heads the answer page.
+  const { ownerAnswerOptionsProblem, plainAskFromQuestion } = await import("@/lib/decision/decision-answer-first");
+  const optionsProblem = ownerAnswerOptionsProblem(options);
+  if (optionsProblem) return { success: false, error: "invalid_params", message: optionsProblem };
+  const rawBrief = params[APPROVAL_BRIEF_PARAM];
+  const briefProblem = rawBrief === undefined || rawBrief === null ? null
+    : approvalBriefProblem(rawBrief)
+      ?? (plainAskFromQuestion(question) === null
+        ? "approvalBrief needs question to open with one plain sentence (25 words or fewer, no ids): the person reads that sentence first. Put ids and evidence after it."
+        : null);
+  if (briefProblem) {
+    return { success: false, error: "invalid_params", message: briefProblem };
+  }
+  const approvalBrief = rawBrief === undefined || rawBrief === null ? undefined : parseProposerApprovalBrief(rawBrief) ?? undefined;
+
   const parsedFeatures = parseOptionFeatures(options, params["optionFeatures"]);
   if (!parsedFeatures.ok) {
     return { success: false, error: "invalid_params", message: parsedFeatures.message };
@@ -189,6 +214,7 @@ async function evaluateOrgBusinessDecision(
     routeContext: context?.routeContext ?? "/coworker-business",
     triggeredByUserId: userId,
     caller: callerFromContext(context),
+    ...(approvalBrief ? { approvalBrief } : {}),
   });
 
   const rationale = decision.evaluation.rationale;

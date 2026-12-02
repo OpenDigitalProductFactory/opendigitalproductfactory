@@ -1,0 +1,20 @@
+{
+  "version": "1",
+  "decidedOption": "answer-first-bounded-brief",
+  "decisionInteractionId": "DI-DDC19ECBF795",
+  "scope": {
+    "files": [
+      "apps/web/app/(shell)/coworker-decisions/decisions/[interactionId]/page.tsx",
+      "apps/web/components/attention/CoworkerEnvelopeApproval.tsx",
+      "apps/web/components/wiki/OrgDecisionCaptureList.tsx"
+    ]
+  },
+  "evidence": {
+    "kind": "propose-n-pick",
+    "consideredOptions": [
+      "answer-first-bounded-brief",
+      "platform-copy-only",
+      "required-plain-question"
+    ]
+  }
+}

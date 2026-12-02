@@ -31,7 +31,16 @@ describe("validateOrgDecisionCapture", () => {
       makeStanding: true,
       standingTitle: null,
       chosenOptionId: null,
+      disclosure: null,
     });
+  });
+
+  // BI-713DF34D: the signed list passes through unread; the capture verifies it.
+  it("passes the card's signed list through and drops a client id list", () => {
+    const base = { interactionId: "DI-1", answer: "Refund it in full.", makeStanding: false };
+    expect(validateOrgDecisionCapture({ ...base, disclosure: " abc.def " })).toMatchObject({ ok: true, disclosure: "abc.def" });
+    expect(validateOrgDecisionCapture({ ...base, disclosure: 7 as never })).toMatchObject({ ok: true, disclosure: null });
+    expect(validateOrgDecisionCapture({ ...base, alsoCloses: ["DI-2"] } as never)).not.toHaveProperty("alsoCloses");
   });
 });
 

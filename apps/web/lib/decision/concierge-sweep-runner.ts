@@ -17,7 +17,7 @@ import {
   type SweepSummary,
 } from "./concierge-sweep";
 import {
-  excludedFromOwnerRulingQueue,
+  eligibleForOwnerRulingQueue,
 } from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   expireLapsedEnvelopes,
@@ -56,10 +56,9 @@ const CANDIDATE_SCAN_LIMIT = 50;
  */
 function panelCandidateWhere(): Prisma.DecisionInteractionWhereInput {
   return {
-    AND: [humanEscalationWhere()],
+    AND: [humanEscalationWhere(), ...eligibleForOwnerRulingQueue()],
     humanOutcome: { equals: Prisma.DbNull },
     question: { not: "" },
-    NOT: excludedFromOwnerRulingQueue(),
     riskTier: { in: ["medium", "high", "critical"] },
     resolutionProposals: { none: { status: "proposed", lifecycle: "active" } },
   };
