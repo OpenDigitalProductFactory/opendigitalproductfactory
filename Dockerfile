@@ -86,6 +86,7 @@ COPY scripts/lib/derived-artifacts-registry.mjs ./scripts/lib/
 COPY scripts/lib/transition-signing.mjs ./scripts/lib/
 COPY scripts/lib/maintenance-epoch-receipt.mjs ./scripts/lib/
 COPY scripts/lib/canonical-json.mjs ./scripts/lib/
+COPY scripts/lib/semantic-review-gate.mjs ./scripts/lib/
 # The local-CI status set is shared by the gate scripts and the MCP evidence
 # handler, so the build stage needs it too (BI-C59AC8AF).
 COPY scripts/lib/local-integration-status.mjs ./scripts/lib/
@@ -143,6 +144,7 @@ COPY scripts/installer/validate-install-state.mjs ./scripts/installer/
 COPY scripts/installer/runtime-apply-lock.mjs ./scripts/installer/
 COPY scripts/installer/recovery-filesystem.mjs ./scripts/installer/
 COPY scripts/lib/canonical-json.mjs ./scripts/lib/
+COPY scripts/lib/semantic-review-gate.mjs ./scripts/lib/
 COPY scripts/lib/local-sandbox-fence.mjs ./scripts/lib/
 COPY scripts/installer/install-state-transaction.mjs ./scripts/installer/
 COPY scripts/installer/install-release-assets.mjs ./scripts/installer/

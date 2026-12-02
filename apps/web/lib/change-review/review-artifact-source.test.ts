@@ -3,19 +3,31 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readGitDiffDigest } from "../../../../scripts/lib/semantic-review-gate.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseReviewArtifactSource, readCommitTree, readReviewArtifactFromSource } from "./review-artifact-source";
 
 let repo: string;
+let authorRepo: string;
 let base: string;
 let head: string;
 let baseTree: string;
 let headTree: string;
 let expected: Buffer;
+const inheritedGitConfig = new Map<string, string>();
 const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args]);
 const out = (...args: string[]) => git(...args).toString().trim();
 
 beforeAll(() => {
+  // The real gate and portal readers inherit this worker's environment.
+  // Pregate's process overrides must not mask the fixture repos' local widths.
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && /^GIT_CONFIG_(?:COUNT$|PARAMETERS$|KEY_|VALUE_)/.test(name)) {
+      inheritedGitConfig.set(name, value);
+      delete process.env[name];
+    }
+  }
+
   repo = mkdtempSync(join(tmpdir(), "review-artifact-source-"));
   git("init", "-q", "-b", "main");
   git("config", "user.email", "fixture@example.invalid");
@@ -29,10 +41,20 @@ beforeAll(() => {
   head = out("rev-parse", "HEAD");
   baseTree = out("rev-parse", `${base}^{tree}`);
   headTree = out("rev-parse", `${head}^{tree}`);
-  // The exact command a client runs to compute its diffDigest.
-  expected = git("diff", "--binary", base, head);
+  git("config", "core.abbrev", "12");
+  expected = git("diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", base, head);
+  authorRepo = mkdtempSync(join(tmpdir(), "review-artifact-author-"));
+  execFileSync("git", ["clone", "-q", "--local", repo, authorRepo]);
+  execFileSync("git", ["-C", authorRepo, "config", "core.abbrev", "9"]);
 });
-afterAll(() => rmSync(repo, { recursive: true, force: true }));
+afterAll(() => {
+  try {
+    rmSync(authorRepo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  } finally {
+    for (const [name, value] of inheritedGitConfig) process.env[name] = value;
+  }
+});
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const request = (overrides: Record<string, unknown> = {}) => ({
@@ -41,7 +63,21 @@ const request = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
-  it("reads the exact git diff --binary a client would paste, binary patches included", async () => {
+  it("accepts the gate's digest from another clone with a different core.abbrev (BI-228253DB)", async () => {
+    const authorWidth = execFileSync("git", ["-C", authorRepo, "config", "--get", "core.abbrev"], { encoding: "utf8" }).trim();
+    const portalWidth = out("config", "--get", "core.abbrev");
+    expect([authorWidth, portalWidth]).toEqual(["9", "12"]);
+
+    const legacyAuthorBytes = execFileSync("git", ["-C", authorRepo, "diff", "--binary", base, head]);
+    expect(digest(legacyAuthorBytes)).not.toBe(digest(git("diff", "--binary", base, head)));
+
+    const diffDigest = readGitDiffDigest(base, undefined, authorRepo);
+    const result = await readReviewArtifactFromSource(request({ diffDigest }));
+    expect(result).toMatchObject({ ok: true, data: { root: repo } });
+    expect(diffDigest).toBe(digest(expected));
+  });
+
+  it("reads the exact full-index diff a client would paste, binary patches included", async () => {
     const result = await readReviewArtifactFromSource(request());
     expect(result).toMatchObject({ ok: true, data: { root: repo } });
     if (!result.ok) throw new Error("expected a read");

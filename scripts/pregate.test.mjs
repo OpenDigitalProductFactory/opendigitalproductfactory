@@ -749,6 +749,21 @@ test("a PASS at HEAD is reused instead of starting a second run", () => {
   );
 });
 
+test("local preflight reuse needs a current review digest on the PASS record (BI-228253DB)", () => {
+  const digest = "a".repeat(64);
+  const options = {
+    requireReviewDigest: true,
+    resolveContextImpl: () => ({ headSha: "b".repeat(40), worktreePath: "/fixture" }),
+    readBindingImpl: () => ({ diffDigest: digest }),
+  };
+  const legacy = { verdict: "PASS" };
+  const stale = { verdict: "PASS", diffDigest: "c".repeat(64) };
+  const matching = { verdict: "PASS", diffDigest: digest };
+  for (const [slots, expected] of [[[legacy], "STALE"], [[stale], "STALE"], [[stale, matching], "PASS"]]) {
+    assert.equal(pregate.readReconciledVerdictAtHead({ ...options, collectVerdictsImpl: () => slots }), expected);
+  }
+});
+
 test("every non-PASS verdict still runs the gate, and names what it saw", () => {
   for (const verdict of ["NO-RECORD", "STALE", "FAIL", "PENDING", "INCONCLUSIVE"]) {
     const decision = shouldReuseExistingPass({ args: [], verdictAtHead: verdict });
