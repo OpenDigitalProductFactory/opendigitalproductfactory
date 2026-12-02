@@ -63,7 +63,7 @@ describeDatabase("Workroom outcome binding snapshot — PostgreSQL", () => {
       await pool.query(`
         INSERT INTO "WorkCapsule" (id, "capsuleId", title, objective, status, source, "backlogItemId",
           "scopeClaims", "workspaceState", "updatedAt")
-        VALUES ($1, $2, 't', 'o', 'working', 'test', $3, $4::jsonb, $5::jsonb, now())
+        VALUES ($1, $2, 't', 'o', 'working', 'manual', $3, $4::jsonb, $5::jsonb, now())
       `, [id, capsuleId, backlogItemId, scopeClaims, drive("run-A", "cycle-A")]);
     }
   });
