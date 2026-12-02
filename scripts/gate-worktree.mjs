@@ -87,6 +87,7 @@ import {
   findDeadLocalQueueObservers,
   findQueueWaiter,
   registerLocalQueueObserver,
+  replaceLocalQueueObserverLease,
   releaseDeadLocalQueueObserversForGate,
   releaseLocalQueueObserver,
 } from "./lib/local-queue-observer.mjs";
@@ -1836,6 +1837,7 @@ async function main() {
   queueObserverPath = registerLocalQueueObserver({
     directory: queueObserverDirectory,
     identity: gateObserverIdentity,
+    kind: "gate",
     ownerSessionId,
     branch,
     sha,
@@ -2133,6 +2135,9 @@ async function main() {
     }
     if (claimResponse?.success === true && admission?.status === "queued") {
       leaseId = canonicalLeaseId || claimResponse.entityId || leaseId;
+      if (queueObserverPath) {
+        replaceLocalQueueObserverLease({ path: queueObserverPath, token: gateObserverIdentity.token, leaseId });
+      }
       queuedClaimInterruptedByQuiescence = false;
       const closedReason = poolClosedReason(claimResponse?.data?.poolPolicy);
       leaseEvents.push({
@@ -2178,12 +2183,14 @@ async function main() {
         // resumer FIRST and drop this process's observer record second, in that
         // order, so the queued row is never left unbacked between the two.
         // BI-F63D8202: a later pregate must not spawn a second resumer for the
-        // same branch+sha. Exclude this process: its own observer is still
+        // same source, consumer and lease. Exclude this process: its observer is still
         // registered, and counting it would skip the first resumer.
         const waiter = findQueueWaiter({
           directory: queueObserverDirectory,
           branch,
           sha,
+          kind: "gate",
+          leaseId,
           excludePids: [process.pid],
         });
         const resume = waiter.alive

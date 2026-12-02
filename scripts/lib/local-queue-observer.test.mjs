@@ -13,6 +13,7 @@ import {
   registerLocalQueueObserver,
   releaseDeadLocalQueueObserversForGate,
   releaseLocalQueueObserver,
+  replaceLocalQueueObserverLease,
 } from "./local-queue-observer.mjs";
 
 function observerDirectory() {
@@ -689,4 +690,18 @@ test("only a live waiter for the exact consumer kind and lease suppresses a resu
       assert.equal(lookup("gate", "gate-lease", []).alive, false);
     }),
   ]);
+});
+
+test("only the owning observer can advance its lease binding in place", () => {
+  const directory = observerDirectory();
+  const source = { directory, branch: "fix/fixture", sha: "a".repeat(40), kind: "gate" };
+  const identity = createGateObserverIdentity({ pid: 4201 });
+  const { path } = registerLocalQueueObserver({ ...source, identity, leaseId: "old" });
+  const live = leaseId => findQueueWaiter({ ...source, leaseId, observerAlive: () => ({ alive: true }) });
+  assert.equal(live("old").alive, true);
+  assert.equal(replaceLocalQueueObserverLease({ path, token: "wrong", leaseId: "new" }), false);
+  assert.equal(live("new").alive, false);
+  assert.equal(replaceLocalQueueObserverLease({ path, token: identity.token, leaseId: "new" }), true);
+  assert.equal(live("old").alive, false);
+  assert.deepEqual(live("new").alivePids, [4201]);
 });
