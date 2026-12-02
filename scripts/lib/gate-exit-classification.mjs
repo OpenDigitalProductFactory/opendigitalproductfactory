@@ -28,6 +28,8 @@ export const GATE_EXIT = Object.freeze({
   // command. Not a verdict about the diff, and retrying the same wrap fails
   // the same way.
   WRAPPED_INVOCATION: 11,
+  SOURCE_OBJECTS_MISSING: 12,
+  FOREIGN_SCRATCH: 13,
   ABANDONED_OR_UNRECORDED: 7,
   DURABLE_WAIT: 75,
   WAIT_CANCELLED: 81,
@@ -37,6 +39,19 @@ export const GATE_EXIT = Object.freeze({
   HOST_CONNECTION_UNAVAILABLE: 88,
   INTERRUPTED: 130,
 });
+
+export function sourcePreflightRemedy(code, reason) {
+  if (code === GATE_EXIT.SOURCE_OBJECTS_MISSING) {
+    if (reason === "lane-store-not-independent") {
+      return "Move this lane to an independent lane store before starting another gate";
+    }
+    return "Restore the missing objects in the independent lane store before starting another gate";
+  }
+  if (code === GATE_EXIT.FOREIGN_SCRATCH) {
+    return "Set DPF_WORKTREE_BASE to a scratch location owned by this lane; leave the foreign workspace untouched";
+  }
+  return "";
+}
 
 // Exit 1 is the ambiguous one: usually a real gate failure, but the same
 // infrastructure class also surfaces there when the lease is lost while waiting
@@ -133,6 +148,13 @@ export function classifyGateExit({ code, output = "" }) {
         kind: "source-drift", retry: false, verdict: "none",
         summary: "the resumed gate's worktree no longer holds the queued commit; nothing ran",
         next: "commit or restore the work, then run pregate again",
+      };
+    case GATE_EXIT.SOURCE_OBJECTS_MISSING:
+    case GATE_EXIT.FOREIGN_SCRATCH:
+      return {
+        kind: "source-preflight-blocked", retry: false, verdict: "none",
+        summary: "local-CI source preflight stopped before grading",
+        next: sourcePreflightRemedy(code),
       };
     case GATE_EXIT.WRAPPED_INVOCATION:
       return {

@@ -16,7 +16,7 @@ import { parseArgs as utilParseArgs } from "node:util";
 import { scriptArgv } from "./lib/script-argv.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve as resolvePath } from "node:path";
+import { basename, dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mcpCall } from "./lib/mcp-client.mjs";
 import { leaseRequestTiming } from "./lib/nonprod-lease-request.mjs";
@@ -64,7 +64,7 @@ export function describeLeaseCallFailure(error) {
     + "if this box regularly runs several gates at once";
 }
 import { summarizeLocalCiOutput } from "./lib/local-ci-failure-summary.mjs";
-import { classifyGateOutcome, EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH, EXIT_SLOT_SUBSTRATE_UNAVAILABLE, EXIT_SOURCE_DRIFT, EXIT_USAGE, EXIT_WAIT_CANCELLED, mergeConflictRemedy } from "./lib/sandbox-freshness.mjs";
+import { classifyGateOutcome, EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH, EXIT_SLOT_SUBSTRATE_UNAVAILABLE, EXIT_SOURCE_DRIFT, EXIT_USAGE, EXIT_WAIT_CANCELLED, mergeConflictRemedy, sourceObjectPreview } from "./lib/sandbox-freshness.mjs";
 import { SLOT_SUBSTRATE_UNAVAILABLE_STATUS, assessSlotSubstrate, ensureSlotPostgres } from "./lib/local-ci-slot-substrate.mjs";
 import { GATE_CLIENT_REVISION } from "./lib/gate-client-revision.mjs";
 import { buildIsDelegated, defaultBuildStrategy, metadataMergeConflictForRun } from "./lib/local-integration-ci.mjs";
@@ -97,7 +97,7 @@ import {
   resolveLocalCiRootClone,
 } from "./lib/local-ci-slot-manifest.mjs";
 import { classifyBaseResilience } from "./lib/local-ci-base-freshness.mjs";
-import { preAdmissionDisposition, runPreAdmissionDocumentationLane } from "./lib/documentation-evidence-lane.mjs";
+import { createPreAdmissionGateIdentity, preAdmissionDisposition, repositorySlugFromRemote, runPreAdmissionDocumentationLane } from "./lib/documentation-evidence-lane.mjs";
 import {
   createLocalCiPassEvidenceValidity,
   projectReusedPassMetadata,
@@ -119,7 +119,7 @@ import {
   inspectDpf2CiReservation,
   waitForDpf2Reservation,
 } from "./lib/local-convergence-lock.mjs";
-import { GATE_EXIT } from "./lib/gate-exit-classification.mjs";
+import { GATE_EXIT, sourcePreflightRemedy } from "./lib/gate-exit-classification.mjs";
 import { buildAttributionEvidence, resolveAgentIdentity } from "./lib/agent-identity.mjs";
 import {
   createGateOutputRelay,
@@ -1390,6 +1390,9 @@ async function main() {
   // holding a shared lease. Without this, the EPIPE raised when the reader exits
   // is an unhandled stream error and the gate dies mid-install.
   installBrokenPipeTolerance();
+  // Pre-admission Git probes may inspect a partial clone too. Only the
+  // admitted runner may explicitly fetch the object IDs it verifies are missing.
+  process.env.GIT_NO_LAZY_FETCH = "1";
   const options = parseArgs(process.argv.slice(2));
   const gitBin = process.env.DPF_GATE_GIT_BIN || "git";
   const allowStub = process.env.DPF_ALLOW_LOCAL_CI_STUB === "1";
@@ -1426,6 +1429,7 @@ async function main() {
   let claimKey = baseClaimKey;
   let preAdmissionGateIdentity = null;
   let gateKey = "";
+  let resumeForSourcePreflight = false;
   const deadline = Date.now() + options.leaseWaitSeconds * 1000;
   const commandSpec = resolveGateCommand({ branch, allowStub, gitBin });
   // BI-53B189C8: the stub builds nothing, yet it walks the whole pass path and
@@ -1734,9 +1738,31 @@ async function main() {
       process.exit(disposition.exitCode);
     }
     preAdmissionGateIdentity = disposition.gateIdentity ?? null;
-    // Never fall back to the legacy claim key on resume: that minted a second
-    // queue row for the same candidate. A non-conflict identity loss stays
-    // source drift.
+    // A missing blob does not invalidate the clean, exact candidate. Read
+    // back the existing queued claim rather than computing a replacement key
+    // or fetching before the runner has the slot.
+    if (disposition.action === "resume-source-preflight") {
+      let pinned;
+      try {
+        const readback = options.resumeLeaseId && await mcpCall(
+          "list_nonprod_environment_leases", { leaseId: options.resumeLeaseId },
+          leaseQueueCallOptions(options.mcpUrl, bearerToken),
+        );
+        if (readback?.success === true) pinned = responseData(readback).lease;
+      } catch { /* a failed readback grants no claim authority */ }
+      if (!pinned || pinned.leaseId !== options.resumeLeaseId || pinned.environmentKey !== "local-integration-ci"
+        || pinned.ownerSessionId !== ownerSessionId || pinned.ownerProvider !== ownerProvider
+        || pinned.branchName !== branch || pinned.purpose !== `Pre-PR local-CI gate for ${branch} @ ${sha}`
+        || typeof pinned.worktreePath !== "string" || resolvePath(pinned.worktreePath) !== resolvePath(worktreePath)
+        || typeof pinned.claimKey !== "string" || !pinned.claimKey) {
+        process.stderr.write("gate-worktree: the queued claim could not be verified for source hydration; no replacement claim was made.\n");
+        process.exit(GATE_EXIT.CONTROL_PLANE_STARVATION);
+      }
+      claimKey = pinned.claimKey;
+      gateKey = /^gate:([0-9a-f]{64})$/.exec(claimKey)?.[1] || "";
+      resumeForSourcePreflight = true;
+    }
+    // Never fall back to the base claim key when the identity is unknown.
     if (disposition.action === "source-drift") stopOnSourceDrift(disposition.reasons);
   }
 
@@ -1947,6 +1973,10 @@ async function main() {
     }
     admissionPoolPolicy = claimResponse?.data?.poolPolicy ?? admissionPoolPolicy;
     if (claimResponse?.success === true && admission?.status === "reused") {
+      if (resumeForSourcePreflight) {
+        process.stderr.write("gate-worktree: the queued claim settled before its source could be verified. No replacement claim was made.\n");
+        process.exit(EXIT_SOURCE_DRIFT);
+      }
       const evidenceId = admission.evidenceRecordId || claimResponse.entityId || "";
       const passed = admission.resultClass === "pass";
       // BI-03E1139A: a reused PASS is stamped with the EVIDENCE's clock, never
@@ -2339,6 +2369,10 @@ async function main() {
         })}\n`);
         process.exit(EXIT_WAIT_CANCELLED);
       }
+      if (resumeForSourcePreflight) {
+        process.stderr.write(`gate-worktree: the exact queued claim became ${terminalReason}; no replacement claim was made.\n`);
+        process.exit(EXIT_SOURCE_DRIFT);
+      }
       if (Date.now() >= deadline) {
         die(`previous local-CI lease claim was already ${terminalReason} at the admission deadline`);
       }
@@ -2722,7 +2756,21 @@ async function main() {
   } catch {
     // no metadata written by this run — evidence.content stays null, matching the sh port.
   }
-  const outcome = runResult.infrastructureReason ? {
+  const sourceRefused = !runResult.infrastructureReason && Boolean(sourcePreflightRemedy(runResult.status));
+  const sourceFacts = contentMetadata?.candidateSha === sha && contentMetadata.runLeaseId === leaseId
+    ? contentMetadata.sourcePreflight : null;
+  const sourcePreflightStopped = sourceRefused || Boolean(sourceFacts);
+  let boundedContent = contentMetadata;
+  if (sourceRefused || contentMetadata?.sourcePreflight) {
+    boundedContent = sourceFacts ? {
+      sourcePreflight: {
+        kind: sourceFacts.kind,
+        reason: sourceFacts.reason,
+        ...sourceObjectPreview(sourceFacts.missingObjectIds),
+      },
+    } : null;
+  }
+  let outcome = runResult.infrastructureReason ? {
     status: "blocked_control_plane_starvation", gatePassed: false, productEvidence: false,
     summary: `local-CI supervision is inconclusive: ${runResult.infrastructureReason}. This is infrastructure evidence, not a product verdict.`,
   } : classifyGateOutcome({
@@ -2734,7 +2782,35 @@ async function main() {
     mergeConflict: metadataMergeConflictForRun(contentMetadata, { leaseId, sha }),
     // BI-B62A6686: P1001 on prisma migrate deploy is read from this run's log.
     gateOutput,
+    missingSourceObjectIds: sourceFacts?.missingObjectIds ?? null,
+    sourceMetadataName: basename(metadataFile),
+    sourceRefusalReason: sourceFacts?.reason,
   });
+  let queuedIntegrationMismatch = false;
+  if (resumeForSourcePreflight && gateKey && outcome.productEvidence && !testStubRun) {
+    // Once the slot has hydrated and assembled the exact tree, prove the
+    // produced evidence still belongs to the immutable queued key. A moved
+    // accepted base can require a new attempt, but is not a changed candidate.
+    let actualGateKey = "";
+    try {
+      const { deriveGateKey } = await import("../apps/web/lib/gates/gate-run-identity.ts");
+      if (contentMetadata?.candidateSha === sha && contentMetadata.runLeaseId === leaseId) {
+        actualGateKey = deriveGateKey(createPreAdmissionGateIdentity({
+          repository: repositorySlugFromRemote(gitOrEmpty(gitBin, ["remote", "get-url", "origin"], worktreePath)),
+          plan: { headTreeSha: contentMetadata.synthesizedTreeSha, digest: contentMetadata.evidencePlan?.digest },
+          toolchainFingerprint: contentMetadata.toolchainFingerprint,
+        }));
+      }
+    } catch { /* unproven integration cannot publish a product verdict */ }
+    if (actualGateKey !== gateKey) {
+      queuedIntegrationMismatch = true;
+      outcome = {
+        status: "blocked_control_plane_starvation", gatePassed: false, productEvidence: false,
+        summary: "The synthesized integration does not match the exact queued gate identity. No product verdict was published. Start a new gate for the current accepted base.",
+      };
+    }
+  }
+  const sourceRecovery = sourceFacts?.reason ? { sourcePreflightReason: sourceFacts.reason } : null;
   const freshness = freshnessReport
     ? {
       verdict: freshnessReport.verdict,
@@ -2814,7 +2890,7 @@ async function main() {
       evidenceValidity,
       pushBeforeLease: options.pushBranch,
       resilience,
-      content: contentMetadata,
+      content: boundedContent,
       controlPlane: controlPlaneEvidence,
       // BI-D3BF53A9: the builder's measured end-of-build cgroup peak, lifted
       // out of the control-plane evidence so calibration can read it without
@@ -2831,9 +2907,10 @@ async function main() {
         },
       // BI-3A14308C: say who owns the production build, never imply a local
       // build passed when none ran.
-      productionBuild: buildIsDelegated(defaultBuildStrategy())
-        ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
-        : { owner: "local-ci", status: "ran" },
+      productionBuild: sourcePreflightStopped ? { status: "unrun" }
+        : buildIsDelegated(defaultBuildStrategy())
+          ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
+          : { owner: "local-ci", status: "ran" },
       gatePassed: outcome.gatePassed,
       ...readFailureEvidenceBinding(sha, worktreePath),
       completedAt: new Date().toISOString(),
@@ -2841,9 +2918,11 @@ async function main() {
       commands: [commandLabel],
       buildCommand: commandLabel,
       buildExitCode: runResult.status,
-      output: gateOutput,
+      // Source refusal output can contain the full object set. Keep the
+      // original log local and submit only the bounded projection.
+      output: sourcePreflightStopped ? outcome.summary : gateOutput,
       fullLogFile,
-      failureSummary,
+      failureSummary: sourcePreflightStopped ? null : failureSummary,
       impactedTests: {
         recommendationBacklogItem: "BI-A4EC0EA6",
         status: "deferred_to_code_graph_recommender",
@@ -2851,7 +2930,7 @@ async function main() {
       },
       url,
     },
-    failureSummary,
+    failureSummary: sourcePreflightStopped ? null : failureSummary,
   };
 
   let evidenceResponse;
@@ -2912,6 +2991,7 @@ async function main() {
         leaseEvents,
         evidencePending: true,
         evidencePendingReason: evidenceError || "control_plane_unavailable",
+        ...(sourceRefused ? { childExitCode: runResult.status, failureReason: outcome.summary, recovery: sourceRecovery } : {}),
       });
       process.stderr.write("gate-worktree: control-plane starvation evidence is preserved locally and pending portal recovery.\n");
       // BI-FFCFCCE0: the record already held a PASS this gate reached for the
@@ -2922,7 +3002,7 @@ async function main() {
           `gate-worktree: the PASS already recorded for ${sha} still stands; this starvation is logged on it as an inconclusive observation, not a verdict.\n`,
         );
       }
-      process.exit(5);
+      process.exit(queuedIntegrationMismatch ? EXIT_SOURCE_DRIFT : sourceRefused ? runResult.status : 5);
     }
     if (outcome.gatePassed && evidenceError === "portal_quiescing") {
       const retryAfterSeconds = Number(
@@ -2996,7 +3076,8 @@ async function main() {
     leaseEvents,
     evidencePending: false,
     failureReason: persistedReason,
-    failureSummary,
+    failureSummary: sourcePreflightStopped ? null : failureSummary,
+    recovery: sourceRecovery,
     mergeConflict: outcome.status === "conflict" ? outcome.mergeConflict ?? null : null,
     childExitCode: runResult.status,
     testStub: testStubRun,
@@ -3041,6 +3122,14 @@ async function main() {
   if (outcome.status === "blocked_dpf2_reservation") {
     process.stderr.write(`gate-worktree: ${outcome.summary}\n`);
     process.exit(GATE_EXIT.DPF2_RESERVATION_TIMEOUT);
+  }
+  if (queuedIntegrationMismatch) {
+    process.stderr.write(`gate-worktree: ${outcome.summary}\n`);
+    process.exit(EXIT_SOURCE_DRIFT);
+  }
+  if (sourceRefused && outcome.status === "blocked_control_plane_starvation") {
+    process.stderr.write(`gate-worktree: ${outcome.summary}\n`);
+    process.exit(runResult.status);
   }
   if (outcome.status === "blocked_control_plane_starvation") {
     process.stderr.write(`gate-worktree: BLOCKED (control-plane starvation): ${outcome.summary}\n`);

@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolveHostCommandInvocation } from "./host-command-invocation.mjs";
-import { EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH } from "./sandbox-freshness.mjs";
+import { GATE_EXIT } from "./gate-exit-classification.mjs";
+import { EXIT_CANDIDATE_MERGE_CONFLICT, EXIT_CHILD_SIGNAL_DEATH, missingGitObjectIds, sourceObjectPreview } from "./sandbox-freshness.mjs";
 
 /**
  * The exit code a local-CI STAGE uses to say it ran but reached no verdict
@@ -252,12 +253,15 @@ export async function executeLocalIntegrationPlan(plan, {
       ...logicalInvocation,
       ...hostInvocation,
     };
+    const sourceCommand = command[0] === "git" && ["checkout", "merge"].includes(command[1]);
     const commandStartedAt = now();
     const result = spawnSyncImpl(invocation.command, invocation.args, {
-      stdio: "inherit",
+      stdio: sourceCommand ? ["inherit", "inherit", "pipe"] : "inherit",
+      ...(sourceCommand ? { encoding: "utf8" } : {}),
       shell: false,
       env: invocation.env,
     });
+    if (sourceCommand && result.stderr) error(result.stderr.trimEnd());
     if (result.status !== 0) {
       const diagnostics = createCommandFailureDiagnostics({
         invocation,
@@ -265,6 +269,17 @@ export async function executeLocalIntegrationPlan(plan, {
         elapsedMs: now() - commandStartedAt,
       });
       error(`[local-integration-ci] command-failure ${JSON.stringify(diagnostics)}`);
+      const missing = sourceCommand && result.status === 128 ? missingGitObjectIds(result.stderr) : [];
+      if (missing.length) {
+        error(`local-ci-source-objects-missing: ${sourceObjectPreview(missing).missingObjectIds.join(" ")}`);
+        return {
+          status: GATE_EXIT.SOURCE_OBJECTS_MISSING,
+          completedCommandCount,
+          failedCommand: [...command],
+          diagnostics,
+          sourcePreflight: { kind: "local-ci-source-objects-missing", missingObjectIds: missing },
+        };
+      }
       // BI-FCC1DCB2: a merge that stopped on conflicts is a verdict about the
       // branch, with a remedy the author owns. Name the paths, put the scratch
       // workspace back on the base, and exit the code that says so.
@@ -426,6 +441,7 @@ export function createLocalIntegrationPlan(input) {
   const testProfile = resolveLocalCiTestProfile(input.env ?? process.env);
   const branch = integrationBranchName(input.candidateBranch, input.slotKey);
   const baseRef = input.baseRef ?? "origin/main";
+  const acceptedBase = input.baseSha || baseRef;
   const buildStrategy = input.buildStrategy ?? defaultBuildStrategy(input.hostPlatform, input.env);
   const productionBuildCommand = buildStrategy === "docker-build"
     ? [
@@ -450,14 +466,14 @@ export function createLocalIntegrationPlan(input) {
     "--event",
     "local-ci",
     "--base",
-    baseRef,
+    acceptedBase,
     "--head",
     "HEAD",
     ...(input.evidencePlanOutput ? ["--output", input.evidencePlanOutput] : []),
   ];
   const setupCommands = [
     ...(input.fetchBase ? [["node", "scripts/lib/git-fetch-shared-safe.mjs", "fetch"]] : []),
-    ["git", "checkout", "-B", branch, baseRef],
+    ["git", "checkout", "-B", branch, acceptedBase],
     // BI-4820A197: sign the merge at creation so the gated HEAD is the HEAD
     // the pre-push DCO hook will accept. BI-E3044AEC: merge the invoking
     // worktree's SHA when supplied, not a branch name that may resolve to
@@ -529,7 +545,7 @@ export function createLocalIntegrationPlan(input) {
       // The integration base, so the stage can narrow to the tests this
       // candidate can reach (BI-2227C37C). Absent or unreadable => exhaustive.
       "--base",
-      baseRef,
+      acceptedBase,
     ],
     // BI-3A14308C: a delegated plan ends at vitest; the merge queue builds.
     ...(buildIsDelegated(buildStrategy) ? [] : [productionBuildCommand]),
