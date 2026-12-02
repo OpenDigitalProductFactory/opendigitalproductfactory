@@ -201,6 +201,8 @@ builds on a source-free consumer install. The actuator's packaged catalog remain
 bound to the signed catalog hash. Source fixtures cover the platform matrix and
 release context; live host application requires a qualified containing release.
 
+For a stale Claude package or registration, the signed copy-only repair (BI-8DA00BE3) is narrower than full capability reconciliation. It requires an existing trust pin and DPF marketplace registration. Its preview and apply contract does not include sign-in, other client settings, or trust-store changes. A wrong marketplace or ambiguous registration must be reported instead of rewritten by the scoped repair.
+
 ## Host process inventory before admission (BI-6DE5A3B6)
 
 Windows process inventory uses explicit UTF-8, terminating PowerShell errors,

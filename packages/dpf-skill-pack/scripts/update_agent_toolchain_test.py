@@ -975,6 +975,185 @@ class ClaudeInstallTest(unittest.TestCase):
                       [call[0][0] for call in run_mock.call_args_list])
 
 
+class ClaudeCopyOnlyTest(unittest.TestCase):
+    def test_signed_preview_is_read_only_and_apply_refreshes_only_stale_dpf_copies(self) -> None:
+        import shutil
+        from installed_copy_freshness import delivered_digest, delivered_version
+        from portal_source_test import signed_manifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, pack, report = root / "home", root / "pack", root / "report.json"
+            origin = "https://localhost:9443"
+            for client in ("codex", "claude", "grok"):
+                updater.write_json(pack / f".{client}-plugin/plugin.json",
+                                   {"name": updater.PLUGIN_NAME, "version": "0.2.22"})
+            updater.write_text_if_changed(pack / "skills/fake/SKILL.md", "new signed content")
+            updater.write_json(pack / "grok.mcp.json", {"fixture": "vendor default"})
+            digest, version = delivered_digest(pack), delivered_version(pack)
+            manifest = signed_manifest({"packVersion": "0.2.22", "packDigest": digest,
+                                        "archiveSha256": "a" * 64, "mcpEndpoint": origin + "/api/mcp/v1"})
+            manifest_file = root / "manifest.json"
+            updater.write_json(manifest_file, manifest)
+            trust = home / ".dpf/trusted-installations.json"
+            updater.write_json(trust, {"installations": {origin: {"deviceId": manifest["deviceId"], "pinnedAt": "original"}}})
+            shared = updater.shared_managed_plugin_path(home)
+            shutil.copytree(pack, shared)
+            updater.write_text_if_changed(shared / "skills/fake/SKILL.md", "old content")
+            updater.ensure_claude_marketplace(home, "0.2.22", dry_run=False)
+            marketplace = updater.claude_marketplace_path(home)
+            catalog = json.loads(marketplace.read_text())
+            other_plugin = {"name": "unrelated", "source": "./plugins/unrelated", "version": "1"}
+            catalog["plugins"].append(other_plugin)
+            updater.write_json(marketplace, catalog)
+            protected = {
+                trust: trust.read_bytes(),
+                shared / "claude.mcp.json": b'{"fixture":"existing Claude connector"}\n',
+                shared / "grok.mcp.json": b'{"fixture":"existing Grok connector"}\n',
+                shared / ".codex-plugin/plugin.json": b'{"fixture":"existing Codex package stamp"}\n',
+                home / ".grok/config.toml": b"existing grok settings\n",
+                home / ".codex/config.toml": b"existing codex settings\n",
+                home / ".gemini/antigravity/mcp_config.json": b'{"fixture":"existing Antigravity settings"}\n',
+                home / ".claude/settings.json": b'{"enabledPlugins":{"unrelated":true}}\n',
+            }
+            for path, data in protected.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+            stale, current = root / "stale-cache", root / "current-cache"
+            shutil.copytree(shared, stale)
+            shutil.copytree(pack, current)
+            updater.stamp_delivered_version(current, version)
+            project = root / "project"
+            project.mkdir()
+            registrations = updater.claude_installed_plugins_path(home)
+            entries = [
+                {"scope": "user", "version": "0.2.22", "installPath": str(stale)},
+                {"scope": "project", "projectPath": str(project), "version": version, "installPath": str(current)},
+            ]
+            installed = {"version": 2, "plugins": {updater.CLAUDE_PLUGIN_ID: entries, "unrelated": [{"scope": "user"}]}}
+            updater.write_json(registrations, installed)
+            args = ["--claude-copy-only", "--copy-source-origin", origin, "--portal-manifest", str(manifest_file),
+                    "--skill-pack-path", str(pack), "--report-json", str(report)]
+
+            def run(command, **kwargs):
+                if command[2:] == ["marketplace", "list", "--json"]:
+                    details = [{"name": updater.MARKETPLACE_NAME, "path": str(home / ".agents/plugins")}]
+                    return subprocess.CompletedProcess(command, 0, json.dumps(details), "")
+                self.assertEqual(command[1:], ["plugin", "update", updater.CLAUDE_PLUGIN_ID, "--scope", "user"])
+                (home / ".claude/settings.json").write_text('{"enabledPlugins":{"unrelated":false}}\n')
+                shutil.copytree(shared, stale, dirs_exist_ok=True)
+                entries[0]["version"] = version
+                updater.write_json(registrations, installed)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(updater, "home_dir", return_value=home), patch.object(
+                updater, "resolve_claude_binary", return_value="/fake/claude"
+            ), patch("subprocess.run", side_effect=run) as native:
+                before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                self.assertEqual(updater._main(args + ["--dry-run"]), 0)
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
+                native.assert_not_called()
+                preview = json.loads(report.read_text())
+                self.assertEqual(preview["result"], "preview")
+                self.assertEqual([row["client"] for row in preview["clients"]], ["shared", "claude-code"])
+                self.assertEqual(preview["marketplaceAction"], "preview")
+
+                replace = os.replace
+
+                def fail_promotion(source, destination):
+                    if Path(source).name == "next":
+                        raise PermissionError("synthetic promotion failure")
+                    return replace(source, destination)
+
+                with patch("os.replace", side_effect=fail_promotion):
+                    self.assertEqual(updater._main(args), 1)
+                self.assertEqual(json.loads(report.read_text())["result"], "failed")
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, before)
+                self.assertEqual([call.args[0][2] for call in native.call_args_list], ["marketplace"])
+                native.reset_mock()
+
+                self.assertEqual(updater._main(args), 0)
+                self.assertEqual(delivered_digest(shared), digest)
+                self.assertEqual(delivered_digest(stale), digest)
+                self.assertEqual([call.args[0][2] for call in native.call_args_list], ["marketplace", "marketplace", "update"])
+                self.assertEqual(json.loads(marketplace.read_text())["plugins"][1], other_plugin)
+                self.assertEqual({path: path.read_bytes() for path in protected}, protected)
+                self.assertEqual(json.loads(registrations.read_text())["plugins"]["unrelated"], [{"scope": "user"}])
+                after = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+                native.reset_mock()
+                self.assertEqual(updater._main(args), 0)
+                native.assert_not_called()
+                self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, after)
+
+                signed_bytes = manifest_file.read_bytes()
+                for bad_manifest, expected in (
+                    ({**manifest, "signature": "not base64"}, "bad_signature"),
+                    ({**manifest, "deviceId": "did_" + "b" * 64}, "identity_mismatch"),
+                ):
+                    updater.write_json(manifest_file, bad_manifest)
+                    self.assertEqual(updater._main(args), 3)
+                    self.assertEqual(json.loads(report.read_text())["refusal"]["code"], expected)
+                    self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, after)
+                manifest_file.write_bytes(signed_bytes)
+                trust.unlink()
+                self.assertEqual(updater._main(args), 3)
+                self.assertEqual(json.loads(report.read_text())["refusal"]["code"], "not_paired")
+                native.assert_not_called()
+
+    def test_copy_only_is_not_available_for_a_local_pack_without_signed_delivery(self) -> None:
+        with patch.object(updater, "home_dir") as home:
+            with self.assertRaises(SystemExit) as rejected:
+                updater._main(["--claude-copy-only"])
+        self.assertEqual(rejected.exception.code, 2)
+        home.assert_not_called()
+
+    def test_signed_wrapper_keeps_the_existing_pin_bytes_and_passes_only_copy_scope(self) -> None:
+        import hashlib
+        import portal_source
+        from installed_copy_freshness import delivered_digest
+        from portal_source_test import _fixture_pack, _pack_archive, _Portal, signed_manifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pack = _fixture_pack(root)
+            archive = _pack_archive(pack)
+            portal = _Portal({})
+            try:
+                manifest = signed_manifest({"packVersion": "0.2.9", "packDigest": delivered_digest(pack),
+                                            "archiveSha256": hashlib.sha256(archive).hexdigest(),
+                                            "mcpEndpoint": portal.origin + "/api/mcp/v1"})
+                portal.routes = {portal_source.MANIFEST_PATH: json.dumps(manifest).encode(),
+                                 portal_source.PACK_PATH: archive}
+                home = root / "home"
+                updater.write_json(updater.shared_managed_plugin_path(home) / "claude.mcp.json",
+                                   {"mcpServers": {"dpf": {"url": portal.origin + "/api/mcp/v1"}}})
+                trust = home / ".dpf/trusted-installations.json"
+                original = {"installations": {portal.origin: {
+                    "deviceId": manifest["deviceId"], "pinnedAt": "old timestamp"}}}
+                updater.write_json(trust, original)
+                before = trust.read_bytes()
+                argv = ["--claude-copy-only", "--from-portal", portal.origin,
+                        "--expect-installation", manifest["deviceId"]]
+                child_out = root / "child.json"
+                with patch.dict(os.environ, {"DPF_MCP_URL": "", "DPF_TEST_CHILD_OUT": str(child_out)}), patch.object(
+                    updater, "home_dir", return_value=home
+                ):
+                    self.assertEqual(updater._main(argv), 0)
+                    self.assertEqual(trust.read_bytes(), before)
+                    command = json.loads(child_out.read_text())
+                    self.assertIn("--claude-copy-only", command)
+                    self.assertEqual(command[command.index("--copy-source-origin") + 1], portal.origin)
+                    self.assertNotIn("--mcp-url", command)
+                    child_out.unlink()
+                    trust.unlink()
+                    self.assertEqual(updater._main(argv), 3)
+                    self.assertFalse(child_out.exists())
+                    self.assertFalse(trust.exists())
+            finally:
+                portal.close()
+
+
 class ClaudeProjectScopeConvergenceTest(unittest.TestCase):
     """BI-B9F359AC: project-scope records and project .mcp.json leftovers."""
 

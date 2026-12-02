@@ -449,6 +449,7 @@ def run_from_portal(
 ) -> int:
     """Verify the portal's toolchain, then run the updater it ships."""
     origin = str(args.from_portal)
+    copy_only = bool(getattr(args, "claude_copy_only", False))
     try:
         origin = normalize_origin(origin)
         if not transport_allowed(origin):
@@ -466,7 +467,16 @@ def run_from_portal(
                 "untrusted_origin",
                 f"{origin} is not a DPF connector origin this host already uses ({', '.join(configured)})",
             )
-        check_pin(home, origin, expected, bool(args.approve_identity_change))
+        if copy_only:
+            if args.approve_identity_change:
+                raise PortalRefusal("copy_scope_conflict", "copy-only repair cannot approve an identity change")
+            pinned = read_pins(home).get(origin)
+            if not pinned:
+                raise PortalRefusal("not_paired", "copy-only repair requires an existing trust pin")
+            if pinned != expected:
+                raise PortalRefusal("identity_changed", "copy-only repair cannot change the existing trust pin")
+        else:
+            check_pin(home, origin, expected, bool(args.approve_identity_change))
         workdir = Path(tempfile.mkdtemp(prefix="dpf-toolchain-"))
         try:
             manifest, pack = fetch_verified_pack(origin, expected, workdir, home, env)
@@ -474,13 +484,23 @@ def run_from_portal(
             manifest_file.write_bytes(json.dumps(manifest).encode("utf-8"))
             print(f"Verified the DPF toolchain {manifest['packVersion']} from {origin} "
                   f"(signed by {expected}); running its updater.")
+            if copy_only:
+                # Build the narrow invocation from the admitted mode. Never
+                # forward connector, pairing or provider options in this path.
+                forwarded = ["--claude-copy-only", "--copy-source-origin", origin]
+                if args.dry_run:
+                    forwarded.append("--dry-run")
+                if args.report_json:
+                    forwarded += ["--report-json", args.report_json]
+            else:
+                forwarded = child_argv(argv)
+                if not getattr(args, "mcp_url", None) and isinstance(manifest.get("mcpEndpoint"), str):
+                    forwarded += ["--mcp-url", manifest["mcpEndpoint"]]
             command = [sys.executable, str(pack / "scripts" / "update_agent_toolchain.py"),
-                       *child_argv(argv), "--skill-pack-path", str(pack), "--portal-manifest", str(manifest_file)]
-            if not getattr(args, "mcp_url", None) and isinstance(manifest.get("mcpEndpoint"), str):
-                command += ["--mcp-url", manifest["mcpEndpoint"]]
+                       *forwarded, "--skill-pack-path", str(pack), "--portal-manifest", str(manifest_file)]
             completed = runner(command)
             code = int(getattr(completed, "returncode", 1))
-            if code == 0 and not args.dry_run:
+            if code == 0 and not args.dry_run and not copy_only:
                 record_pin(home, origin, expected)
             return code
         finally:
