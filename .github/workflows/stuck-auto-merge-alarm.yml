@@ -8,8 +8,13 @@ name: Stuck Auto-Merge Alarm
 # for longer than STUCK_PR_THRESHOLD_HOURS, naming the failing checks and
 # linking the build-gate runbook. Pure logic lives in
 # scripts/check-stuck-auto-merge.mjs (unit-tested).
+# Completed CI runs can also flag required-check interruptions without waiting
+# for the scheduled threshold.
 
 on:
+  workflow_run:
+    workflows: ["CI", "DCO (merge queue)"]
+    types: [completed]
   schedule:
     - cron: "17 * * * *" # hourly, off the top of the hour to avoid the churn watch
   workflow_dispatch:
@@ -20,19 +25,27 @@ on:
         default: false
 
 permissions:
+  actions: read # inspect the exact workflow attempt's jobs
+  checks: read # inspect GitHub's runner-loss annotation
   contents: read
   pull-requests: write # post the alarm comment
-
-concurrency:
-  group: stuck-auto-merge-alarm
-  cancel-in-progress: true
 
 jobs:
   alarm:
     name: Flag PRs stuck with auto-merge armed
+    if: >-
+      github.event_name != 'workflow_run' ||
+      contains(fromJSON('["cancelled", "failure", "timed_out", "startup_failure"]'),
+        github.event.workflow_run.conclusion)
+    concurrency:
+      group: stuck-auto-merge-alarm
+      queue: max # preserve completions and serialize marker read/comment with the backstop
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Workflow-run payloads are evidence, never code or checkout refs.
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

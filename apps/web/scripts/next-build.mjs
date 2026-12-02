@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { cpus, freemem, totalmem } from "node:os";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -24,7 +26,7 @@ const maxSignalRetries =
   Number.isFinite(parsedRetries) && parsedRetries >= 0 ? parsedRetries : 1;
 
 /**
- * Decide what to do with a spawnSync result. Pure and exported so the
+ * Decide what to do with a build child result. Pure and exported so the
  * retry/attribution policy is unit-testable without running a real build.
  *
  * @param {{error?: Error, status?: number|null, signal?: string|null}} result
@@ -52,25 +54,77 @@ export function interpretBuildResult(result, { attempt, maxRetries }) {
     : { action: "fail", code: status, reason: `build exited with status ${status}` };
 }
 
-function runOnce() {
+function cpuTicks() {
+  let idle = 0;
+  let total = 0;
+  for (const { times } of cpus()) {
+    idle += times.idle;
+    total += times.user + times.nice + times.sys + times.idle + times.irq;
+  }
+  return { idle, total };
+}
+
+/** Leave stdio attached to the job and sample the host while Next is running. */
+export function runBuildChild(command, args, {
+  attempt = 1, heartbeatMs = 60_000, writeHeartbeat = console.log, forwardSignals = false,
+} = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env: process.env, stdio: "inherit" });
+    const startedAt = performance.now();
+    let previous = cpuTicks();
+    let interrupted;
+    const forward = (signal) => {
+      interrupted = signal;
+      child.kill(signal);
+    };
+    const signals = ["SIGINT", "SIGTERM"];
+    if (forwardSignals) for (const signal of signals) process.on(signal, forward);
+    const mib = (bytes) => Math.round(bytes / (1024 * 1024));
+    const timer = setInterval(() => {
+      const current = cpuTicks();
+      const delta = current.total - previous.total;
+      const busy = delta > 0 ? (100 * (1 - (current.idle - previous.idle) / delta)).toFixed(1) : "unknown";
+      previous = current;
+      writeHeartbeat(
+        `[production-build] heartbeat phase=next-build attempt=${attempt} child_pid=${child.pid ?? "unknown"} ` +
+        `elapsed_s=${Math.floor((performance.now() - startedAt) / 1000)} host_mem_free_mib=${mib(freemem())} ` +
+        `host_mem_total_mib=${mib(totalmem())} host_cpu_busy_pct=${busy}`,
+      );
+    }, heartbeatMs);
+    timer.unref();
+    const finish = (result) => {
+      clearInterval(timer);
+      if (forwardSignals) for (const signal of signals) process.off(signal, forward);
+      resolve({ ...result, interrupted });
+    };
+    child.on("error", (error) => finish({ error }));
+    child.once("close", (status, signal) => finish({ status, signal }));
+  });
+}
+
+function runOnce(attempt) {
   // Resolved lazily (not at import time) so tests can import the policy above
   // without `next` being installed in the worktree.
   const nextBin = require.resolve("next/dist/bin/next");
-  return spawnSync(
+  return runBuildChild(
     process.execPath,
     [`--max-old-space-size=${maxOldSpaceMb}`, nextBin, "build", ...process.argv.slice(2)],
-    { env: process.env, stdio: "inherit" },
+    { attempt: attempt + 1, forwardSignals: true },
   );
 }
 
-function main() {
+async function main() {
   for (let attempt = 0; ; attempt += 1) {
-    const decision = interpretBuildResult(runOnce(), {
+    const result = await runOnce(attempt);
+    // A signal delivered to the wrapper is a cancellation, not a reason to
+    // launch another child. Child-only signal deaths still use the old policy.
+    if (result.interrupted) return result.interrupted === "SIGINT" ? 130 : 143;
+    const decision = interpretBuildResult(result, {
       attempt,
       maxRetries: maxSignalRetries,
     });
 
-    if (decision.action === "ok") process.exit(0);
+    if (decision.action === "ok") return 0;
 
     if (decision.action === "retry") {
       console.error(
@@ -90,11 +144,11 @@ function main() {
     } else if (decision.reason) {
       console.error(`[production-build] ${decision.reason}`);
     }
-    process.exit(decision.code);
+    return decision.code;
   }
 }
 
 // Only drive the build when executed directly; importing for tests must not run it.
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main();
+  process.exitCode = await main();
 }

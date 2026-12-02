@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { interpretBuildResult } from "./next-build.mjs";
+import { interpretBuildResult, runBuildChild } from "./next-build.mjs";
 
 // BI-6540EB2B: the production build was killed mid-run by a runner SIGTERM and
 // exited 1 — indistinguishable from a real build error, so it silently ejected
@@ -42,5 +42,32 @@ describe("interpretBuildResult", () => {
     const d = interpretBuildResult({ error: new Error("boom") }, { attempt: 0, maxRetries: 1 });
     expect(d.action).toBe("fail");
     expect(d.code).toBe(1);
+  });
+});
+
+describe("runBuildChild heartbeat", () => {
+  test("emits recurring host resource lines while preserving child exit and stopping the timer", async () => {
+    const lines: string[] = [];
+    const result = await runBuildChild(process.execPath, ["-e", "setTimeout(() => process.exit(7), 160)"], {
+      attempt: 2, heartbeatMs: 15, writeHeartbeat: (line: string) => lines.push(line),
+    });
+    expect(result).toMatchObject({ status: 7, signal: null });
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    for (const line of lines) {
+      expect(line).toMatch(/phase=next-build attempt=2 child_pid=\d+ elapsed_s=\d+ host_mem_free_mib=\d+ host_mem_total_mib=\d+ host_cpu_busy_pct=(?:[\d.]+|unknown)$/);
+    }
+    expect(lines.some((line) => !line.endsWith("unknown"))).toBe(true);
+    const count = lines.length;
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    expect(lines).toHaveLength(count);
+  });
+
+  test("preserves spawn errors and child-only signal deaths", async () => {
+    const error = await runBuildChild("/nonexistent-dpf-test-build", []);
+    expect(error).toMatchObject({ error: { code: "ENOENT" } });
+    if (process.platform !== "win32") {
+      const killed = await runBuildChild(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"]);
+      expect(killed).toMatchObject({ signal: "SIGTERM" });
+    }
   });
 });
