@@ -1,3 +1,4 @@
+import { provisionContributorPreviewFixture } from "./contributor-preview-auth";
 import { describe, it, expect, vi } from "vitest";
 import { withSanitizedCursorBatches } from "./sanitized-clone-batches";
 import {
@@ -558,5 +559,50 @@ describe("confidential cursor order", () => {
     const sql = buildSanitizedCursorQuery("NoId", '"userId"', new Set(["userId"]));
     expect(sql).toContain('row_number() OVER (ORDER BY ctid)');
     expect(sql).toMatch(/ORDER BY r\."__dpfCloneRowOrder"$/);
+  });
+});
+
+describe("Contributor disposable fixture provisioning", () => {
+  const now = new Date("2026-12-02T20:00:00Z");
+  const env = {
+    DPF_ENVIRONMENT: "dev", DPF_ENVIRONMENT_CLASS: "development", DPF_PREVIEW_ISOLATED_FIXTURE: "1",
+    DPF_PREVIEW_LEASE_ID: "NPEL-test", DPF_PREVIEW_SOURCE_SHA: "a".repeat(40),
+    DPF_PREVIEW_FIXTURE_ASSISTANT: "AGT-approved", DPF_PREVIEW_FIXTURE_CLIENT: "dpfoc_preview",
+    DPF_PREVIEW_FIXTURE_REDIRECT: "http://127.0.0.1:43199/callback",
+    DPF_PREVIEW_FIXTURE_EXPIRES: "2026-12-02T20:15:00Z",
+    DATABASE_URL: "postgresql://dev-postgres:5432/dpf",
+  };
+  function fake(agents = [{ id: "agent-row" }]) {
+    const tx = {
+      agent: { findMany: vi.fn().mockResolvedValue(agents) },
+      platformRole: { upsert: vi.fn().mockResolvedValue({ id: "role" }) },
+      runtimeVerification: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "run" }), update: vi.fn() },
+      user: { create: vi.fn().mockResolvedValue({ id: "user" }), count: vi.fn().mockResolvedValue(1) },
+      oAuthClient: { create: vi.fn().mockResolvedValue({ id: "client" }) },
+      authorityBinding: { create: vi.fn(), count: vi.fn().mockResolvedValue(1) },
+    };
+    const db = { $transaction: vi.fn(async body => body(tx)) };
+    return { tx, db, provision: (fixtureEnv = env) => provisionContributorPreviewFixture(db as never, fixtureEnv, now) };
+  }
+  it("registers only a disposable public client and least-privilege persona", async () => {
+    const { tx, provision } = fake();
+    await expect(provision()).resolves.toMatchObject({ leaseId: "NPEL-test", assistantId: "AGT-approved", eligibleCount: 1 });
+    expect(tx.user.create.mock.calls[0]?.[0]?.data).toMatchObject({ isSuperuser: false, automationProfile: "employee" });
+    expect(tx.oAuthClient.create.mock.calls[0]?.[0]?.data).not.toHaveProperty("clientSecretHash");
+    expect(tx.authorityBinding.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      oauthPurpose: "delegation", oauthUserId: "user", oauthClientId: "client", appliedAgentId: "agent-row",
+      resourceRef: "http://localhost:3001/api/mcp/v1", status: "active",
+    }) });
+  });
+  it.each(["production", "unknown", ""])("does not open a write transaction for %s class", async value => {
+    const { db, provision } = fake();
+    await expect(provision({ ...env, DPF_ENVIRONMENT_CLASS: value })).rejects.toThrow("preview_fixture_prerequisites_unverified");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+  it.each([0, 2])("writes nothing if the assistant query returns %s matches", async count => {
+    const { tx, provision } = fake(Array.from({ length: count }, () => ({ id: "agent-row" })));
+    await expect(provision()).rejects.toThrow("preview_fixture_approved_assistant_unavailable");
+    expect(tx.platformRole.upsert).not.toHaveBeenCalled();
+    expect(tx.authorityBinding.create).not.toHaveBeenCalled();
   });
 });

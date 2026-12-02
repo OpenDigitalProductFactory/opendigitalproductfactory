@@ -26,6 +26,7 @@ declare module "next-auth" {
     accountName?: string | null;
     contactId?: string | null;
     automationOAuthConsent?: AutomationOAuthConsent;
+    isolatedAutomationSession?: true;
   }
 }
 
@@ -39,5 +40,6 @@ declare module "next-auth/jwt" {
     accountName?: string | null;
     contactId?: string | null;
     automationOAuthConsent?: AutomationOAuthConsent;
+    isolatedAutomationSession?: true;
   }
 }

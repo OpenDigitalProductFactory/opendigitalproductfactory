@@ -123,3 +123,19 @@ describe("GET /api/automation/sign-in", () => {
     expect(response.headers.get("set-cookie")).toContain(`${SESSION_COOKIE_NAME}=`);
   });
 });
+
+it.each([[true, undefined], [false, true]])(
+  "ignores a forged marker in the sign-in query, header and nextPath (%j)", async (supplied, persisted) => {
+    process.env.AUTH_SECRET = SECRET;
+    consumeAutomationSignIn.mockResolvedValueOnce({ accepted: true, nextPath: `/?isolatedAutomationSession=${supplied}`,
+      claims: { sub: PERSONA_USER_ID, ...(persisted ? { isolatedAutomationSession: true } : {}) } });
+    const response = await GET(new NextRequest(
+      `http://192.168.0.200:3000/api/automation/sign-in?token=one-time&isolatedAutomationSession=${supplied}`,
+      { headers: { "x-isolated-automation-session": String(supplied) } },
+    ));
+    const cookie = response.headers.get("set-cookie")!;
+    const token = cookie.split(";")[0]!.slice(SESSION_COOKIE_NAME.length + 1);
+    const claims = await decode({ token, secret: SECRET, salt: SESSION_COOKIE_NAME });
+    expect(claims?.isolatedAutomationSession).toBe(persisted);
+  },
+);
