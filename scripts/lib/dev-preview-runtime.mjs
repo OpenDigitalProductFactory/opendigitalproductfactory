@@ -9,6 +9,7 @@ import { readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, resolve, isAbsolute } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { resolveDpfStatePath } from './resolve-compose-install-context.mjs';
 import { validateComposeSafety } from './compose-safety.mjs';
@@ -231,7 +232,7 @@ export function commandRunner({ docker = 'docker', env = process.env } = {}) {
 }
 
 /** Low-cardinality diagnostics: transport messages may contain secrets. */
-export function previewLeaseEventSummary(event) {
+export function previewLeaseEventSummary(event, startupTiming) {
   if (event.type === 'reservation-observed' || event.type === 'reservation-observation-unavailable') {
     const observation = event.observation;
     const reservationState = ['pending', 'settled', 'unknown'].includes(observation?.reservationState)
@@ -248,11 +249,12 @@ export function previewLeaseEventSummary(event) {
   else if (reason === 'preview_host_resource_unavailable') category = 'host-resource';
   else if (reason === 'preview_process_unavailable') category = 'process-unavailable';
   else if (reason === 'preview_owned_fence_unverified') category = 'owned-cleanup';
-  else if (reason === 'preview_startup_exceeded_budget' || reason === 'preview_init_not_running') category = 'startup-liveness';
+  else if (['preview_startup_exceeded_budget', 'preview_init_not_running',
+    'preview_init_progress_stalled', 'preview_serve_startup_exceeded_budget'].includes(reason)) category = 'startup-liveness';
   else if (/timed out|ETIMEDOUT/i.test(reason)) category = 'transport-timeout';
   else if (/ECONNRESET|ECONNREFUSED/i.test(reason)) category = 'transport-connection';
   else if (/invalid JSON/i.test(reason)) category = 'transport-response';
-  return { type: event.type, category };
+  return { type: event.type, category, ...(category === 'startup-liveness' && startupTiming ? { reason, ...startupTiming } : {}) };
 }
 
 export function protectedServiceIdentity(containers) {
@@ -298,13 +300,10 @@ export async function stopOwnedPreviewContainers({ runner, leaseId, projectName,
   if (failures.length) throw new AggregateError(failures, 'preview_owned_cleanup_failed');
 }
 
-// BI-E95458DE: a lease renewed while nothing serves holds the shared CI slot
-// for nobody. On 2026-10-21 a preview renewed for ~86 minutes before its first
-// portal container existed, because renewal could inspect a container only once
-// one was owned. Startup is therefore bounded and, while dev-init runs, renewal
-// requires the init container to be alive. The default matches the server-side
-// preview hold (DI-34AA7F9F14DE); a slower host raises it explicitly.
+// Keep a local no-progress fence, independent of the server's contended hold
+// and native TTL. Preparation or initialization must not consume readiness time.
 export const PREVIEW_STARTUP_BUDGET_MS = 20 * 60_000;
+export const PREVIEW_READY_BUDGET_MS = 120_000;
 // `compose run` may not have created the init container by the first renewal.
 export const PREVIEW_INIT_GRACE_MS = 30_000;
 
@@ -314,29 +313,65 @@ export function previewStartupBudgetMs(env = process.env) {
 }
 
 /** Why renewal must stop during startup, or null while startup is still live. */
-export function previewStartupLiveness({ phase, startedAtMs, phaseStartedAtMs, nowMs, initRunning,
+export function previewStartupLiveness({ phase, phaseStartedAtMs, lastInitProgressAtMs = phaseStartedAtMs, initCompletedAtMs, nowMs, initRunning,
   budgetMs = PREVIEW_STARTUP_BUDGET_MS, graceMs = PREVIEW_INIT_GRACE_MS }) {
   // A serving preview is checked against its owned container instead.
   if (phase === 'serving') return null;
-  if (nowMs - startedAtMs > budgetMs) return 'preview_startup_exceeded_budget';
-  if (phase === 'init' && !initRunning && nowMs - phaseStartedAtMs > graceMs) return 'preview_init_not_running';
+  if (phase === 'start') {
+    return nowMs - phaseStartedAtMs >= PREVIEW_READY_BUDGET_MS ? 'preview_serve_startup_exceeded_budget' : null;
+  }
+  if (phase === 'init') {
+    if (!initRunning && nowMs - (initCompletedAtMs ?? phaseStartedAtMs) > graceMs) return 'preview_init_not_running';
+    return nowMs - lastInitProgressAtMs > budgetMs ? 'preview_init_progress_stalled' : null;
+  }
+  if (nowMs - phaseStartedAtMs > (phase === 'launch' ? PREVIEW_READY_BUDGET_MS : budgetMs)) return 'preview_startup_exceeded_budget';
   return null;
 }
 
-export async function runPreviewLifecycle({ compose, inspect, verifySource, stopOwned, ready, wait, active, onPhase = () => {}, onInitEvent = () => {} }) {
+export function previewStartupTiming(startup, nowMs) {
+  const elapsed = (from, to = nowMs) => from == null ? null : Math.max(0, Math.round(to - from));
+  return { phase: startup.phase, phaseElapsedMs: elapsed(startup.phaseStartedAtMs),
+    initElapsedMs: elapsed(startup.initAt, startup.launchAt),
+    sanitizeElapsedMs: elapsed(startup.sanitizeAt, startup.sanitizeFinishedAt),
+    serveStartupElapsedMs: elapsed(startup.startAt) };
+}
+
+// Compare the same disposable DB statistics epoch. First observations,
+// replacement/reset counters and failed reads are not proof of progress.
+export function createPreviewCloneProgress(read) {
+  let previous;
+  return async () => {
+    let sample;
+    try { sample = await read(); } catch { return false; }
+    if (typeof sample?.epoch !== 'string' || typeof sample.inserted !== 'bigint') return false;
+    if (previous?.epoch === sample.epoch && sample.inserted <= previous.inserted) return false;
+    const progressed = previous?.epoch === sample.epoch;
+    previous = sample;
+    return progressed;
+  };
+}
+
+export async function runPreviewLifecycle({ compose, inspect, verifySource, stopOwned, ready, wait, active, signal, onPhase = () => {}, onInitEvent = () => {} }) {
   // Preparation/configuration/image admission is completed by the caller first.
   // A failed initialization can never reach the start operation.
   await verifySource();
+  if (signal?.aborted) return;
   await compose(['stop', 'dev-portal']);
+  if (signal?.aborted) return;
   await compose(['up', '-d', '--no-deps', '--no-recreate', '--no-build', '--wait', 'dev-postgres']);
   try {
+    if (signal?.aborted) return;
     onPhase('init');
     await compose(['run', '--rm', '--no-deps', '--name', active.initName, 'dev-init'], { onInitEvent });
-    onPhase('start');
+    if (signal?.aborted) return;
+    onPhase('launch');
     await verifySource();
+    if (signal?.aborted) return;
     await compose(['up', '-d', '--no-deps', '--no-build', 'dev-portal']);
+    if (signal?.aborted) return;
+    onPhase('start');
     await inspect();
-    await ready();
+    if (signal?.aborted || await ready() === false || signal?.aborted) return;
     onPhase('serving');
     await wait();
   } finally { await stopOwned(); }
@@ -416,7 +451,8 @@ async function runAdmittedPreview(env, cleanupState) {
   const stopOwned = createRetryableRelease(async () => {
     await stopDeclarationWriters({ runner, declarationPath: declaration.path, leaseId, projectName: state.composeProjectName || 'dpf', initName });
   });
-  const terminate = () => terminateOwnedPreview({ runner, stopOwned, finish });
+  const stopped = new AbortController();
+  const terminate = () => { stopped.abort(); return terminateOwnedPreview({ runner, stopOwned, finish }); };
   const mcpUrl = env.DPF_MCP_URL || 'http://127.0.0.1:3000/api/mcp/v1';
   const call = (tool, args) => callPreviewMcp(tool, args, { mcpUrl, bearerToken: resolveMcpCredential({ mcpUrl, env }).bearer });
 
@@ -458,10 +494,12 @@ async function runAdmittedPreview(env, cleanupState) {
       const expiresAt = env.DPF_DEV_PORTAL_LEASE_EXPIRES_AT;
       if (!expiresAt || !(Date.parse(expiresAt) > Date.now())) throw new Error('preview_admission_expired');
       cleanupState.supervised = true;
-      const startup = { phase: 'prepare', startedAtMs: Date.now(), phaseStartedAtMs: Date.now() };
+      const startup = { phase: 'prepare', phaseStartedAtMs: performance.now() };
       const budgetMs = previewStartupBudgetMs(env);
+      const observedCloneProgress = createPreviewCloneProgress(() => probePreviewCloneProgress({ compose, runner,
+        projectName: state.composeProjectName || 'dpf' }));
       const initRunning = async () => {
-        try { return (await runner.run(['inspect', '--format', '{{.State.Running}}', initName])) === 'true'; } catch { return false; }
+        try { return (await runner.run(['inspect', '--format', '{{.State.Running}}', initName], { timeoutMs: 5000 })) === 'true'; } catch { return false; }
       };
       let readyForAttestation = false;
       const attestAfterRenewal = createPreviewDatabaseAttestationTrigger({
@@ -478,33 +516,58 @@ async function runAdmittedPreview(env, cleanupState) {
       const outcome = await supervisePreviewRun({
         binding: admitted, call,
         ttlMs: admittedLeaseTtlMs(expiresAt, 120000), expiresAt,
-        run: () => runPreviewLifecycle({ compose, inspect, verifySource, stopOwned,
+        run: () => runPreviewLifecycle({ compose, inspect, verifySource, stopOwned, signal: stopped.signal,
           ready: async () => {
-            const deadline = Date.now() + 120000;
-            for (;;) {
+            const deadline = startup.startAt + PREVIEW_READY_BUDGET_MS;
+            while (!stopped.signal.aborted) {
+              const remaining = Math.ceil(deadline - performance.now());
+              if (remaining <= 0) {
+                console.error(JSON.stringify({ type: 'preview-startup-held', reason: 'preview_served_identity_unverified',
+                  ...previewStartupTiming(startup, performance.now()) }));
+                throw new Error('preview_served_identity_unverified');
+              }
               let response;
-              try { response = await fetch('http://localhost:3001/api/health', { signal: AbortSignal.timeout(5000) }); } catch {}
-              const body = response?.ok ? await response.json() : null;
+              let body;
+              try {
+                response = await fetch('http://localhost:3001/api/health', { signal: AbortSignal.any([
+                  stopped.signal, AbortSignal.timeout(Math.min(5000, remaining)),
+                ]) });
+                body = response.ok ? await response.json() : null;
+              } catch {}
+              if (stopped.signal.aborted) return false;
               if (body?.status === 'ok') {
                 // Preserved feature commits may predate the optional identity
                 // health payload. Actual binding is checked independently.
                 if (body.preview && (body.preview.sourceSha !== sha || body.preview.leaseId !== leaseId)) throw new Error('preview_served_identity_mismatch');
                 await inspect();
-                break;
+                if (stopped.signal.aborted) return false;
+                if (performance.now() >= deadline) continue;
+                readyForAttestation = true;
+                console.log(`Contributor preview bound to ${branch} @ ${sha}; initialization complete.`);
+                return true;
               }
-              if (Date.now() >= deadline) throw new Error('preview_served_identity_unverified');
-              await new Promise(resolveRetry => setTimeout(resolveRetry, 1000));
+              try { await pause(Math.min(1000, Math.max(0, deadline - performance.now())), undefined, { signal: stopped.signal }); }
+              catch (error) { if (!stopped.signal.aborted) throw error; }
             }
-            readyForAttestation = true;
-            console.log(`Contributor preview bound to ${branch} @ ${sha}; initialization complete.`);
+            return false;
           },
           wait: () => wait, active: { initName },
-          onInitEvent: event => console.error(JSON.stringify({ type: 'preview-init-step', observedAt: new Date().toISOString(), ...event })),
+          onInitEvent: event => {
+            const now = performance.now();
+            if (event.state === 'started' || event.state === 'passed') startup.lastInitProgressAtMs = now;
+            if (event.step === 'sanitize' && event.state === 'started') startup.sanitizeAt = now;
+            if (event.step === 'sanitize' && event.state !== 'started') startup.sanitizeFinishedAt = now;
+            if (event.step === 'sanitize' && event.state === 'passed') startup.initCompletedAtMs = now;
+            console.error(JSON.stringify({ type: 'preview-init-step', observedAt: new Date().toISOString(), ...event }));
+          },
           onPhase: phase => {
             // Native admission, exact configuration and image checks precede
             // this point. A failed prerequisite grants no container authority.
-            if (phase === 'init') runtimeMayHaveWriters = true;
-            Object.assign(startup, { phase, phaseStartedAtMs: Date.now() });
+            const now = performance.now();
+            if (phase === 'init') { runtimeMayHaveWriters = true; startup.initAt = now; }
+            if (phase === 'launch') startup.launchAt = now;
+            if (phase === 'start') startup.startAt = now;
+            Object.assign(startup, { phase, phaseStartedAtMs: now });
           } }),
         renew: async () => {
           try { await assertPreviewDeclarationFile(declaration); await verifySource(); if (ownedIds.size) await inspect(); }
@@ -515,17 +578,24 @@ async function runAdmittedPreview(env, cleanupState) {
             if (error?.message === 'preview_process_unavailable') throw error;
             return { success: false, error: 'preview_binding_changed' };
           }
-          const stalled = previewStartupLiveness({ ...startup, nowMs: Date.now(), budgetMs,
-            initRunning: startup.phase === 'init' ? await initRunning() : false });
+          const running = startup.phase === 'init' && await initRunning();
+          if (running && startup.phase === 'init' && startup.sanitizeAt != null && startup.sanitizeFinishedAt == null
+              && await observedCloneProgress() && startup.phase === 'init') startup.lastInitProgressAtMs = performance.now();
+          const stalled = previewStartupLiveness({ ...startup, nowMs: performance.now(), budgetMs, initRunning: running });
           if (stalled) return { success: false, error: stalled };
-          const renewed = await call('renew_nonprod_environment_lease', { leaseId, ownerSessionId, ttlMinutes: 2,
-            hostPressure: await sampleLocalCiHostPressure({ rootPath: worktree, evidenceIsolationHealthy: true }) });
+          const hostPressure = await sampleLocalCiHostPressure({ rootPath: worktree, evidenceIsolationHealthy: true });
+          if (stopped.signal.aborted) return;
+          const renewed = await call('renew_nonprod_environment_lease', { leaseId, ownerSessionId, ttlMinutes: 2, hostPressure });
           void attestAfterRenewal(readyForAttestation, renewed);
           return renewed;
         }, terminate,
-        onEvent: event => { const summary = previewLeaseEventSummary(event); if (summary) console.error(JSON.stringify(summary)); },
+        onEvent: event => {
+          const summary = previewLeaseEventSummary(event, previewStartupTiming(startup, performance.now()));
+          if (summary) console.error(JSON.stringify(summary));
+        },
       });
       if (outcome.status !== 'completed') throw new Error(`preview_fenced:${outcome.reason}`);
+      if (startup.phase !== 'serving') throw new Error('preview_startup_interrupted');
     } finally { process.off('SIGINT', signal); process.off('SIGTERM', signal); }
   } finally {
     try {
@@ -543,29 +613,47 @@ export function createPreviewDatabaseAttestationTrigger({ enabled, submit }) {
   };
 }
 
+const PREVIEW_CLONE_PROGRESS_SQL = `SELECT json_build_object(
+  'epoch', json_build_array(pg_postmaster_start_time(), stats_reset),
+  'inserted', tup_inserted::text)
+  FROM pg_catalog.pg_stat_database WHERE datname = current_database()`;
+
+/** Read only destination write counters, not data or initializer output. */
+export async function probePreviewCloneProgress({ compose, runner, projectName }) {
+  const candidate = (await compose(['ps', '-q', 'dev-postgres'], { timeoutMs: 5000 })).trim();
+  const id = await verifiedDisposablePreviewDatabase({ runner, candidate, projectName });
+  const stats = JSON.parse(await runner.run(['exec', id, 'psql', '-X', '-h', '/var/run/postgresql',
+    '-U', 'dpf', '-d', 'dpf', '-Atqc', PREVIEW_CLONE_PROGRESS_SQL], { timeoutMs: 5000 }));
+  if (!Array.isArray(stats?.epoch) || stats.epoch.length !== 2 || typeof stats.epoch[0] !== 'string'
+      || (stats.epoch[1] != null && typeof stats.epoch[1] !== 'string')
+      || typeof stats.inserted !== 'string' || !/^\d{1,20}$/.test(stats.inserted)) return null;
+  return { epoch: JSON.stringify([id, ...stats.epoch]), inserted: BigInt(stats.inserted) };
+}
+
+async function verifiedDisposablePreviewDatabase({ runner, candidate, projectName }) {
+  if (!/^[a-f0-9]{12,64}$/.test(candidate)) throw new Error('preview_database_container_unverified');
+  const [c] = JSON.parse(await runner.run(['inspect', candidate], { timeoutMs: 5000 }));
+  const labels = c?.Config?.Labels;
+  const mounts = c?.Mounts?.filter(m => m.Type === 'volume' && m.Destination === '/var/lib/postgresql/data');
+  if (!/^[a-f0-9]{64}$/.test(c?.Id ?? '') || !c.Id.startsWith(candidate) || !c.State?.Running
+      || labels?.['com.docker.compose.service'] !== 'dev-postgres'
+      || labels?.['com.docker.compose.project'] !== projectName
+      || mounts?.length !== 1 || mounts[0].Name !== `${projectName}_dev_pgdata`) {
+    throw new Error('preview_database_binding_unverified');
+  }
+  return c.Id;
+}
+
 export async function probePreviewDatabase({ compose, runner, projectName, lease, sourceSha }) {
   const candidate = (await compose(["ps", "-q", "dev-postgres"])).trim();
-  if (!/^[a-f0-9]{12,64}$/.test(candidate)) throw new Error("preview_database_container_unverified");
-  const readContainer = async () => {
-    const [c] = JSON.parse(await runner.run(["inspect", candidate], { timeoutMs: 5000 }));
-    const labels = c?.Config?.Labels;
-    const mounts = c?.Mounts?.filter(m => m.Type === "volume" && m.Destination === "/var/lib/postgresql/data");
-    if (!/^[a-f0-9]{64}$/.test(c?.Id ?? "") || !c.Id.startsWith(candidate) || !c.State?.Running
-      || labels?.["com.docker.compose.service"] !== "dev-postgres"
-      || labels?.["com.docker.compose.project"] !== projectName
-      || mounts?.length !== 1 || mounts[0].Name !== `${projectName}_dev_pgdata`) {
-      throw new Error("preview_database_binding_unverified");
-    }
-    return { id: c.Id, volumeName: mounts[0].Name };
-  };
-  const before = await readContainer();
-  const database = JSON.parse(await runner.run(["exec", before.id, "psql", "-X", "-h", "/var/run/postgresql",
+  const before = await verifiedDisposablePreviewDatabase({ runner, candidate, projectName });
+  const database = JSON.parse(await runner.run(["exec", before, "psql", "-X", "-h", "/var/run/postgresql",
     "-U", "dpf", "-d", "dpf", "-Atqc", `SELECT pg_catalog.row_to_json(identity) FROM (${PREVIEW_DATABASE_IDENTITY_SQL}) AS identity`],
   { timeoutMs: 5000 }));
-  const after = await readContainer();
-  if (before.id !== after.id || before.volumeName !== after.volumeName) throw new Error("preview_database_binding_changed");
+  const after = await verifiedDisposablePreviewDatabase({ runner, candidate, projectName });
+  if (before !== after) throw new Error("preview_database_binding_changed");
   return { schemaVersion: 1, leaseId: lease.leaseId, runtimeId: previewLogicalRuntimeId(lease),
-    sourceSha, containerId: before.id, volumeName: before.volumeName, database };
+    sourceSha, containerId: before, volumeName: `${projectName}_dev_pgdata`, database };
 }
 
 export async function submitPreviewDatabaseObservation({ enabled, call, probe }) {

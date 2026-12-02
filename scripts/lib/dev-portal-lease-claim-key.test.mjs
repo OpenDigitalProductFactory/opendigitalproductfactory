@@ -680,7 +680,7 @@ test('startup reports each phase so renewal can tell initializing from serving',
   await run({ compose: async args => calls.push(args[0] === 'run' ? 'init-run' : args[0]), inspect: async () => {},
     verifySource: async () => {}, stopOwned: async () => {}, ready: async () => calls.push('ready'), wait: async () => {},
     onPhase: phase => calls.push(`phase:${phase}`), active: { initName: 'unique-init' } });
-  assert.deepEqual(calls, ['stop', 'up', 'phase:init', 'init-run', 'phase:start', 'up', 'ready', 'phase:serving']);
+  assert.deepEqual(calls, ['stop', 'up', 'phase:init', 'init-run', 'phase:launch', 'up', 'phase:start', 'ready', 'phase:serving']);
 });
 
 test('renewal refuses a startup that stalls or outlives its budget, and defers to the container once serving', async () => {
@@ -691,9 +691,10 @@ test('renewal refuses a startup that stalls or outlives its budget, and defers t
   assert.equal(previewStartupLiveness({ ...base, phase: 'init', initRunning: false, nowMs: PREVIEW_INIT_GRACE_MS + 1 }), 'preview_init_not_running');
   // Docker may not have created the container yet at the first renewal.
   assert.equal(previewStartupLiveness({ ...base, phase: 'init', initRunning: false, nowMs: PREVIEW_INIT_GRACE_MS - 1 }), null);
-  for (const phase of ['prepare', 'init', 'start']) {
-    assert.equal(previewStartupLiveness({ ...base, phase, nowMs: PREVIEW_STARTUP_BUDGET_MS + 1 }), 'preview_startup_exceeded_budget');
-  }
+  assert.equal(previewStartupLiveness({ ...base, phase: 'prepare', nowMs: PREVIEW_STARTUP_BUDGET_MS + 1 }), 'preview_startup_exceeded_budget');
+  assert.equal(previewStartupLiveness({ ...base, phase: 'init', nowMs: PREVIEW_STARTUP_BUDGET_MS + 1 }), 'preview_init_progress_stalled');
+  assert.equal(previewStartupLiveness({ ...base, phase: 'launch', nowMs: 120_001 }), 'preview_startup_exceeded_budget');
+  assert.equal(previewStartupLiveness({ ...base, phase: 'start', nowMs: 120_001 }), 'preview_serve_startup_exceeded_budget');
   assert.equal(previewStartupLiveness({ ...base, phase: 'serving', initRunning: false, nowMs: PREVIEW_STARTUP_BUDGET_MS * 10 }), null);
   assert.equal(PREVIEW_STARTUP_BUDGET_MS, 20 * 60_000);
 });
@@ -704,6 +705,87 @@ test('the startup budget is operator-tunable and ignores unusable values', async
   for (const bad of [undefined, '', '0', '-3', 'soon']) {
     assert.equal(previewStartupBudgetMs({ DPF_DEV_PORTAL_STARTUP_BUDGET_MINUTES: bad }), PREVIEW_STARTUP_BUDGET_MS);
   }
+});
+
+test('a late but progressing sanitize does not spend the portal readiness window', async () => {
+  const { previewStartupLiveness, PREVIEW_STARTUP_BUDGET_MS } = await import('./dev-preview-runtime.mjs');
+  const limit = PREVIEW_STARTUP_BUDGET_MS;
+  assert.equal(previewStartupLiveness({ phase: 'init', startedAtMs: 0, phaseStartedAtMs: 0,
+    lastInitProgressAtMs: limit - 40_000, nowMs: limit + 1, initRunning: true }), null);
+  const phaseStartedAtMs = limit - 28_396;
+  const started = { phase: 'start', startedAtMs: 0, phaseStartedAtMs };
+  assert.equal(previewStartupLiveness({ ...started, nowMs: limit + 1 }), null);
+  assert.equal(previewStartupLiveness({ ...started, nowMs: phaseStartedAtMs + 119_999 }), null);
+  assert.equal(previewStartupLiveness({ ...started, nowMs: phaseStartedAtMs + 120_001 }), 'preview_serve_startup_exceeded_budget');
+});
+
+test('a live but stalled init cannot renew indefinitely and readiness time is independent', async () => {
+  const { previewStartupLiveness, PREVIEW_STARTUP_BUDGET_MS } = await import('./dev-preview-runtime.mjs');
+  const limit = PREVIEW_STARTUP_BUDGET_MS;
+  const init = { phase: 'init', phaseStartedAtMs: 400, startedAtMs: 0, lastInitProgressAtMs: 600, initRunning: true };
+  assert.equal(previewStartupLiveness({ ...init, nowMs: limit + 500 }), null);
+  assert.equal(previewStartupLiveness({ ...init, nowMs: limit + 601 }), 'preview_init_progress_stalled');
+});
+
+test('only increasing destination writes in the same statistics epoch count as progress', async () => {
+  const { createPreviewCloneProgress } = await import('./dev-preview-runtime.mjs');
+  const samples = [null, { epoch: 'before', inserted: 40n }, { epoch: 'before', inserted: 40n },
+    { epoch: 'before', inserted: 41n }, { epoch: 'replaced', inserted: 100n },
+    { epoch: 'replaced', inserted: 1n }, { epoch: 'replaced', inserted: 5n },
+    { epoch: 'reset', inserted: 1n }, { epoch: 'reset', inserted: 5n }];
+  const progress = createPreviewCloneProgress(async () => samples.shift());
+  const results = [];
+  while (samples.length) results.push(await progress());
+  assert.deepEqual(results, [false, false, false, true, false, false, false, false, true]);
+});
+
+test('clone liveness probes only the verified disposable database and samples bounded metadata', async () => {
+  const { probePreviewCloneProgress } = await import('./dev-preview-runtime.mjs');
+  const id = 'a'.repeat(64);
+  const mount = { Type: 'volume', Destination: '/var/lib/postgresql/data', Name: 'fixture_dev_pgdata' };
+  const captured = [];
+  const compose = async (args, { timeoutMs }) => {
+    assert.deepEqual(args, ['ps', '-q', 'dev-postgres']); assert.equal(timeoutMs, 5000);
+    return id.slice(0, 12);
+  };
+  const runner = { run: async (args, { timeoutMs }) => {
+    assert.equal(timeoutMs, 5000);
+    if (args[0] === 'inspect') return JSON.stringify([{ Id: id, State: { Running: true }, Mounts: [mount],
+      Config: { Labels: { 'com.docker.compose.service': 'dev-postgres', 'com.docker.compose.project': 'fixture' } } }]);
+    captured.push(args);
+    return JSON.stringify({ epoch: ['postmaster', null], inserted: '12345' });
+  } };
+  const target = { compose, runner, projectName: 'fixture' };
+  assert.deepEqual(await probePreviewCloneProgress(target), { epoch: JSON.stringify([id, 'postmaster', null]), inserted: 12345n });
+  assert.deepEqual(captured[0].slice(0, -1), ['exec', id, 'psql', '-X', '-h', '/var/run/postgresql', '-U', 'dpf', '-d', 'dpf', '-Atqc']);
+  assert.match(captured[0].at(-1), /\bFROM pg_catalog\.pg_stat_database WHERE datname = current_database\(\)/);
+  mount.Name = 'fixture_pgdata';
+  await assert.rejects(probePreviewCloneProgress(target), /preview_database_binding_unverified/);
+  assert.equal(captured.length, 1, 'a wrong volume receives no probe');
+});
+
+test('a startup hold reports phase timings and retains only a known reason', async () => {
+  const { previewLeaseEventSummary, previewStartupTiming } = await import('./dev-preview-runtime.mjs');
+  const durations = previewStartupTiming({ phase: 'start', phaseStartedAtMs: 60, initAt: 10, launchAt: 55,
+    sanitizeAt: 20, sanitizeFinishedAt: 50, startAt: 60 }, 90);
+  assert.deepEqual(previewLeaseEventSummary({ type: 'heartbeat-lost', reason: 'preview_serve_startup_exceeded_budget' }, durations), {
+    type: 'heartbeat-lost', category: 'startup-liveness', reason: 'preview_serve_startup_exceeded_budget', phase: 'start',
+    phaseElapsedMs: 30, initElapsedMs: 45, sanitizeElapsedMs: 30, serveStartupElapsedMs: 30,
+  });
+  assert.deepEqual(previewLeaseEventSummary({ type: 'heartbeat-lost', reason: 'some private text' }, durations), {
+    type: 'heartbeat-lost', category: 'unclassified',
+  });
+});
+
+test('an authority fence during readiness is not a serving transition and leaves cleanup owned', async () => {
+  const controller = new AbortController(), phases = [];
+  let cleaned = false;
+  await runPreviewLifecycle({ compose: async () => {}, verifySource: async () => {}, inspect: async () => {},
+    active: { initName: 'owned-fixture' }, signal: controller.signal, onPhase: phase => phases.push(phase),
+    ready: async () => { controller.abort(); return false; },
+    wait: async () => assert.fail('no serving wait after fencing'), stopOwned: async () => { cleaned = true; } });
+  assert.deepEqual(phases, ['init', 'launch', 'start']);
+  assert.equal(cleaned, true);
 });
 
 // BI-6B109903: generated declaration lifetime and strict source fencing.
