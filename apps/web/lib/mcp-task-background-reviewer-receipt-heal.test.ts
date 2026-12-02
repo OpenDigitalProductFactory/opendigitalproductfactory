@@ -92,6 +92,13 @@ const stranded = {
       eventId: `mcp-task-run:${TASK_RUN_ID}:execute:1`, requestedAt: "2026-10-07T18:16:53.251Z" } },
   a2aMetadata: { trigger: "external-mcp", initiativeReviewBinding: binding },
 };
+const uncertain = {
+  ...stranded,
+  progressPayload: {
+    ...stranded.progressPayload,
+    executionUncertainty: { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown", observedAt: wait.observedAt },
+  },
+};
 const NOW = new Date("2026-10-07T19:00:00.000Z");
 const nativeWriter = (success: boolean): Row => ({
   id: "te-writer", taskRunId: TASK_RUN_ID, toolName: writerToolName, success, executionMode: "internal-mcp-session",
@@ -128,8 +135,11 @@ describe("BI-2E479619 AC-4 stranded reviewer runs heal from their persisted rece
     await expect(loadTaskInitiativeReviewOutcome(TASK_RUN_ID, binding)).resolves.toMatchObject({ receiptId: RECEIPT_ID, decision: "pass" });
   });
 
-  it("reconciles a parked run with a successful native writer to completed with its recorded outcome, without re-dispatching", async () => {
+  it.each([["without", stranded], ["with", uncertain]] as const)(
+    "heals a parked run %s uncertainty from its successful native writer receipt without re-dispatching", async (_label, parked) => {
     db.executions.push(nativeWriter(true));
+    db.findMany.mockResolvedValue([parked]);
+    db.findUnique.mockResolvedValue(parked);
 
     await reconcilePersistedRemoteTaskDispatches({ now: NOW, includeOrdinary: false });
 
@@ -140,6 +150,27 @@ describe("BI-2E479619 AC-4 stranded reviewer runs heal from their persisted rece
     expect(writes[0]!.data.progressPayload).toMatchObject({ reviewOutcome: { receiptId: RECEIPT_ID, decision: "pass" }, requiresApproval: false });
     expect(writes[0]!.data.progressPayload).not.toHaveProperty("terminalWriterWait");
     expect(JSON.stringify(writes[0]!.data.progressPayload)).not.toContain("No receipt was created");
+  });
+
+  it("preserves an uncertain no-writer dispatch checkpoint without re-enqueueing (BI-A5088216)", async () => {
+    const original = structuredClone(uncertain);
+    const initialDispatch = structuredClone(original.progressPayload.dispatch);
+    let persisted = original;
+    db.findMany.mockResolvedValue([original]);
+    db.findUnique.mockImplementation(async () => persisted);
+    db.updateMany.mockImplementation(async ({ data }) => {
+      persisted = { ...persisted, ...data };
+      return { count: 1 };
+    });
+
+    const result = await reconcilePersistedRemoteTaskDispatches({ now: NOW, includeOrdinary: false });
+
+    expect({
+      enqueued: result.enqueued,
+      writes: db.updateMany.mock.calls.length,
+      queueEvents: queue.send.mock.calls,
+      checkpoint: persisted.progressPayload.dispatch,
+    }).toEqual({ enqueued: 0, writes: 0, queueEvents: [], checkpoint: initialDispatch });
   });
 
   it("never completes a parked run whose native writer was refused", async () => {

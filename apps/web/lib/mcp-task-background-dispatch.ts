@@ -10,6 +10,7 @@ import {
   REMOTE_TASK_EXECUTION_EVENT,
   sendMcpTaskRunExecutionEvent,
 } from "@/lib/queue/mcp-task-run-events";
+import { hasExecutionUncertainty } from "@/lib/shared/execution-uncertainty";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
 import {
   DURABLE_INFERENCE_TASK_CONTRACT_FAMILY,
@@ -33,12 +34,12 @@ function sameCallEngagement(row: { progressPayload?: unknown; a2aMetadata?: unkn
     || Boolean(binding && Object.hasOwn(binding, "presentAssessment"));
 }
 
-/** Shared admission for the reconciler and worker. A missing call can retry;
- * a recorded writer call is an outcome/approval to reconcile, never to guess. */
+/** Shared admission for the reconciler and worker. An uncertain original
+ * dispatch must retain its checkpoint. A recorded writer is reconciled separately. */
 export async function automaticReviewerRecoveryWait(row: {
   taskRunId: string; status: string; progressPayload: unknown; a2aMetadata: unknown;
 }, now: Date = new Date()) {
-  if (row.status !== "input-required") return null;
+  if (row.status !== "input-required" || hasExecutionUncertainty(row.progressPayload)) return null;
   const metadata = record(row.a2aMetadata);
   if (metadata?.["trigger"] !== "external-mcp") return null;
   const binding = parseInitiativeReviewBinding(metadata["initiativeReviewBinding"]);

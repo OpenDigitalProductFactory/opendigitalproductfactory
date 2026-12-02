@@ -202,7 +202,7 @@ describe("persisted remote TaskRun worker", () => {
       status: "input-required", authorityScope: reviewParams.authorityScope,
       progressPayload: { terminalWriterWait: { schemaVersion: 1, kind: "missing-terminal-writer",
         writerToolName: binding.writerToolName, resumeMode: "same-taskrun", attempt: 1,
-        noncompliance: "prose-without-required-writer",
+        noncompliance: "prose-without-required-writer", dispatchContract: "receipt-verified",
         observedAt: "2026-08-31T04:00:00.000Z" } },
       a2aMetadata: { ...original.a2aMetadata, trigger: "external-mcp", initiativeReviewBinding: binding,
         requestDigest: remoteTaskRequestDigest(reviewParams) },

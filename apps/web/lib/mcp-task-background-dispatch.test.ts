@@ -75,7 +75,7 @@ beforeEach(() => {
 describe("external TaskRun durable dispatch", () => {
   it("queues missing reviewer receipts even when ordinary async submission is disabled", async () => {
     const wait = { schemaVersion: 1, kind: "missing-terminal-writer", writerToolName: "record_initiative_design_review",
-      noncompliance: "prose-without-required-writer",
+      noncompliance: "prose-without-required-writer", dispatchContract: "receipt-verified",
       resumeMode: "same-taskrun", attempt: 1, observedAt: "2026-08-31T03:58:00.000Z" };
     const candidate = { id: "row-review", taskRunId: "TR-REVIEW", status: "input-required",
       updatedAt: new Date(wait.observedAt), progressPayload: { terminalWriterWait: wait },
