@@ -20,6 +20,9 @@ const refused = (error: string, message: string): ToolResult => ({ success: fals
 const denied = () => refused("workroom_content_access_required", "Current authenticated Workroom content admission is required.");
 const staleBinding = () => refused("continuation_binding_stale", "The exact task no longer matches the current room, branch, source or lease. Reconcile its recorded effect before continuing; no replay is authorized.");
 const staleVersion = () => refused("continuation_stale", "Continuation facts or authority changed. Read again without continuationVersion and revalidate before any effect.");
+// BI-650E3B9A: a bound thread compares a server-minted digest; it never asserts the tuple.
+const bindingMismatch = () => refused("outcome_binding_mismatch", "The room's organization, occurrence or outcome revision differs from the presented binding. Do not re-attribute: read again without outcomeBindingVersion and compare the tuple you stored at bind time.");
+const assertedTupleFields = ["organizationId", "outcomeId", "outcomeRevision", "occurrenceId", "cycleKey", "runKey", "outcomeBinding"];
 const budgetRefusal = () => refused("continuation_budget_exceeded", "Required continuation facts exceed the response budget. No partial assignment or execution permission is returned.");
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const toolSet = (tools: readonly string[]) => JSON.stringify([...new Set(tools)].sort());
@@ -57,10 +60,15 @@ function manualCheckpoint(room: { capsuleId: string; workspaceState: unknown;
 export async function readWorkroomContinuation(
   params: Record<string, unknown>, userId?: string, context?: ToolExecutionContext,
 ): Promise<ToolResult> {
+  if (assertedTupleFields.some(key => params[key] !== undefined)) {
+    return refused("outcome_binding_not_assertable", "Organization, occurrence and outcome identity are read from the Workroom owner, never supplied by the request. Present only outcomeBindingVersion from an earlier read.");
+  }
   if (params.continuationMode !== "bounded" || incompatibleFields.some(key => params[key] !== undefined)
     || (params.continuationTaskId !== undefined && params.continuationStageKey !== undefined)
     || selectorFields.some(key => params[key] !== undefined && (typeof params[key] !== "string" || !params[key].trim() || params[key].length > 512))
-    || (params.continuationVersion !== undefined && !/^[a-f0-9]{64}$/.test(params.continuationVersion as string))) {
+    || (params.continuationVersion !== undefined && !/^[a-f0-9]{64}$/.test(params.continuationVersion as string))
+    || (params.outcomeBindingVersion !== undefined && (typeof params.outcomeBindingVersion !== "string"
+      || !/^[a-f0-9]{64}$/.test(params.outcomeBindingVersion)))) {
     return refused("invalid_continuation_read", "Use continuationMode:bounded with one exact task or current stage selector, separately from activity, review and cursor reads.");
   }
   const capsuleId = typeof params.capsuleId === "string" ? params.capsuleId.trim() : "";
@@ -124,7 +132,8 @@ export async function readWorkroomContinuation(
         || (checkpoint.source && (checkpoint.source.repositoryFullName !== currentSource.repositoryFullName
           || checkpoint.source.headSha !== currentSource.headSha)))) return staleBinding();
       const backlog = room.backlogItemId ? await tx.backlogItem.findFirst({
-        where: { OR: [{ id: room.backlogItemId }, { itemId: room.backlogItemId }] }, select: { itemId: true },
+        where: { OR: [{ id: room.backlogItemId }, { itemId: room.backlogItemId }] },
+        select: { itemId: true, organizationId: true, outcome: true, outcomeSource: true },
       }) : null;
       const briefInput = stageBriefInputFromDefinition({ capsuleId: room.capsuleId, roomObjective: room.objective,
         backlogItemKey: backlog?.itemId ?? null, shapeKey: shape.key, shapeVersion: shape.version, definition, stageKey });
@@ -160,7 +169,15 @@ export async function readWorkroomContinuation(
       const finalAccess = await admission();
       if (finalAccess.decision.level !== "content") return denied();
       if (digest(initialAccess) !== digest(finalAccess)) return staleVersion();
-      const continuationVersion = digest({ input, checkpointRevision: checkpoint?.revision ?? null, activities,
+      // The room's outcome is its bound item's outcome (DI-139981F74A44); the occurrence is
+      // this room's current run and cycle, never a checkpoint's or the caller's.
+      const outcomeBinding = { organizationId: backlog?.organizationId ?? null,
+        occurrence: { workroomId: room.capsuleId, runKey: runKey ?? null, cycleKey: stored.lastCycleKey ?? null },
+        outcome: backlog ? { itemId: backlog.itemId, revision: digest({ itemId: backlog.itemId,
+          outcome: backlog.outcome ?? null, outcomeSource: backlog.outcomeSource ?? null }) } : null };
+      const outcomeBindingVersion = digest(outcomeBinding);
+      if (params.outcomeBindingVersion !== undefined && params.outcomeBindingVersion !== outcomeBindingVersion) return bindingMismatch();
+      const continuationVersion = digest({ input, outcomeBinding, checkpointRevision: checkpoint?.revision ?? null, activities,
         currentSource, currentStages, scopeClaims: room.scopeClaims, authority: finalAccess,
         caller: { userId, agentId: context?.agentId ?? null, apiTokenId: context?.apiTokenId ?? null,
           authSource: context?.authSource ?? null, tokenScope: context?.tokenScope ?? null,
@@ -171,7 +188,7 @@ export async function readWorkroomContinuation(
       let rendered: Extract<ContinuationBriefResult, { success: true }> = projection;
       const result = (): ToolResult => ({ success: true, entityId: capsuleId,
         message: "Recorded facts only: revalidate authority and source before effects; reconcile unknown outcomes before repeats. Capture actual outcomes through record_workroom_evidence and existing scoped effort-context routes when authorized.",
-        data: { continuation: rendered.brief, continuationVersion, sourceState: checkpoint ? checkpoint.source ? "recorded" : "unknown" : "current",
+        data: { continuation: rendered.brief, continuationVersion, outcomeBinding, outcomeBindingVersion, sourceState: checkpoint ? checkpoint.source ? "recorded" : "unknown" : "current",
           reconciliationRequired: Boolean(checkpoint) || reconcileCheckpoint, deferred: rendered.deferred, activities: rows,
           activityCoverage: { complete: false, windowLimit: 8, returned: rows.length,
             lookup: { toolName: "get_workroom", arguments: { capsuleId, activityMode: "bounded" } } } } });
