@@ -381,4 +381,82 @@ describe("bounded Workroom continuation", () => {
   it("routes the explicit view through the existing Workroom reader", async () => {
     expect(await readWorkroomDetail(parameters, "reader", context)).toMatchObject({ success: true, data: { continuation: { stageKey: "sweep" } } });
   });
+
+  describe("outcome binding (BI-650E3B9A)", () => {
+    const item = (overrides: Record<string, unknown> = {}) => ({ itemId: "BI-1", organizationId: "ORG-A",
+      outcome: "Advisories are read and triaged.", outcomeSource: "stated", ...overrides });
+    const bindingOf = async () => {
+      const result = await readWorkroomContinuation(parameters, "reader", context);
+      expect(result.success).toBe(true);
+      return result.data as { outcomeBinding: Record<string, unknown>; outcomeBindingVersion: string };
+    };
+    const present = (outcomeBindingVersion: string) =>
+      readWorkroomContinuation({ ...parameters, outcomeBindingVersion }, "reader", context);
+    beforeEach(() => { db.backlogItem.findFirst.mockResolvedValue(item()); });
+
+    it("returns the owner-read tuple of organization, exact occurrence and outcome revision with a digest", async () => {
+      const first = await bindingOf();
+      expect(first.outcomeBinding).toEqual({ organizationId: "ORG-A",
+        occurrence: { workroomId: "WC-1", runKey: "run-1", cycleKey: "cycle-1" },
+        outcome: { itemId: "BI-1", revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+      expect(first.outcomeBindingVersion).toMatch(/^[a-f0-9]{64}$/);
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: true,
+        data: { outcomeBindingVersion: first.outcomeBindingVersion } });
+    });
+
+    it("does not report a mismatch for unrelated room activity", async () => {
+      const first = await bindingOf();
+      db.workroomActivity.findMany.mockResolvedValue([{ id: "activity-9", kind: "note", sequence: 9, recordedAt: now }]);
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: true });
+    });
+
+    it("shows a crossed organization as a mismatch, never a re-attribution", async () => {
+      const first = await bindingOf();
+      db.backlogItem.findFirst.mockResolvedValue(item({ organizationId: "ORG-B" }));
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "outcome_binding_mismatch" });
+      expect((await bindingOf()).outcomeBinding).toMatchObject({ organizationId: "ORG-B" });
+    });
+
+    it.each([
+      ["another room occurrence", () => { room.capsuleId = "WC-2"; room.id = "room-row-2"; }],
+      ["a restarted run", () => { room.workspaceState.workroomDrive.runKey = "run-2"; }],
+      ["a changed cycle", () => { room.workspaceState.workroomDrive.lastCycleKey = "cycle-2"; }],
+    ])("shows %s as a mismatch", async (_label, change) => {
+      const first = await bindingOf();
+      change();
+      expect(await readWorkroomContinuation({ ...parameters, capsuleId: room.capsuleId,
+        outcomeBindingVersion: first.outcomeBindingVersion }, "reader", context))
+        .toMatchObject({ success: false, error: "outcome_binding_mismatch" });
+    });
+
+    it.each([
+      ["a revised outcome", () => item({ outcome: "Advisories are read, triaged and patched." })],
+      ["a changed outcome source", () => item({ outcomeSource: "derived" })],
+      ["a room rebound to another outcome", () => item({ itemId: "BI-2" })],
+      ["a removed outcome", () => null],
+    ])("shows %s as a mismatch", async (_label, next) => {
+      const first = await bindingOf();
+      db.backlogItem.findFirst.mockResolvedValue(next());
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "outcome_binding_mismatch" });
+    });
+
+    it.each([{ organizationId: "ORG-A" }, { outcomeId: "BI-1" }, { outcomeRevision: "a".repeat(64) },
+      { occurrenceId: "WC-1" }, { cycleKey: "cycle-1" }, { runKey: "run-1" }, { outcomeBinding: { organizationId: "ORG-A" } }])(
+      "refuses a request-asserted tuple %j before reading", async asserted => {
+        expect(await readWorkroomDetail({ ...parameters, ...asserted }, "reader", context))
+          .toMatchObject({ success: false, error: "outcome_binding_not_assertable" });
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+    it("refuses a malformed presented binding version before reading", async () => {
+      expect(await present("not-a-digest")).toMatchObject({ success: false, error: "invalid_continuation_read" });
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("checks the presented binding only after current admission", async () => {
+      const first = await bindingOf();
+      access.agent.mockResolvedValue({ decision: { level: "none", reason: "not-admitted" } });
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "workroom_content_access_required" });
+    });
+  });
 });
