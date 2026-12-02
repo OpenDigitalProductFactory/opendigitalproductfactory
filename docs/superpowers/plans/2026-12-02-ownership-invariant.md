@@ -1,11 +1,11 @@
-# Ownership invariant: plan (revision 6)
+# Ownership invariant: plan (revision 7)
 
 - **Umbrella:** BI-EA599FA7 (large, `delivery-large@1.0.0`; scope common; epic EP-FF11F38A).
-- **Design:** [2026-12-02-ownership-invariant-design.md](../specs/2026-12-02-ownership-invariant-design.md), revision 6. It holds OBJ-1 to OBJ-4, AC-1 to AC-10, the typed result, import safety, required reads, the hold, Workroom, backlog and envelope tables, the scope-release seam, the standards rows and the held children.
+- **Design:** [2026-12-02-ownership-invariant-design.md](../specs/2026-12-02-ownership-invariant-design.md), revision 7. It holds OBJ-1 to OBJ-4, AC-1 to AC-10, the typed result, import safety, required reads, the hold, Workroom, backlog and envelope tables, the scope-release seam, the standards rows and the held children.
 - **Room:** WC-D4BEEE3A, branch `doc/bi-ea599fa7-ownership-invariant`, base `e5d13a17d6f4`.
 - **Decisions and reviews:**
   - WWMD DI-AD4320136ED0: extend the existing owners.
-  - Codex reviews b9b3c32c (0b82040e), re-review of d0b02a0c, 043d9dc0 of b9aa4352, 043d9dc0 of 33d8ee2c, and 043d9dc0 of 127c3190: all REVISE, folded in through revision 6.
+  - Codex reviews b9b3c32c (0b82040e), re-review of d0b02a0c, 043d9dc0 of b9aa4352, 043d9dc0 of 33d8ee2c, 043d9dc0 of 127c3190, and 043d9dc0 of 34f0121f (one finding): all REVISE, folded in through revision 7.
   - Coordinator direction after the fifth round: approve only C1 and C2a now; C2b becomes a held child owned by this lane.
   - Owner direction: duties bind to JSI role profiles (carried by C3a, held).
 - **Status:** plan only. Nothing is implemented. A full independent re-review comes next.
@@ -18,7 +18,7 @@
 
 | Order | Key | BI | Deliverable | Canonical owner | Depends on |
 |---|---|---|---|---|---|
-| 1 | C2a | BI-47D8B003 | Pure, total classifier `classifyOwnership(observation, now)` returning the typed `OwnershipResult` (active findings, suppressed findings, diagnostics). Required-read precedence; child holds judged from a stored, decoded marking with the entry read before the outcome; bound attempt evidence for reservations; the expiry contract including the S5 exclusion; the scope-release seam over dependency-ordered observed helper results, including the command receipt. Liveness, work-shape definitions and scope-proof helper results are observed inputs, because their modules load `work-capsules.ts`, which reads the environment. Imports only `claim-on-start.ts` (gaining `isLiveBacklogClaim`) and `drive-child-rooms.ts` with its validators and `dpf-workroom` marking imports. No I/O, no writes. Tests AC-1 to AC-9. | New module beside `apps/web/lib/work-capsules/liveness.ts`; extraction in `lib/backlog/claim-on-start.ts` | none |
+| 1 | C2a | BI-47D8B003 | Pure, total classifier `classifyOwnership(observation, now)` returning the typed `OwnershipResult` (active findings, suppressed findings, diagnostics). Required-read precedence; child holds judged from a stored, decoded marking with the entry read before the outcome; a persisted reservation holder bound to the exact reservation plus attempt liveness under the watchdog's resolved policy (both observed); the expiry contract including the S5 exclusion; the scope-release seam over dependency-ordered observed helper results, including the command receipt. Liveness, work-shape definitions, scope-release applicability and scope-proof helper results are observed inputs, because their modules load `work-capsules.ts`, which reads the environment. Imports only `claim-on-start.ts` (gaining `isLiveBacklogClaim`) and `drive-child-rooms.ts` with its validators and `dpf-workroom` marking imports. No I/O, no writes. Tests AC-1 to AC-9. | New module beside `apps/web/lib/work-capsules/liveness.ts`; extraction in `lib/backlog/claim-on-start.ts` | none |
 | 1 (parallel) | C1 | BI-05D6F657 | Standards rows marked proposed or candidate, with edition, section and source link in the `EaFrameworkMapping` notes. Tests AC-10. | `packages/db/src/seed-ea-archimate4.ts` | none |
 
 ### Held children (each needs its own approach review)
@@ -29,6 +29,7 @@
 | C3a route delivery and JSI duties | BI-DB396024 | BI-6DB95601 accepted with served JSI readers; C2b; then a C3a review | BI-6DB95601's writer; the coordinator |
 | C4 envelope settlement (expiry write-time predicate; one proof-owner helper shared by the C2b reader and `settleLocked`) | BI-0FAC6B70 | C3a approved, or the coordinator releases the expiry fix alone as a break-fix | The coordinator |
 | C5 isolated restaurant acceptance | BI-7DA8E2EF | A booking-to-Workroom occurrence binding with company-scoped booking readback on DEV, being filed by the coordinator as its own item; then C3a | The coordinator, then that item's writer |
+| Gap: persisted reservation holder (makes envelope row 3 reachable in production) | none yet | A backlog item for it | The coordinator, to file and assign |
 | C3b guarded unattended reassign | BI-C3640535 | BI-A7601AED accepted; BI-6DB95601 served; C3a and C5 done | BI-A7601AED's writer; the coordinator |
 
 ## 2. Flows
@@ -45,13 +46,18 @@
 
 - REQ-1: design OBJ-1 to OBJ-4 and AC-1 to AC-10.
 - CON-1: the classifier contract. `OwnershipResult` {out-of-population, custody}; custody {reconcile, unknown, held, live, lease-past-grace, ownerless}; `findings` {reopen-fired, review-due, hold-owner-unavailable, obsolescence-inconclusive}, empty on unknown; `suppressedFindings`; `diagnostics` {staleHoldEdges, heldNotWorked, scopeProof}; `Observed<T>` inputs and injected `now`. Pure and total.
-- CON-2: the shared rules and import boundary. `isLiveBacklogClaim` is the exact complement of `buildAtomicClaimWhere`'s reclaim branches. A child pass counts only from a `stored` marking, entry before outcome. A reservation is live only with bound live-loop, fresh-heartbeat attempt evidence. Scope-proof steps follow `settleObsoleteScopeReleaseEnvelopes` and `settleLocked` in order. C2a imports only the named leaf modules.
+- CON-2: the shared rules and import boundary. `isLiveBacklogClaim` is the exact complement of `buildAtomicClaimWhere`'s reclaim branches. A child pass counts only from a `stored` marking, entry before outcome. A reservation is live only with a persisted holder matching the envelope id, its exact `resolvedAt` and its `taskRunId`, and that run loop-alive and not stalled under the resolved phase or default watchdog policy; main has no holder record, so it reads `reservation-unproven`. Scope-proof steps follow `settleObsoleteScopeReleaseEnvelopes` and `settleLocked` in order. C2a imports only the named leaf modules.
 - FLOW-1: section 2.
-- VER-1: unit tests for C2a (AC-1 to AC-8), including the exhaustive liveness enumeration, the 12 h boundary instant, derived and unreadable markings, unknown child viability, an abandoned entry with a succeeded child, stale iterations, completion without a receipt, stalled and upgrade-paused attempts, a rejected parse with no downstream facts, an existing command receipt, and each later inconclusive step.
+- VER-1: unit tests for C2a (AC-1 to AC-8), including the exhaustive liveness enumeration, the 12 h boundary instant, derived and unreadable markings, unknown child viability, an abandoned entry with a succeeded child, stale iterations, completion without a receipt, a fresh heartbeat from the same TaskRun with no matching holder, an earlier `reservedAt`, a holder for another envelope, stalled and upgrade-paused attempts, a missing threshold seed, a rejected parse with no downstream facts, an existing command receipt, and each later inconclusive step.
 - VER-2: the purity test (AC-9): fresh module registry, ambient access stubbed to throw, every branch executed.
 - VER-3: seed tests for C1 (AC-10).
 
 ## 4. Re-review finding maps
+
+### Codex 043d9dc0 on 34f0121f (answered in revision 7)
+
+- Reservation proof: design "Envelopes", the reservation holder and attempt liveness, rows 3–4; the persisted holder is a named gap under held children. AC-7.
+- Nit: applicability is the observed `scopeReleaseApplicable`; C2a never imports `SCOPE_RELEASE_ALIASES`.
 
 ### Codex 043d9dc0 on 127c3190 (answered in revision 6)
 

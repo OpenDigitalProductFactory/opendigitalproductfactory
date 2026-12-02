@@ -5,7 +5,7 @@ status: active
 # Ownership invariant: no open work without a live owner or a named reopen event
 
 Status: canonical design for BI-EA599FA7 (large, scope common, epic EP-FF11F38A),
-revision 5.
+revision 7.
 
 - Revisions 2–4 answered Codex reviews b9b3c32c, the re-review of d0b02a0c, and
   043d9dc0 of b9aa4352.
@@ -19,6 +19,11 @@ revision 5.
   It carries findings 1, 5, 6, 7, 8 and the writer part of 4. Revision 4's C2b
   design is kept at 33d8ee2c as that review's input, not as approved design. See
   [Held children](#held-children).
+- Revision 7 answers the one finding left open on 34f0121f. A reservation is
+  live only with a persisted holder bound to that exact reservation and a run
+  that is alive under the watchdog's resolved policy. Main has no such holder,
+  so reserved envelopes read `reservation-unproven` there. Scope-release
+  applicability is now an observed input.
 - Revision 6 answers the same reviewer's five narrow findings on 127c3190:
   - only a stored, decoded marking proves a child pass, and the marking entry
     is consulted before the outcome;
@@ -159,7 +164,7 @@ earlier step has decided the result is not required.
 |---|---|
 | Workroom | The room row (status, lease holder and expiry, executor, workspace state, timestamps); the liveness verdict (observed); every hold edge on the room. For child-completion edges: the declared work-shape definition (observed), the marking read, and each child's observation and its own C2a result. For person edges: the `Principal` named by `resolverRef`. |
 | Backlog item | The item row (status, triage outcome, claim fields, deferral fields, `id`, `itemId`); the claimant's status when a claimant is named; the deferral owner's status when the item is deferred; the bound rooms under both key forms, each with its own C2a result |
-| Envelope | The envelope row; the delegating user's active status; the attempt evidence when the envelope is reserved; for an applicable scope-release proposal, the proof facts in the order given under Envelopes |
+| Envelope | The envelope row; the delegating user's active status; when reserved, the reservation holder and that run's attempt liveness; `scopeReleaseApplicable`; for an applicable scope-release proposal, the proof facts in the order given under Envelopes |
 
 ### Hold edges bound to the active pass
 
@@ -294,29 +299,65 @@ with `manifestActionId = S5_REHEARSAL_APPROVAL_ACTION`, i.e.
 approved envelope is reserved for execution by setting `resolvedAt` while the
 status stays `approved`.
 
-**Attempt evidence (finding 2 of the 127c3190 review).** Neither a reservation
-nor a non-terminal TaskRun proves a live attempt. `tak/task-states.ts` keeps
-`stalled`, `quiescing`, `paused-for-upgrade` and `paused-for-upgrade-forced`
-non-terminal, and `projectRecordedTaskState` records state without a fresh
-heartbeat. The observation therefore carries
-`attempt: Observed<{ taskRunId; status; liveLoop; heartbeatFresh }>`:
+**Reservation holder (rev 5 finding 2, re-raised on 34f0121f).** A live
+TaskRun does not prove that a particular reservation is held by a live attempt:
 
-- `taskRunId` must equal the envelope's `taskRunId` (`TaskRun.taskRunId`), or
-  the result is `contradiction:attempt-binding`;
-- `liveLoop` is the canonical loop-alive status set (`working`, or the legacy
-  `active`);
-- `heartbeatFresh` is `lastHeartbeatAt` judged by the existing stall-watchdog
-  threshold, computed by the reader.
+- The reserve compare-and-set writes only `resolvedAt`
+  (`coworker-tool-authority-gate.ts:254–261`).
+- The run's `{ envelopeId, reservedAt }` lives only in memory (`ApprovalRun`,
+  `approval-reservation.ts`). Execution can be refused or throw after the
+  reserve, and finalize or release can fail and is only logged
+  (`approval-reservation.ts:59–74, 84–104`).
+- A propose-boundary request never resumes its TaskRun
+  (`coworker-tool-authority-gate.ts:655–659`).
 
-Fixtures supply it directly.
+So a stale reservation beside a fresh heartbeat from the same TaskRun proves
+nothing.
+
+The observation therefore carries
+`reservationHolder: Observed<{ envelopeId; reservedAt; taskRunId } | null>`, a
+**persisted, positive association** between this exact reservation and one
+execution attempt. It must match on all three:
+
+- `envelopeId` = the envelope's `id`;
+- `reservedAt` = the envelope's current `resolvedAt`, exactly (the same instant
+  `releaseCoworkerAuthorityReservation` compares on, so a released and
+  re-reserved approval does not match the earlier holder);
+- `taskRunId` = the envelope's `taskRunId`.
+
+Main has no such record today:
+
+- `ToolExecution.envelopeId` is written after the tool runs;
+- `GppPermit.envelopeId` binds the admitted call, not the held reservation, and
+  is not settled on refusal;
+- `ApprovalRun` is not persisted.
+
+The C2b reader therefore supplies `null` on main, and every reserved envelope
+reads `reservation-unproven`. That is the honest answer. Making row 3 reachable
+in production needs a persisted reservation holder; that is recorded as a
+named gap under Held children. Fixtures supply the association to exercise
+row 3.
+
+The holder's attempt must also be alive, observed as
+`attemptLiveness: Observed<{ taskRunId; status; phaseScope; stalled }>`:
+
+- `status` is in the canonical loop-alive set (`working`, or the legacy
+  `active`).
+- `stalled` is the watchdog's own judgment under its **resolved** policy. The
+  threshold row is the one for `phase.<FeatureBuild.phase>` when the run has a
+  build phase, else `default`, from `BuildStudioStallThreshold`, applied by
+  `decideStall` with its heartbeat and total-phase timeouts, as
+  `taskrun-watchdog.ts:375–383, 407–425` does. It is not a generic timeout. The
+  reader computes it because that module is not import-safe. A missing
+  threshold seed is `read-failed`.
 
 | Order | Facts | Result |
 |---|---|---|
 | 0 | A required read failed or is missing | `unknown` |
 | 1 | Executed, failed, declined, cancelled or expired | `reconcile` |
 | 2 | `approved` S5 rehearsal (decision-only) | out of population: the decision is the outcome, and expiry excludes it by contract |
-| 3 | `approved` and reserved, with bound attempt evidence where `liveLoop` and `heartbeatFresh` are both true | `live`, owned by that attempt |
-| 4 | `approved` and reserved, otherwise (no `taskRunId`, a terminal or non-live status, or a stale heartbeat) | `unknown`, `reservation-unproven` |
+| 3 | `approved` and reserved; `reservationHolder` matches the envelope `id`, the exact `resolvedAt` and its `taskRunId`; and `attemptLiveness` for that run has a loop-alive status and `stalled` false | `live`, owned by that attempt |
+| 4 | `approved` and reserved, otherwise: no holder record (always the case on main), a holder for another envelope, an earlier `reservedAt` or another run; or the run is terminal, not loop-alive, or `stalled` under the resolved policy | `unknown`, `reservation-unproven` |
 | 5 | `approved`, unreserved, `expiresAt` ahead | `held`, awaiting execution |
 | 6 | `approved`, unreserved, `expiresAt` null | `ownerless`, cause `approved-unreserved-no-deadline` |
 | 7 | `proposed`, or `approved` and unreserved (not S5), with `expiresAt <= now` | `held`, lapsed, due to the Concierge expiry sweep |
@@ -338,7 +379,7 @@ fails its check gives `inconclusive` at that step, and nothing after it is read.
 
 | Step (`ScopeProofStep`) | Observed fact | Passes when | Otherwise |
 |---|---|---|---|
-| `applicability` | The envelope row | `manifestActionId` in `SCOPE_RELEASE_ALIASES`, status `proposed`, `resolvedAt` null, `taskRunId` null (the sweep's own selection) | `not-applicable`. No proof fact is required. |
+| `applicability` | `scopeReleaseApplicable: Observed<boolean>`, computed inside the observation boundary by the reader from the canonical `SCOPE_RELEASE_ALIASES` and the sweep's selection (status `proposed`, `resolvedAt` null, `taskRunId` null). C2a does not import the aliases from the proof module, which is not import-safe. | True | `not-applicable`. No proof fact is required. |
 | `parse` | Result of `parseUnusedScopeProposal(row, parkedCalls)` | Non-null | `inconclusive`. A rejected parse never needs the downstream facts, and their absence is not `read-failed`. |
 | `receipt` | When the parsed request has a `commandId`: whether a command receipt already exists for it (`withLockedCommandAbsence` reports `recorded`) | No receipt exists, or there is no `commandId` | `inconclusive`. An existing receipt is inconclusive, as at `obsolete-scope-envelope.ts:121–127`. |
 | `room` | The target room by `capsuleId` | Exists and its `id` is `expectedRoomId` | `inconclusive` |
@@ -391,7 +432,7 @@ safety constants.
 | AC-4 | OBJ-1 | A failed or missing required read gives unknown before every other row, including terminal; recovery-required, two live holders, an unsupported hold kind or wake condition, or an unresolvable resolverRef gives unknown; no-signal gives unknown judgment-withheld while idle-stale gives ownerless. |
 | AC-5 | OBJ-1 | A test enumerates every WorkCapsuleLiveness value and fails if one has no row; stalled and leased-idle are live with diagnostics.heldNotWorked true. |
 | AC-6 | OBJ-1, OBJ-2 | Backlog claims follow buildAtomicClaimWhere: claimedAt exactly twelve hours ago is live, one millisecond older is ownerless stale-claim, a null claimedAt is never live, and an active fresh claim with no claimant is ownerless claim-without-claimant; incomplete deferrals, inactive deferral owners, due reviews, rooms that are all non-viable, and bound rooms under both key forms each give their table row. |
-| AC-7 | OBJ-1, OBJ-2 | Envelopes: an approved S5 rehearsal is out of population; a reservation is live only with bound attempt evidence whose status is in the live-loop set and whose heartbeat is fresh, and a reservation with no TaskRun, a terminal, stalled, quiescing or upgrade-paused TaskRun, a stale heartbeat, or a mismatched taskRunId is unknown; approved unreserved gives held when its deadline is ahead and ownerless when the deadline is null; a passed deadline gives held lapsed; a proposed envelope with a null deadline is held; an inactive delegating user gives ownerless with hold-owner-unavailable. |
+| AC-7 | OBJ-1, OBJ-2 | Envelopes: an approved S5 rehearsal is out of population; a reservation is live only when a persisted holder matches the envelope id, its exact resolvedAt and its taskRunId and that run is loop-alive and not stalled under the resolved phase or default watchdog policy; the same TaskRun with a fresh heartbeat but no matching holder (unbound, earlier reservedAt, or another envelope) is unknown reservation-unproven, as are a stalled, quiescing, upgrade-paused or terminal run and a missing threshold seed; approved unreserved gives held when its deadline is ahead and ownerless when the deadline is null; a passed deadline gives held lapsed; a proposed envelope with a null deadline is held; an inactive delegating user gives ownerless with hold-owner-unavailable. |
 | AC-8 | OBJ-2 | The scope-release seam reports diagnostics.scopeProof with its verdict and step, reading facts in dependency order: not-applicable outside the settle sweep's selection predicates with no proof fact required; a rejected parse gives inconclusive at parse with no downstream facts supplied, never read-failed; an existing command receipt gives inconclusive at receipt; a failed read at the current step gives read-failed and custody unknown; each later check gives inconclusive at its step, including a missing governance profile at owners; the target snapshot gives obsolete-at-snapshot or current; only inconclusive raises obsolescence-inconclusive. |
 | AC-9 | OBJ-3 | Loaded in a fresh module registry with environment, clock, file system, network and database access stubbed to throw, the classifier imports and executes every branch without touching any of them, takes time only from the injected now, and gives the same result for the same observation and now. |
 | AC-10 | OBJ-4 | Each standards row is stored as proposed or candidate with edition, section and source link in its notes, and none is marked verified without a recorded clause-level check. |
@@ -407,6 +448,7 @@ prerequisite exists.
 | C3a BI-DB396024: route delivery and JSI duties | Route each violation once to a qualified, company-authorized target | Findings 3 and 9 of the b9aa4352 review | BI-6DB95601 accepted with served JSI readers; C2b; then a C3a review | BI-6DB95601's writer; the coordinator |
 | C4 BI-0FAC6B70: envelope settlement | Settle lapsed and obsolete envelopes | The write-time `expiresAt <= now` predicate for `expireLapsedEnvelopes` (first commit: a failing race regression); sharing one proof-owner helper between the C2b reader and `settleLocked` | C3a approved, or the coordinator releases the expiry fix alone as a break-fix | The coordinator |
 | C5 BI-7DA8E2EF: isolated restaurant acceptance | Route-only journey proof on DEV | Finding 10 of the b9aa4352 review | A booking-to-Workroom occurrence binding with company-scoped booking readback on DEV (being filed by the coordinator as its own item); then C3a | The coordinator, then that item's writer |
+| Gap: persisted reservation holder | Persist `{ envelopeId, reservedAt, taskRunId }` when an approval is reserved, and clear it on settle or release, so envelope row 3 can be reached in production | Rev 5 finding 2 (reservation proof). Until it exists, every reserved envelope reads `reservation-unproven`. | A backlog item for it (none exists yet) | The coordinator, to file and assign |
 | C3b BI-C3640535: guarded unattended reassign | Safe takeover of rooms | Finding 2 of the b9aa4352 review (the compare-and-set token, and proof that the old generation can no longer write) | BI-A7601AED accepted; BI-6DB95601 served; C3a and C5 done | BI-A7601AED's writer; the coordinator |
 
 **C2b's installed acceptance (former AC-13), outside this approval.** On Windows
