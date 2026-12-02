@@ -183,8 +183,9 @@ export function computeRoomMessageHop(args: {
 }
 
 export type RoomWakePlan =
-  | { kind: "none"; state: "no-recipient"; detail: string }
-  | { kind: "hold"; state: "held-for-executor"; detail: string }
+  | { kind: "none"; state: "no-recipient"; detail: string; code?: "duplicate_child_report" }
+  | { kind: "hold"; state: "held-for-executor"; detail: string;
+    code?: "stale_coordinator_generation" | "child_report_provenance_unverified" | "coordinator_custody_unavailable" | "child_report_settlement_unknown" }
   | { kind: "pause"; state: "paused-budget"; detail: string }
   | { kind: "refuse"; state: "cannot-reply"; detail: string }
   | { kind: "wake"; state: "woken"; agents: string[]; reason: "addressed" | "hop-limit"; detail: string };
@@ -193,6 +194,21 @@ export type RoomWakePlan =
 export function isExternalRoomExecutor(executorKind: string | null | undefined): boolean {
   return Boolean(executorKind) && executorKind !== "build-studio";
 }
+
+/**
+ * Internal facts for the C3 receiver: read the admitted delegation and
+ * WorkItem report/receipt under the Workroom fence. Never derive this from
+ * an arbitrary message payload or trust a sender's generation claim.
+ * A wake plan is advisory until that receiver commits it under the fence.
+ */
+type CoordinatorReportBinding = {
+  expectedGeneration: number;
+  currentGeneration: number;
+  originalId: string | null;
+  admittedOriginalId: string | null;
+  alreadyConsumed: boolean;
+  settlementUnknown?: boolean;
+};
 
 export function planRoomWake(args: {
   addressing: RoomMessageAddressing;
@@ -208,16 +224,44 @@ export function planRoomWake(args: {
   cannotPost?: ReadonlySet<string>;
   hopLimit?: number;
   budgetPerHour?: number;
+  coordinatorReport?: CoordinatorReportBinding;
 }): RoomWakePlan {
   const hopLimit = args.hopLimit ?? ROOM_WAKE_HOP_LIMIT;
   const budget = args.budgetPerHour ?? ROOM_WAKE_BUDGET_PER_HOUR;
-  const addressed = [
+  const binding = args.coordinatorReport;
+  if (binding) {
+    if (!Number.isSafeInteger(binding.currentGeneration) || binding.currentGeneration < 0
+      || binding.expectedGeneration !== binding.currentGeneration) {
+      return { kind: "hold", state: "held-for-executor", code: "stale_coordinator_generation",
+        detail: "The intended coordinator generation is no longer current." };
+    }
+    if (!binding.originalId?.trim() || binding.originalId !== binding.admittedOriginalId) {
+      return { kind: "hold", state: "held-for-executor", code: "child_report_provenance_unverified",
+        detail: "The result cannot be matched to its admitted original child report." };
+    }
+    if (binding.settlementUnknown) {
+      return { kind: "hold", state: "held-for-executor", code: "child_report_settlement_unknown",
+        detail: "Read back the earlier dispatch before issuing another wake." };
+    }
+    if (binding.alreadyConsumed) {
+      return { kind: "none", state: "no-recipient", code: "duplicate_child_report",
+        detail: "This original child report was already consumed." };
+    }
+    if (args.coordinatorAgentIds.length !== 1
+      || !args.roleAgents.coordinator?.includes(args.coordinatorAgentIds[0]!)) {
+      return { kind: "hold", state: "held-for-executor", code: "coordinator_custody_unavailable",
+        detail: "No single current coworker coordinator can receive this report." };
+    }
+  }
+  // The current role is the destination, even if a forwarded envelope
+  // still names an older coordinator explicitly.
+  const addressed = binding ? args.coordinatorAgentIds : [
     ...args.addressing.agents,
     ...args.addressing.roles.flatMap((role) => args.roleAgents[role] ?? []),
   ];
   let recipients = [...new Set(addressed)].filter((id) => id !== args.senderAgentId);
   let reason: "addressed" | "hop-limit" = "addressed";
-  if (args.addressing.hop >= hopLimit) {
+  if (!binding && args.addressing.hop >= hopLimit) {
     recipients = args.coordinatorAgentIds.filter((id) => id !== args.senderAgentId);
     reason = "hop-limit";
   }

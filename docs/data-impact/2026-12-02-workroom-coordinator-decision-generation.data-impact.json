@@ -1,0 +1,34 @@
+{
+  "version": "1",
+  "accountableOwner": "data-steward",
+  "affectedCopies": [
+    "Workroom.coordinatorDecisionGeneration is canonical for DPF coordinator custody.",
+    "Account handover and coordinator dispatch carry the generation they observed."
+  ],
+  "migration": {
+    "name": "20261202233000_workroom_coordinator_decision_generation",
+    "backfill": "Default existing Workrooms to generation zero. This does not change participants, issue permissions, or attest an existing session. Advance only within the serialized Workroom command."
+  },
+  "tests": [
+    "apps/web/lib/work-management/execute-coordinator-appointment.server.test.ts",
+    "apps/web/lib/work-management/execute-coordinator-appointment.pg.test.ts",
+    "apps/web/lib/work-management/account-handover.test.ts",
+    "apps/web/lib/work-management/room-message-addressing.test.ts"
+  ],
+  "changes": [
+    {
+      "kind": "model",
+      "assetId": "data:workroom#coordinator-custody",
+      "prismaModel": "Workroom",
+      "lifecycleDisposition": "The generation stays with its Workroom. No identities, record owners, retention rules or external destinations change.",
+      "fields": [
+        {
+          "fieldId": "data:workroom#coordinatorDecisionGeneration",
+          "resolution": "governed",
+          "reason": "Fence stale coordination commands without introducing a second authority store.",
+          "provenance": "Workroom command receipt paired with the coordinator-generation update."
+        }
+      ]
+    }
+  ]
+}

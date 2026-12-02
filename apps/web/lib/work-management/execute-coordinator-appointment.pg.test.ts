@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "../../../../packages/db/generated/client/client";
 import { executeCoordinatorAppointment } from "./execute-coordinator-appointment.server";
+import { planRoomWake, readRoomMessageAddressing } from "./room-message-addressing";
 
 const binding = vi.hoisted(() => ({ current: undefined as (() => PrismaClient) | undefined }));
 vi.mock("@dpf/db", () => ({
@@ -48,7 +49,10 @@ async function waitForBothDatabaseWaiters(pool: Pool, names: string[]) {
 }
 
 describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () => {
-  it("V-RED-1: retains exactly one active coordinator when two replacements race", async () => {
+  it.each([
+    { scenario: "V-RED-1: retains exactly one active coordinator when two replacements race", recover: false },
+    { scenario: "AC-4: reconnects to retained custody and report receipts without replaying wakes", recover: true },
+  ])("$scenario", async ({ recover }) => {
     const schema = `dpf_appointment_test_${randomUUID().replaceAll("-", "")}`;
     const options = `-c search_path=${schema} -c lock_timeout=7000`;
     const pool = new Pool({ connectionString: databaseUrl, options, max: 3 });
@@ -126,6 +130,44 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
         ORDER BY "principalId"`);
       const coordinators = rows.map((row) => row.principalId);
       expect(coordinators, `active coordinators: ${coordinators.join(", ")}`).toHaveLength(1);
+      if (!recover) return;
+
+      // Model the already-admitted receiver records. C3 owns production intake;
+      // this case proves the routing seam can reconstruct its inputs after restart.
+      await pool.query(`CREATE TABLE "WorkItemMessage" ("messageId" text PRIMARY KEY, "structuredPayload" jsonb NOT NULL)`);
+      for (const [messageId, state, dispatchOutcome] of [
+        ["pending-child", "pending", "not-dispatched"],
+        ["consumed-child", "woken", "settled"],
+        ["uncertain-child", "pending", "unknown"],
+      ]) {
+        await pool.query('INSERT INTO "WorkItemMessage" VALUES ($1, $2)', [messageId, { dispatchOutcome, addressing: {
+          agents: ["PRN-incumbent"], roles: ["coordinator"], sessions: [], hop: 0, senderGaid: null,
+          actingUserId: "fixture-user", wake: { state, at: "2026-12-02T00:00:00.000Z" },
+        } }]);
+      }
+      // New connections, no runtime cache or in-memory report count.
+      const recovered = new Pool({ connectionString: databaseUrl, options, max: 1 });
+      try {
+        const saved = (await recovered.query<{ coordinatorDecisionGeneration: number }>(
+          'SELECT "coordinatorDecisionGeneration" FROM "WorkCapsule" WHERE id = \'room\'',
+        )).rows[0]!.coordinatorDecisionGeneration;
+        expect(saved).toBe(1);
+        const messages = await recovered.query<{ messageId: string; structuredPayload: { dispatchOutcome: string } }>(
+          'SELECT "messageId", "structuredPayload" FROM "WorkItemMessage" ORDER BY "messageId"',
+        );
+        const restored = Object.fromEntries(messages.rows.map(({ messageId, structuredPayload }) => {
+          const addressing = readRoomMessageAddressing(structuredPayload)!;
+          return [messageId, planRoomWake({ addressing, senderAgentId: null, roleAgents: { coordinator: coordinators },
+            coordinatorAgentIds: coordinators, executor: null, wakesLastHour: 0,
+            coordinatorReport: { expectedGeneration: saved, currentGeneration: saved, originalId: messageId,
+              admittedOriginalId: messageId, alreadyConsumed: addressing.wake.state === "woken",
+              settlementUnknown: structuredPayload.dispatchOutcome === "unknown" },
+          })];
+        }));
+        expect(restored["pending-child"]).toMatchObject({ kind: "wake", agents: coordinators });
+        expect(restored["consumed-child"]).toMatchObject({ kind: "none", code: "duplicate_child_report" });
+        expect(restored["uncertain-child"]).toMatchObject({ kind: "hold", code: "child_report_settlement_unknown" });
+      } finally { await recovered.end(); }
     } finally {
       binding.current = undefined;
       await Promise.all(clients.map((client) => client.$disconnect()));
