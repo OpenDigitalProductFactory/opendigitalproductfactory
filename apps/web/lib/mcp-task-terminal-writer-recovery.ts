@@ -1,15 +1,21 @@
-import { captureTaskExecutionFence, type TaskExecutionFence } from "./shared/task-execution-fence";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@dpf/integration-shared/canonical-json";
+import { resolveCanonicalAgentId } from "@dpf/db/agent-identity";
+import { captureTaskExecutionFence, sameTaskExecutionFence, type TaskExecutionFence } from "./shared/task-execution-fence";
 import { prisma, type Prisma } from "@dpf/db";
 import { hasExecutionUncertainty } from "./shared/execution-uncertainty";
 import { reserveTaskRunGenerationWorking } from "./observability/heartbeat";
 import { INITIATIVE_CORRECTABLE_ERRORS } from "./backlog/initiative-readiness/disposition-contract";
-import { remoteTaskRequestMatches } from "./mcp-task-capacity-contract";
+import { reconcileReviewReplayScope, remoteTaskRequestMatches } from "./mcp-task-capacity-contract";
 import type { ExistingRemoteTask } from "./mcp-task-submit-types";
 import type { RemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { IMMUTABLE_PAGE_READER_TOOLS, type createInitiativeReviewTerminalToolPolicy } from "./tak/terminal-tool-policy";
 import { needsTerminalReaderBootstrap, type PersistedTerminalReaderExecution } from "./mcp-task-terminal-writer-context";
 import { isApprovalCorrectionHold, recoverTerminalWriterEscalation } from "./mcp-task-terminal-writer-escalation";
 import { parseTerminalWriterWait, type TerminalWriterWait } from "./mcp-task-replay-projection";
+import { isRecord } from "./shared/coerce";
+import { parseInitiativeReviewBinding } from "./mcp-task-review-contract";
+import { appendCapturedTaskArtifact, capturedTaskArtifactId, capturedJsonValue } from "./shared/captured-effect-store";
 function optionalString(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
 
 function persistedWriterError(result: unknown): string | null {
@@ -168,3 +174,135 @@ export async function reserveTerminalWriterReplay(input: {
     ? { wait, readerExecutions, bootstrapReaderEvidence, executionFence }
     : null;
 }
+
+type ClosedOriginalTarget = {
+  taskRunId: string; requestDigest: string; sourceDigest: string; expectedUpdatedAt: string;
+  proof: { proofArtifactId: string; proofDigest: string };
+};
+type ClosedOriginalReservation =
+  | { kind: "admitted"; taskRunId: string; executionFence: TaskExecutionFence }
+  | { kind: "existing-receipt"; receiptId: string }
+  | { kind: "refused"; reason: string };
+const refusal = (reason: string): ClosedOriginalReservation => ({ kind: "refused", reason });
+const consumedProofKind = "native-review-successor-consumption-v1";
+const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
+const sameAgent = (a: string, b: string) => resolveCanonicalAgentId(a) === resolveCanonicalAgentId(b);
+
+const closedArtifactFields = { artifactId: true, taskRunId: true, name: true, parts: true,
+  metadata: true, producerAgentId: true, producerNodeId: true } as const;
+
+/** Source-only transaction. There is no served caller or live closure producer.
+ * Package compatibility is necessary, not the activation gate. A future
+ * caller must be owned by the complete S2e fleet/rollback barrier and the
+ * authenticated reviewRecovery lane, never by incoming submit parameters. */
+export async function reserveClosedOriginalReview(input: {
+  parsed: RemoteTaskSubmitParams; target: ClosedOriginalTarget; currentOwner: { userId: string; agentId: string };
+}): Promise<ClosedOriginalReservation> {
+  const { target, parsed, currentOwner } = input;
+  const { taskRunId, requestDigest, sourceDigest, proof } = target;
+  const [{ readCurrentReassessmentContract }, { validateReassessmentRuntimeCompatibility },
+    { NATIVE_REVIEW_CAPTURE_NAMESPACE, parseNativeReviewClosureArtifact }, { readLockedOriginalReviewReceipt }] = await Promise.all([
+    import("./mcp-task-reassessment-contract"), import("./shared/reassessment-owner-versions"),
+    import("./routing/native-review-closure.server"), import("./mcp-task-review-outcome"),
+  ]);
+  // This can use host I/O. Do not hold a database lock while observing it.
+  const compatibility = await readCurrentReassessmentContract().catch(() => null);
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "taskRunId" = ${taskRunId} FOR UPDATE`;
+    const row = await tx.taskRun.findUnique({ where: { taskRunId } });
+    if (!row || row.userId !== currentOwner.userId || !row.currentAgentId
+      || !sameAgent(row.currentAgentId, currentOwner.agentId) || !sameAgent(row.currentAgentId, parsed.agentId)) {
+      return refusal("original-review-owner-changed");
+    }
+
+    const stored = await tx.taskArtifact.findUnique({ where: { artifactId: proof.proofArtifactId }, select: closedArtifactFields });
+    const closure = parseNativeReviewClosureArtifact(stored, { taskRunId, taskRunRecordId: row.id,
+      userId: row.userId, agentId: row.currentAgentId, ...proof });
+    const consumption = closure.ok ? {
+      namespace: NATIVE_REVIEW_CAPTURE_NAMESPACE, taskRunId, manifestDigest: proof.proofDigest,
+      kind: consumedProofKind, key: closure.proof.prior,
+    } : null;
+    const consumedData = closure.ok ? {
+      schemaVersion: 1, kind: consumedProofKind, taskRunId, requestDigest: closure.proof.requestDigest,
+      sourceDigest: closure.proof.sourceDigest, proofArtifactId: proof.proofArtifactId, proofDigest: proof.proofDigest,
+      prior: closure.proof.prior,
+    } : null;
+    const consumptionArtifactId = consumption ? capturedTaskArtifactId(consumption) : null;
+    if (closure.ok && consumptionArtifactId && closure.proof.requestDigest === requestDigest && closure.proof.sourceDigest === sourceDigest) {
+      const consumed = await tx.taskArtifact.findUnique({ where: { artifactId: consumptionArtifactId }, select: closedArtifactFields });
+      if (consumed) {
+        const part = Array.isArray(consumed.parts) && consumed.parts.length === 1 ? consumed.parts[0] : null;
+        return refusal(consumed.taskRunId === row.id && consumed.name === consumedProofKind && consumed.producerNodeId === null
+          && !!consumed.producerAgentId && sameAgent(consumed.producerAgentId, row.currentAgentId)
+          && isRecord(consumed.metadata) && consumed.metadata.schemaVersion === 1 && consumed.metadata.manifestDigest === proof.proofDigest
+          && isRecord(part) && part.type === consumedProofKind && part.mimeType === "application/json"
+          && canonicalJson(part.data ?? null) === canonicalJson(consumedData)
+          ? "original-review-proof-already-consumed" : "original-review-consumption-unreadable");
+      }
+    }
+
+    const progress = isRecord(row.progressPayload) ? row.progressPayload : {};
+    const metadata = isRecord(row.a2aMetadata) ? row.a2aMetadata : {};
+    if (row.status !== "input-required" || row.archivedAt || !hasExecutionUncertainty(progress)
+      || Object.hasOwn(progress, "closedOriginalRecovery") || Object.hasOwn(progress, "reassessmentQuarantine")
+      || Object.hasOwn(metadata, "reassessmentExecution")) return refusal("original-review-status-ineligible");
+    if (row.updatedAt.toISOString() !== target.expectedUpdatedAt) return refusal("original-review-checkpoint-stale");
+    if (metadata.trigger !== "external-mcp" || metadata.requestDigest !== requestDigest
+      || !remoteTaskRequestMatches(metadata, parsed)) return refusal("original-review-request-changed");
+    if (!reconcileReviewReplayScope(metadata, row.authorityScope, parsed)) return refusal("original-review-scope-changed");
+
+    const binding = parseInitiativeReviewBinding(metadata.initiativeReviewBinding);
+    if (!binding?.workroomRef || binding.presentReassessment || digest(binding.artifactRef) !== sourceDigest
+      || canonicalJson(binding) !== canonicalJson(metadata.initiativeReviewBinding)
+      || canonicalJson(binding) !== canonicalJson(parsed.initiativeReviewBinding ?? null)) return refusal("original-review-source-changed");
+
+    const receipt = await readLockedOriginalReviewReceipt(tx, { taskRunId, requestDigest, userId: row.userId, agentId: row.currentAgentId, binding });
+    if (receipt.kind === "existing-receipt") return receipt;
+    if (receipt.kind === "unreadable") return refusal("original-review-receipt-unreadable");
+    if (await tx.toolExecution.findFirst({ where: { taskRunId, toolName: binding.writerToolName, success: true }, select: { id: true } })) {
+      return refusal("original-review-writer-effect-unreconciled");
+    }
+
+    try { validateReassessmentRuntimeCompatibility(compatibility); }
+    catch { return refusal("original-review-deployment-fence-closed"); }
+    if (!closure.ok) return refusal(closure.reason);
+    if (closure.proof.requestDigest !== requestDigest || closure.proof.sourceDigest !== sourceDigest) {
+      return refusal("original-review-proof-binding-mismatch");
+    }
+    const dispatch = isRecord(progress.dispatch) ? progress.dispatch : {};
+    if (dispatch.state !== "claimed" || dispatch.attempt !== closure.proof.prior.dispatchAttempt
+      || !sameTaskExecutionFence(closure.proof.executionFence, captureTaskExecutionFence(progress, requestDigest))) {
+      return refusal("original-review-proof-stale");
+    }
+    if (!consumption || !consumptionArtifactId || !consumedData) return refusal("original-review-proof-incomplete");
+
+    const now = new Date();
+    const limits: Record<string, string> = {};
+    for (const key of ["deadlineAt", "expiresAt"] as const) {
+      for (const checkpoint of [metadata, progress]) {
+        const value = checkpoint[key];
+        if (value == null) continue;
+        if (typeof value !== "string" || !(Date.parse(value) > now.getTime())) return refusal("original-review-budget-expired");
+        if (checkpoint === progress) limits[key] = value;
+      }
+    }
+    const reservedProgress = capturedJsonValue({ ...limits, requiresApproval: false, resumeReservedAt: now.toISOString(),
+      closedOriginalRecovery: { ...proof, consumptionArtifactId, prior: closure.proof.prior, priorProgress: progress },
+    });
+    const executionFence = captureTaskExecutionFence(reservedProgress, requestDigest);
+    if (!executionFence) return refusal("original-review-reservation-invalid");
+    await appendCapturedTaskArtifact(tx, { ...consumption, taskRunRecordId: row.id, agentId: row.currentAgentId,
+      data: consumedData, metadata: { schemaVersion: 1, manifestDigest: proof.proofDigest } });
+    if (!await reserveTaskRunGenerationWorking({ taskRunId, expectedStatus: row.status,
+      updatedAt: new Date(target.expectedUpdatedAt), progressPayload: reservedProgress }, tx)) {
+      // Refusal must roll back the ledger append, not commit an orphan use.
+      throw new ClosedOriginalCheckpointLost();
+    }
+    return { kind: "admitted", taskRunId, executionFence: Object.freeze(executionFence) } as const;
+  }, { isolationLevel: "ReadCommitted" }).catch(error => {
+    if (error instanceof ClosedOriginalCheckpointLost) return refusal("original-review-checkpoint-stale");
+    throw error;
+  });
+}
+
+class ClosedOriginalCheckpointLost extends Error {}

@@ -61,6 +61,7 @@ const parsed = parseRemoteTaskSubmitParams({ agentId, routeContext: "/build", ti
       branchName: "fix/fixture", headSha: artifactRef.commitSha } } });
 if (typeof parsed === "string" || !parsed.initiativeReviewBinding) throw new Error("Invalid review fixture");
 const binding = parsed.initiativeReviewBinding;
+const authorityScope = parsed.authorityScope ?? [];
 const requestDigest = remoteTaskRequestDigest(parsed);
 const terminalToolPolicy = createInitiativeReviewTerminalToolPolicy(writerToolName, ["read_source_at_version", writerToolName], artifactRef)!;
 const claimAt = "2026-10-18T00:59:00.000Z", laterClaimAt = "2026-10-18T01:00:00.000Z";
@@ -140,7 +141,7 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
       actorRef: agentId, policyVersion: authoritySnapshot.policyVersion, actionKey: writerToolName,
       decision: "allow", rationale: { taskRunId } } });
     await fixture.db.taskRun.create({ data: { taskRunId, userId, currentAgentId: agentId, status: "input-required",
-      threadId, contextId: "fixture-context", title: "Synthetic held review", objective: "Assess source",
+      threadId, contextId: "fixture-context", title: "Synthetic held review", objective: "Assess source", authorityScope,
       a2aMetadata: json({ trigger: "external-mcp", requestDigestVersion: 2, requestDigest, initiativeReviewBinding: binding }),
       progressPayload: json(originalProgress) } });
   });
@@ -228,6 +229,10 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
     expect(await fixture.db.taskRun.count()).toBe(1);
     const winner = await original();
     expect(winner).toMatchObject({ status: "working", a2aMetadata: row.a2aMetadata });
+    const admitted = outcomes.find(result => result?.kind === "admitted");
+    expect(admitted?.executionFence).toEqual(captureTaskExecutionFence(winner.progressPayload, requestDigest));
+    await expect(attempt(row, proof, { owner: { userId: "fixture-other-owner", agentId } }))
+      .resolves.toEqual({ kind: "refused", reason: "original-review-owner-changed" });
     await expect(attempt(row, proof)).resolves.toEqual({ kind: "refused", reason: "original-review-proof-already-consumed" });
     expect(await original()).toEqual(winner);
     expect(await consumption()).toEqual(ledger);
@@ -408,13 +413,21 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
     await expectNoAdmission(attempt(changed, proof), changed, { kind: "refused", reason });
   });
 
+  it("refuses a changed stored scope even when the immutable digest did not move", async () => {
+    const row = await original(), proof = await seedClosure(row);
+    const changed = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+      authorityScope: authorityScope.filter(scope => scope !== `tool:${writerToolName}`),
+    } });
+    await expectNoAdmission(attempt(changed, proof), changed, { kind: "refused", reason: "original-review-scope-changed" });
+  });
+
   it("refuses a stale expectedUpdatedAt even when proof and execution generation are unchanged", async () => {
     const row = await original(), proof = await seedClosure(row);
     const changed = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
       updatedAt: new Date(row.updatedAt.getTime() + 1_000),
     } });
     expect(captureTaskExecutionFence(changed.progressPayload, requestDigest)).toEqual(originalFence);
-    await expectNoAdmission(attempt(changed, proof, { checkpoint: row.updatedAt.toISOString() }), changed,
+    await expectNoAdmission(attempt(row, proof, { checkpoint: row.updatedAt.toISOString() }), changed,
       { kind: "refused", reason: "original-review-checkpoint-stale" });
   });
 

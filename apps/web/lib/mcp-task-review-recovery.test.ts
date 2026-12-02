@@ -9,6 +9,7 @@ import { loadExplicitReviewRecovery } from "./mcp-task-review-recovery";
 import { deterministicExternalTaskRunId, remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { captureTaskExecutionFence } from "./shared/task-execution-fence";
+import { REASSESSMENT_OWNER_VERSIONS, validateReassessmentRuntimeCompatibility } from "./shared/reassessment-owner-versions";
 
 const scope = ["file_read", "backlog-item:BI-TEST", "tool:read_source_at_version", "tool:record_initiative_architecture_review"];
 const raw = { agentId: "AGT-WS-EA", routeContext: "/build", title: "Review", objective: "Review", prompt: "Review",
@@ -135,7 +136,12 @@ it("keeps served original recovery closed even with purported closure and compat
   } });
   const recoveryRequest = { ...params, reviewRecovery: { ...params.reviewRecovery,
     proofArtifactId: "ta-native-review-fixture", proofDigest: "a".repeat(64) },
-    compatibility: { owners: { approval: 2, transport: 2, worker: 2, writer: 2 } },
+    compatibility: validateReassessmentRuntimeCompatibility({
+      schemaVersion: 1, sourceSha: "a".repeat(40), sourceContentHash: "b".repeat(64),
+      contractSha256: "c".repeat(64), configDigest: `sha256:${"d".repeat(64)}`,
+      owners: Object.fromEntries(Object.entries(REASSESSMENT_OWNER_VERSIONS).map(([owner, version]) =>
+        [owner, { version, sourceSha256: "e".repeat(64) }])),
+    }),
   };
   expect(await loadExplicitReviewRecovery({ token, parsed: recoveryRequest,
     userContext: { platformRole: "developer", isSuperuser: false } })).toMatchObject({
