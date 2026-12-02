@@ -17,6 +17,15 @@ describe("admitted task execution identity", () => {
   });
   const requestDigest = "9".repeat(64);
   const executionFence = captureTaskExecutionFence({}, requestDigest);
+  it("distinguishes exact, earlier, and malformed versions of a resumed generation", () => {
+    const earlier = { resumeReservedAt: "r1", dispatch: { claimedAt: "d1" } };
+    const current = { resumeReservedAt: "r2", dispatch: { claimedAt: "d2" } };
+    const currentFence = captureTaskExecutionFence(current, requestDigest);
+    expect(sameTaskExecutionFence(currentFence, captureTaskExecutionFence(current, requestDigest))).toBe(true);
+    expect(sameTaskExecutionFence(currentFence, captureTaskExecutionFence(earlier, requestDigest))).toBe(false);
+    expect(sameTaskExecutionFence(currentFence, { ...currentFence, dispatchClaim: 2 })).toBe(false);
+    expect(taskExecutionEligible({ status: "canceled", progressPayload: current, requestDigest, executionFence: currentFence })).toBe(false);
+  });
   it("allows a current executor and only an exact parked approval to resume", () => {
     expect(taskExecutionEligible({ status: "working", progressPayload: {}, requestDigest, executionFence })).toBe(true);
     expect(taskExecutionEligible({ status: "input-required", progressPayload: {}, requestDigest, executionFence })).toBe(false);

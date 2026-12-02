@@ -11,6 +11,7 @@ export type TaskExecutionFence = {
   authorityDigest: string | null;
   requestDigest: string | null;
 };
+type TaskExecutionGeneration = Pick<TaskExecutionFence, "reservation" | "dispatchClaim">;
 
 const optionalString = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value.trim() : null;
@@ -21,6 +22,24 @@ export function reservationIdentity(progress: unknown): string | null {
 
 export function dispatchIdentity(progress: unknown): string | null {
   return isRecord(progress) && isRecord(progress.dispatch) ? optionalString(progress.dispatch.claimedAt) : null;
+}
+
+function readTaskExecutionGeneration(progress: unknown): TaskExecutionGeneration {
+  return { reservation: reservationIdentity(progress), dispatchClaim: dispatchIdentity(progress) };
+}
+
+function sameTaskExecutionGeneration(left: TaskExecutionGeneration, right: TaskExecutionGeneration): boolean {
+  return left.reservation === right.reservation && left.dispatchClaim === right.dispatchClaim;
+}
+
+/** Legacy settlement matches the recorded pair, not the stricter bound-review fence. */
+export function matchesTaskExecutionGeneration(progress: unknown, expected: TaskExecutionGeneration): boolean {
+  return sameTaskExecutionGeneration(readTaskExecutionGeneration(progress), expected);
+}
+
+/** An initial generation may parse successfully without recording a dispatch. */
+export function hasTaskExecutionDispatchClaim(fence: TaskExecutionFence | null): fence is TaskExecutionFence & { dispatchClaim: string } {
+  return Boolean(fence?.dispatchClaim);
 }
 
 const nullableIdentity = (value: unknown): value is string | null =>
@@ -46,13 +65,13 @@ export function captureTaskExecutionFence(progress: unknown, requestDigest: unkn
   if (isRecord(row.dispatch) && row.dispatch.claimedAt != null && !nullableIdentity(row.dispatch.claimedAt)) return null;
   const authority = row.reviewExecutionAuthority;
   if (authority != null && (!isRecord(authority) || authority.schemaVersion !== 1)) return null;
-  return { schemaVersion: 1, reservation: reservationIdentity(row), dispatchClaim: dispatchIdentity(row),
+  return { schemaVersion: 1, ...readTaskExecutionGeneration(row),
     authorityDigest: authority == null ? null : createHash("sha256").update(canonicalJson(authority)).digest("hex"), requestDigest };
 }
 
 export function sameTaskExecutionFence(left: unknown, right: unknown): boolean {
   const a = parseTaskExecutionFence(left), b = parseTaskExecutionFence(right);
-  return Boolean(a && b && a.reservation === b.reservation && a.dispatchClaim === b.dispatchClaim && a.authorityDigest === b.authorityDigest && a.requestDigest === b.requestDigest);
+  return Boolean(a && b && sameTaskExecutionGeneration(a, b) && a.authorityDigest === b.authorityDigest && a.requestDigest === b.requestDigest);
 }
 
 /** submitRemoteCoworkerTask persists null for ordinary nonreview tasks. Only
