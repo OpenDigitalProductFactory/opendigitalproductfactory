@@ -289,10 +289,11 @@ export default async function DecisionReviewPage({
     recommendedOptionId: row.recommendedOptionId ?? null,
     occurrenceCount: members.length,
     // The operator must see what one answer will close (design §"show the
-    // operator what is being collapsed"), not just a count.
-    variantQuestions: members
+    // operator what is being collapsed"), not just a count. These ids are
+    // submitted with the answer, and only they can close (BI-713DF34D).
+    alsoCloses: members
       .filter((m) => m.interactionId !== row.interactionId)
-      .map((m) => m.question),
+      .map((m) => ({ interactionId: m.interactionId, question: m.question })),
   }));
 
   const findings = buildReviewFindings({

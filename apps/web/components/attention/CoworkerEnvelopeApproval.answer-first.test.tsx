@@ -186,8 +186,8 @@ describe("AC-5: the approval brief contract", () => {
     expect(before).toContain(`“${answer}”`);
     expect(before).not.toContain("Review this coworker request?");
     expect(before).not.toContain("Keep this on hold until its effect is clear.");
-    // A ruling closes every open review asking the same thing, not just this one.
-    expect(before).toContain("This review and any open reviews asking the same thing.");
+    // A coworker's proposal shows the owner one review, so it closes that one only (BI-713DF34D).
+    expect(before).toContain("This review only.");
     expect(before).not.toContain("This decision only.");
     expect(before).toContain("Only by a new decision.");
   });
@@ -216,7 +216,7 @@ describe("AC-5: the approval brief contract", () => {
     expect(before).toContain("“Go ahead with the one-time repair.”");
     expect(before).toContain(OWNER_RULING!.approvalPresentation!.what);
     expect(before).toContain(OWNER_RULING!.approvalPresentation!.declineDoes);
-    expect(before).toContain("This review and any open reviews asking the same thing.");
+    expect(before).toContain("This review only.");
     expect(before).toContain("Only by a new decision.");
     // The brief cannot narrow the scope or replace the effect before the control.
     for (const text of [brief.ask, brief.ifApproved, brief.ifDeclined, brief.limit]) expect(before).not.toContain(text);

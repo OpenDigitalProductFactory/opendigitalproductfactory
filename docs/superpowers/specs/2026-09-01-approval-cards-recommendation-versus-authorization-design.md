@@ -529,9 +529,10 @@ over `platform-copy-only` and `required-plain-question`):
      is the proposition, in full and never cut. Its scope comes from the
      review the call actually targets: the registry's
      `resolveApprovalPresentation` reads the decision when the card is built.
-     A business review closes every open review asking the same thing, and is
-     published as standing business policy when `makeStanding` is set. A Build
-     Studio review closes that review only. An unknown target shows no
+     A coworker's proposal shows the owner one review, so it closes that
+     review only (see 5). A business review is also published as standing
+     business policy when `makeStanding` is set; a Build Studio review never
+     is. An unknown target shows no
      presentation rather than the static terms. `materialParams` (the chosen
      option) are shown as exact terms.
    - On a decision page the proposition is the recorded question's own first
@@ -583,9 +584,22 @@ over `platform-copy-only` and `required-plain-question`):
    SQL `NOT (col = x)` is not true for a NULL column and would refuse legacy
    rows the page still offers. An unanswered `humanOutcome` is SQL NULL or
    JSON null (`AnyNull`), and an `outcomePayload` read as null is compared as
-   JSON null (the column is NOT NULL). The questions one answer can close come
-   from the same queue predicate, any route, within the answered row's
-   profile.
+   JSON null (the column is NOT NULL).
+
+   An answer closes only what its owner was shown. Review & adjust shows its
+   newest 20 open rows, clustered (BI-932C2A81), and each card lists the other
+   questions one answer closes. The card submits exactly those interaction
+   ids (`alsoCloses`). The decision page and a coworker's proposal show one
+   question and submit none, and their scope line says "This question only."
+   On the server a submitted row closes only if it is still open under the
+   rule above, is in the selected row's profile, and is still in the selected
+   row's cluster. That is re-derived with the page's clustering function, the
+   selected row leading as the representative it was on the page, with the
+   same exact-lexical fallback when embeddings are unavailable. A row that was
+   not submitted is never closed, however closely it matches, and no
+   `take` limit applies to the write. The receipt states how many submitted
+   questions did not close (already answered or withdrawn, no longer open
+   here, or no longer asking the same thing).
 6. **An explicit choice.** No option is preselected, the recommendation
    included. When options are offered, one must be chosen before the record
    button enables, and the button names it ("Record: Do not allow it").
@@ -614,20 +628,20 @@ rule that neither stage is called approval).
 | Surface | Words before control | Controls before | Clicks to approved words | Screens |
 | --- | --- | --- | --- | --- |
 | Inbox card, deep link (before → after) | 83 → 80 | 0 → 0 | 1 → 0 | 2 → 1 |
-| Decision page, plain opening question with brief | 211 → 84 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
-| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 150 | 7 | n/a | 1 |
-| Same, ready to submit: option chosen | n/a → 150 | | n/a | 1 |
-| Same, ready to submit: option chosen and standing checked | n/a → 154 | | n/a | 1 |
-| Decision page, question with no plain first sentence | 211 → 185 (the recorded question in full) | 3 | n/a | 2 → 1 |
+| Decision page, plain opening question with brief | 211 → 77 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
+| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 143 | 7 | n/a | 1 |
+| Same, ready to submit: option chosen | n/a → 143 | | n/a | 1 |
+| Same, ready to submit: option chosen and standing checked | n/a → 147 | | n/a | 1 |
+| Decision page, question with no plain first sentence | 211 → 178 (the recorded question in full) | 3 | n/a | 2 → 1 |
 
 The decision page counts rose after independent review, because the platform
 now states the proposition, effect, scope and undo at the control. At 390px
 with the app stylesheet (page content only, without the app shell), no fixture
 scrolls sideways. In the every-input-bound case the record button ends at
-801px of an 844px viewport on arrival, and at 821px when ready to submit,
-with or without the standing box checked (its label then names the chosen
-option on two lines). With the recorded question in full it starts at 845px,
-below the first viewport. The standing terms stay explicit at the control:
+781px of an 844px viewport on arrival, at 801px with an option chosen (its
+label then names the option on two lines), and at 821px with the standing box
+also checked. With the recorded question in full it starts at 825px, inside
+the viewport, and ends at 859px, just below it. The standing terms stay explicit at the control:
 the checkbox says the answer becomes the standing answer for equivalent
 future questions, published as business policy, and the scope line adds
 "Also equivalent future questions." when it is checked.
@@ -635,11 +649,11 @@ future questions, published as business policy, and the scope line adds
 Inside the app shell (real ShellLayout, Header, AppRail and breadcrumb around
 the same page content, owner navigation, coworker panel not docked), the
 every-input-bound case fits a desktop screen: at 1440×900 the record button
-ends at 638px on arrival and with an option chosen, and at 658px with the
-standing box checked. The test render drops the shell's `clamp()` page
-padding, so add up to 24px (at most 682px). On a phone it does not fit yet:
-at 390×844 the header ends at 61px and the stacked navigation rail at 214px,
-so the record button ends at about 1127px, below the first screen. Acceptance
+ends at 638px on arrival and in both ready states. The test render drops the
+shell's `clamp()` page padding, so add up to 24px (at most 662px). On a phone
+it does not fit yet: at 390×844 the header ends at 61px and the stacked
+navigation rail at 214px, so the record button ends at about 1127px, below
+the first screen. Acceptance
 for this change is the route content at 390px and the full shell at desktop;
 the phone shell is BI-12EC3794 (compact the stacked rail or keep Record in
 view). Human comprehension time is unmeasured until an operator

@@ -32,9 +32,10 @@ export type OpenOrgDecision = {
   recommendedOptionId?: string | null;
   /** Number of unresolved audit occurrences represented by this one work item. */
   occurrenceCount: number;
-  /** The other phrasings this one answer will close (BI-932C2A81). Shown so the
-   *  operator rules on what actually resolves, not on a bare count. */
-  variantQuestions?: string[];
+  /** The other open questions this one answer will close (BI-932C2A81), as
+   *  shown to the operator. Their ids are submitted with the answer, and only
+   *  these can close (BI-713DF34D). */
+  alsoCloses?: { interactionId: string; question: string }[];
 };
 
 /**
@@ -57,6 +58,7 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
   const [done, setDone] = useState<null | {
     standing: boolean;
     resolvedCount: number;
+    notClosedCount: number;
     warning?: string;
   }>(null);
   const [pending, startTransition] = useTransition();
@@ -79,6 +81,7 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
         answer,
         makeStanding,
         chosenOptionId: chosen?.id,
+        alsoCloses: (decision.alsoCloses ?? []).map((other) => other.interactionId),
       });
       if (!result.ok) {
         setError(result.error);
@@ -87,6 +90,7 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
       setDone({
         standing: result.standingPromoted === true,
         resolvedCount: result.resolvedCount,
+        notClosedCount: result.notClosedCount ?? 0,
         warning: result.warning,
       });
       router.refresh();
@@ -101,6 +105,11 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
             {done.resolvedCount === 1 ? COPY.recordedOne : COPY.recordedMany.replace("{count}", String(done.resolvedCount))}
             {done.standing ? ` ${COPY.recordedStanding}` : ""}
           </p>
+          {done.notClosedCount > 0 && (
+            <p className="mt-1 text-xs text-[var(--dpf-muted)]">
+              {done.notClosedCount === 1 ? COPY.notClosedOne : COPY.notClosedMany.replace("{count}", String(done.notClosedCount))}
+            </p>
+          )}
           {done.warning && <p className="mt-1 text-xs text-[var(--dpf-warning)]">{done.warning}</p>}
         </div>
       </Shell>
@@ -129,15 +138,15 @@ export function CaptureCard({ decision, inline = false, terms = [] }: {
           <p className="mt-1 text-xs text-[var(--dpf-muted)] whitespace-pre-wrap">{decision.fullQuestion}</p>
         </details>
       )}
-      {decision.variantQuestions && decision.variantQuestions.length > 0 && (
+      {decision.alsoCloses && decision.alsoCloses.length > 0 && (
         <details className="mb-2">
           <summary className="cursor-pointer text-xs text-[var(--dpf-muted)]">
-            {(decision.variantQuestions.length === 1 ? COPY.alsoClosesOne : COPY.alsoClosesMany)
-              .replace("{count}", String(decision.variantQuestions.length))}
+            {(decision.alsoCloses.length === 1 ? COPY.alsoClosesOne : COPY.alsoClosesMany)
+              .replace("{count}", String(decision.alsoCloses.length))}
           </summary>
           <ul className="mt-1 ml-4 list-disc text-xs text-[var(--dpf-muted)]">
-            {decision.variantQuestions.map((q) => (
-              <li key={q}>{q}</li>
+            {decision.alsoCloses.map((other) => (
+              <li key={other.interactionId}>{other.question}</li>
             ))}
           </ul>
         </details>

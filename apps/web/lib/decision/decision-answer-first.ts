@@ -27,7 +27,7 @@ export const DECISION_ANSWER_COPY = {
   answered: "Recorded as your business's call, attributed to you.",
   unanswered: "Nothing changes; work waiting on it stays on hold.",
   undo: "Only by a new decision.",
-  scope: "This question and any open questions asking the same thing.",
+  scope: "This question only.",
   standingScope: "Also equivalent future questions.",
   // The headline and where the rest is.
   recordedAsk: "Your coworker needs your answer on this question, as recorded:",
@@ -47,6 +47,8 @@ export const DECISION_ANSWER_COPY = {
   recordedOne: "Answer recorded for this item.",
   recordedMany: "Answer recorded for {count} matching items.",
   recordedStanding: "It is now your standing answer for cases like this.",
+  notClosedOne: "1 other question shown here was not closed: it was already answered or withdrawn, or no longer asks the same thing.",
+  notClosedMany: "{count} other questions shown here were not closed: they were already answered or withdrawn, or no longer ask the same thing.",
   risk: "risk:",
   matchingAsks: "{count} matching asks",
   alsoClosesOne: "Answering this also closes {count} other wording",

@@ -57,6 +57,14 @@ function row(overrides: Record<string, unknown> = {}) {
 }
 
 /** A cluster candidate carrying every field the owner queue's rule reads. */
+/** The rows the page showed: findMany returns those whose interactionId was submitted, as the database would. */
+function display(rows: Array<{ interactionId: string }>) {
+  mockPrisma.decisionInteraction.findMany.mockImplementation(async (args: { where?: { AND?: Array<Record<string, unknown>> } }) => {
+    const wanted = (args.where?.AND?.find((clause) => "interactionId" in clause) as { interactionId?: { in?: string[] } } | undefined)?.interactionId?.in;
+    return wanted ? rows.filter((candidate) => wanted.includes(candidate.interactionId)) : rows;
+  });
+}
+
 /** The row ids the conditional writes targeted, in order (primary first). */
 function writtenIds(): string[] {
   return mockPrisma.decisionInteraction.updateMany.mock.calls.map(([args]) =>
@@ -81,7 +89,7 @@ beforeEach(() => {
   mockPrisma.decisionInteraction.update.mockResolvedValue({});
   // Each conditional write reports what it changed; by default it finds its row.
   mockPrisma.decisionInteraction.updateMany.mockResolvedValue({ count: 1 });
-  mockPrisma.decisionInteraction.findMany.mockResolvedValue([sibling("row-1", "Refund this customer?")]);
+  display([sibling("row-1", "Refund this customer?")]);
 });
 
 describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
@@ -120,7 +128,7 @@ describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
       profileId: "org-profile",
       question: "Sign this contract?",
     }));
-    mockPrisma.decisionInteraction.findMany.mockResolvedValue([
+    display([
       sibling("row-1", "Sign this contract?"),
       sibling("row-2", "  SIGN this contract?  "),
       sibling("row-3", "Renew this contract?"),
@@ -130,9 +138,10 @@ describe("captureOrgDecisionOutcome — chosenOptionId (BI-6DCF772F)", () => {
       interactionId: "DI-ORG-1",
       answer: "Do not sign until the risk review is complete.",
       makeStanding: false,
+      alsoCloses: ["DI-row-2", "DI-row-3"],
     });
 
-    expect(res).toMatchObject({ ok: true, status: "captured", resolvedCount: 2 });
+    expect(res).toMatchObject({ ok: true, status: "captured", resolvedCount: 2, notClosedCount: 1 });
     expect(writtenIds()).toEqual(["row-1", "row-2"]);
     expect(mockPrisma.decisionInteraction.updateMany.mock.calls[1]![0]).toMatchObject({
       data: { humanOutcome: expect.objectContaining({ type: "clustered-owner-answer", sourceInteractionId: "DI-ORG-1" }) },
@@ -217,15 +226,15 @@ describe("captureOrgDecisionOutcome — a withdrawn sibling is never closed (BI-
     ["another profile's", { profileId: "platform-profile" }],
   ])("leaves a %s matching question open", async (_label, overrides) => {
     mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
-    mockPrisma.decisionInteraction.findMany.mockResolvedValue([
+    display([
       sibling("row-1", "Sign this contract?"),
       sibling("row-2", "Sign this contract?"),
       sibling("row-4", "Sign this contract?", overrides),
     ]);
 
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2", "DI-row-4"] });
 
-    expect(res).toMatchObject({ ok: true, resolvedCount: 2 });
+    expect(res).toMatchObject({ ok: true, resolvedCount: 2, notClosedCount: 1 });
     expect(writtenIds()).toEqual(["row-1", "row-2"]);
   });
 });
@@ -262,7 +271,7 @@ describe("captureOrgDecisionOutcome — conditional writes and counted receipts"
   it("does not count a sibling withdrawn between the read and the write", async () => {
     mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
     const siblingPayload = { topContributors: [] };
-    mockPrisma.decisionInteraction.findMany.mockResolvedValue([
+    display([
       sibling("row-1", "Sign this contract?"),
       sibling("row-2", "Sign this contract?", { outcomePayload: siblingPayload }),
       sibling("row-3", "Sign this contract?"),
@@ -271,22 +280,46 @@ describe("captureOrgDecisionOutcome — conditional writes and counted receipts"
     mockPrisma.decisionInteraction.updateMany.mockImplementation(async (args: { where: { AND: Array<Record<string, unknown>> } }) =>
       ({ count: args.where.AND.some((clause) => (clause as { id?: string }).id === "row-2") ? 0 : 1 }));
 
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2", "DI-row-3"] });
 
-    expect(res).toMatchObject({ ok: true, resolvedCount: 2 });
+    expect(res).toMatchObject({ ok: true, resolvedCount: 2, notClosedCount: 1 });
     expect(writtenIds()).toEqual(["row-1", "row-2", "row-3"]);
     expect(where(1).where.AND).toContainEqual({ outcomePayload: { equals: siblingPayload } });
   });
 
   it("counts nothing for siblings whose writes change no rows", async () => {
     mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
-    mockPrisma.decisionInteraction.findMany.mockResolvedValue([
+    display([
       sibling("row-1", "Sign this contract?"), sibling("row-2", "Sign this contract?"),
     ]);
     mockPrisma.decisionInteraction.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
-    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
-    expect(res).toMatchObject({ ok: true, resolvedCount: 1 });
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: ["DI-row-2"] });
+    expect(res).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 1 });
   });
 });
+
+// BI-713DF34D fifth review: closure is bound to what the owner was shown.
+describe("captureOrgDecisionOutcome — closes only what the page showed", () => {
+  it("closes no matching question that was not submitted", async () => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
+    display([sibling("row-1", "Sign this contract?"), sibling("row-2", "Sign this contract?")]);
+    const res = await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false });
+    expect(res).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 0 });
+    expect(writtenIds()).toEqual(["row-1"]);
+    expect(mockPrisma.decisionInteraction.findMany).not.toHaveBeenCalled();
+  });
+
+  it("looks up only the submitted ids, within the owner queue and the selected row's profile", async () => {
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(row({ question: "Sign this contract?" }));
+    display([sibling("row-2", "Sign this contract?")]);
+    await captureOrgDecisionOutcome({ interactionId: "DI-ORG-1", answer: "Do not sign until the risk review is complete.", makeStanding: false, alsoCloses: [" DI-row-2 ", "DI-row-2", "DI-ORG-1"] });
+    const where = JSON.stringify(mockPrisma.decisionInteraction.findMany.mock.calls[0]![0]);
+    expect(where).toContain('"interactionId":{"in":["DI-row-2"]}');
+    expect(where).toContain('"profileId":"org-profile"');
+    expect(where).toContain("taskRunId");
+    expect(where).not.toContain('"take"');
+  });
+});
+

@@ -115,10 +115,13 @@ describe("record_owner_ruling terms follow the actual review", () => {
   const USABLE_BRIEF = { ask: "Record your answer on the hold question?", ifApproved: "Your answer is saved.",
     ifDeclined: "Nothing is recorded.", limit: "This review only." };
 
-  it("describes a business review with its real cluster and standing scope", async () => {
+  // BI-713DF34D fifth review: a coworker's proposal shows the owner one
+  // review, so it closes that review only; matching reviews stay open.
+  it("describes a business review as that review only, with its standing scope", async () => {
     findUnique.mockResolvedValue({ buildId: null, outcomeType: "escalate", escalationRoute: "human" });
     const presentation = await tool.resolveApprovalPresentation!({ interactionId: "DI-ORG", answer: RULING });
-    expect(presentation?.limit).toMatch(/any open reviews asking the same thing/);
+    expect(presentation?.limit).toBe("This review only.");
+    expect(JSON.stringify(presentation)).not.toMatch(/same thing/);
     expect(presentation?.limitWhen?.[0]).toMatchObject({ param: "makeStanding", equals: true });
   });
 

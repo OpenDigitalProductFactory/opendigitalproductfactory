@@ -111,4 +111,23 @@ describe("OrgDecisionCaptureList", () => {
     expect(receipt.textContent).toMatch(/Answer recorded/);
     await waitFor(() => expect(document.activeElement).toBe(receipt));
   });
+
+  // BI-713DF34D: the card sends exactly the questions it showed as closed by
+  // this answer, and the receipt says plainly when some of them did not close.
+  it("submits the ids of the questions it showed and reports any that did not close", async () => {
+    captureOrgDecisionOutcome.mockResolvedValue({ ok: true, resolvedCount: 2, notClosedCount: 1 });
+    render(<OrgDecisionCaptureList decisions={[{
+      interactionId: "DI-1", question: "Refund this customer?", riskTier: "medium", outcomeType: "escalate",
+      createdAt: "2026-08-08T12:00:00.000Z", occurrenceCount: 3,
+      alsoCloses: [{ interactionId: "DI-2", question: "Refund the customer?" }, { interactionId: "DI-3", question: "Should we refund them?" }],
+    }]} />);
+    expect(screen.getByText(/also closes 2 other wordings/)).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("What should the business do?"), { target: { value: "Refund it in full." } });
+    fireEvent.click(screen.getByRole("button", { name: "Record answer" }));
+    await waitFor(() => expect(captureOrgDecisionOutcome).toHaveBeenCalledWith(expect.objectContaining({ interactionId: "DI-1", alsoCloses: ["DI-2", "DI-3"] })));
+    const receipt = await screen.findByRole("status");
+    expect(receipt.textContent).toMatch(/Answer recorded for 2 matching items/);
+    expect(receipt.textContent).toMatch(/1 other question shown here was not closed/);
+  });
 });
+

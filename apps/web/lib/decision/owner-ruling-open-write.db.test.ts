@@ -22,10 +22,9 @@ vi.mock("@dpf/db/wiki-store", () => ({ upsertWikiPage: vi.fn(), appendRevision: 
 vi.mock("@/lib/decision-perspective/stance-promotion", () => ({ promoteStanceMaterial: vi.fn() }));
 vi.mock("@/lib/wiki/embeddings", () => ({ storeWikiPage: vi.fn() }));
 vi.mock("@/lib/wiki/page-links", () => ({ syncWikiPageLinks: vi.fn() }));
-// Clustering is not under test: every open candidate is one cluster.
-vi.mock("@/lib/decision/review-clustering", () => ({
-  clusterDecisionReviewRowsSemantic: async (rows: Array<{ id: string }>) => ({ clusters: [{ members: rows }] }),
-}));
+// No embedding provider in this test: clustering takes its exact-lexical
+// fallback, the same function the review page runs.
+vi.mock("@/lib/inference/embedding", () => ({ generateEmbedding: async () => null }));
 
 import {
   OWNER_RULING_OPEN_SELECT,
@@ -35,6 +34,8 @@ import {
   ownerRulingQueueWhere,
 } from "@/lib/decision-perspective/owner-ruling-queue";
 import { captureOrgDecisionOutcomeAs } from "./owner-ruling-capture";
+import { clusterDecisionReviewRowsSemantic } from "./review-clustering";
+import { openForOwnerRuling } from "@/lib/decision-perspective/owner-ruling-queue";
 
 const leased = process.env.DPF_NONPROD_LEASE_ID && process.env.DATABASE_URL
   && /^\/dpf_local_ci_\d+$/.test(new URL(process.env.DATABASE_URL).pathname) ? process.env.DATABASE_URL : undefined;
@@ -128,8 +129,9 @@ describe.skipIf(!url)("owner-ruling rule on PostgreSQL (BI-713DF34D)", () => {
   it("records an owner's answer to a legacy row with NULL gateKey and routeContext and its open sibling", async () => {
     const { id } = await seed("LEGACY", { gateKey: null, routeContext: null });
     const sibling = await seed("SIBLING", { gateKey: null, routeContext: "/ops/demand", outcomePayload: Prisma.JsonNull });
-    const result = await captureOrgDecisionOutcomeAs("owner-fixture", { interactionId: "DI-LEGACY", answer: "Refund it in full.", makeStanding: false });
-    expect(result).toMatchObject({ ok: true, status: "captured", resolvedCount: 2 });
+    // The review page displayed the /ops/demand sibling as "also closes".
+    const result = await captureOrgDecisionOutcomeAs("owner-fixture", { interactionId: "DI-LEGACY", answer: "Refund it in full.", makeStanding: false, alsoCloses: ["DI-SIBLING"] });
+    expect(result).toMatchObject({ ok: true, status: "captured", resolvedCount: 2, notClosedCount: 0 });
     expect((await db.decisionInteraction.findUniqueOrThrow({ where: { id } })).humanOutcome).toMatchObject({ type: "escalation", answer: "Refund it in full." });
     expect((await db.decisionInteraction.findUniqueOrThrow({ where: { id: sibling.id } })).humanOutcome).toMatchObject({ type: "clustered-owner-answer" });
     expect(await db.escalationCapture.count({ where: { interactionId: id } })).toBe(1);
@@ -137,9 +139,9 @@ describe.skipIf(!url)("owner-ruling rule on PostgreSQL (BI-713DF34D)", () => {
 
   it("refuses, and records nothing, when the row was withdrawn after it was read", async () => {
     await seed("RACE", { gateKey: null });
-    const original = db.decisionInteraction.findMany.bind(db.decisionInteraction);
-    // Withdraw the row once the capture has read it and formed its cluster.
-    const spy = vi.spyOn(db.decisionInteraction, "findMany").mockImplementation((async (args: never) => {
+    const original = db.organization.findFirst.bind(db.organization);
+    // Withdraw the row after the capture checked it was open, before it writes.
+    const spy = vi.spyOn(db.organization, "findFirst").mockImplementation((async (args: never) => {
       const rows = await original(args);
       await pool.query(`UPDATE "DecisionInteraction" SET "outcomePayload" = '{"retraction":{"retractedAt":"2026-12-01T00:00:00.000Z"}}' WHERE "interactionId" = 'DI-RACE'`);
       return rows;
@@ -149,5 +151,55 @@ describe.skipIf(!url)("owner-ruling rule on PostgreSQL (BI-713DF34D)", () => {
     expect(result).toMatchObject({ ok: false });
     if (!result.ok) expect(result.error).toMatch(/already answered or withdrawn/);
     expect(await db.escalationCapture.count()).toBe(0);
+  });
+
+  // BI-713DF34D fifth review: an answer closes only what the owner was shown.
+  /** What Review & adjust shows: newest 20 open rows, clustered as the page clusters them. */
+  async function reviewPageView() {
+    const rows = await db.decisionInteraction.findMany({
+      where: ownerRulingQueueWhere(ORG, Prisma.AnyNull), orderBy: { createdAt: "desc" }, take: 20,
+      select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true },
+    });
+    const { clusters } = await clusterDecisionReviewRowsSemantic(openForOwnerRuling(rows, ORG));
+    return clusters.map(({ representative, members }) => ({
+      interactionId: representative.interactionId,
+      alsoCloses: members.filter((member) => member.id !== representative.id).map((member) => member.interactionId),
+    }));
+  }
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 12, minutes));
+
+  it("leaves open an older match the review page did not show (21 open rows, 20 shown)", async () => {
+    const hidden = await seed("HIDDEN", { question: "Approve the vendor contract?", routeContext: "/ops/demand", createdAt: at(0) });
+    for (let index = 0; index < 20; index += 1) {
+      await seed(`SHOWN-${index}`, { question: index === 0 ? "Approve the vendor contract?" : `Distinct question number ${index}?`, createdAt: at(10 + index) });
+    }
+    const card = (await reviewPageView()).find((view) => view.interactionId === "DI-SHOWN-0")!;
+    expect(card.alsoCloses).toEqual([]);
+    const result = await captureOrgDecisionOutcomeAs("owner-fixture", { interactionId: "DI-SHOWN-0", answer: "Approve it as written.", makeStanding: false, alsoCloses: card.alsoCloses });
+    expect(result).toMatchObject({ ok: true, resolvedCount: 1 });
+    expect((await db.decisionInteraction.findUniqueOrThrow({ where: { id: hidden.id } })).humanOutcome).toBeNull();
+  });
+
+  it("closes only the selected row from the decision page, which shows no other questions", async () => {
+    await seed("DIRECT");
+    const twin = await seed("TWIN");
+    const result = await captureOrgDecisionOutcomeAs("owner-fixture", { interactionId: "DI-DIRECT", answer: "Refund it in full.", makeStanding: false });
+    expect(result).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 0 });
+    expect((await db.decisionInteraction.findUniqueOrThrow({ where: { id: twin.id } })).humanOutcome).toBeNull();
+  });
+
+  it("ignores submitted ids outside the cluster or the profile, and says how many were not closed", async () => {
+    await seed("ANSWERED-ROW");
+    const different = await seed("DIFFERENT", { question: "Hire a second technician?" });
+    const foreign = await seed("FOREIGN", { profileId: "foreign-profile" });
+    const withdrawn = await seed("WITHDRAWN", { outcomePayload: { retraction: { retractedAt: "2026-12-01T00:00:00.000Z" } } });
+    const result = await captureOrgDecisionOutcomeAs("owner-fixture", {
+      interactionId: "DI-ANSWERED-ROW", answer: "Refund it in full.", makeStanding: false,
+      alsoCloses: ["DI-DIFFERENT", "DI-FOREIGN", "DI-WITHDRAWN", "DI-NO-SUCH-ROW"],
+    });
+    expect(result).toMatchObject({ ok: true, resolvedCount: 1, notClosedCount: 4 });
+    for (const { id } of [different, foreign, withdrawn]) {
+      expect((await db.decisionInteraction.findUniqueOrThrow({ where: { id } })).humanOutcome).toBeNull();
+    }
   });
 });

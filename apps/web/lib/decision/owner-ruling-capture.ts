@@ -46,6 +46,12 @@ export type CaptureOrgDecisionResult =
       standingPromoted?: boolean;
       /** Number of unresolved ledger occurrences closed by this one ruling. */
       resolvedCount: number;
+      /**
+       * Other questions the page showed as closed by this answer that did not
+       * close: already answered or withdrawn, no longer open here, or no
+       * longer asking the same thing (BI-713DF34D).
+       */
+      notClosedCount: number;
       /** Non-fatal follow-on failure after the ruling itself was recorded. */
       warning?: string;
     }
@@ -110,7 +116,7 @@ export async function captureOrgDecisionOutcomeAs(
     return { ok: false, error: "This decision was resolved by the gate and needs no answer." };
   }
   if (row.humanOutcome !== null || row.escalationCapture || row.deferralCapture) {
-    return { ok: true, status: "already-captured", resolvedCount: 0 };
+    return { ok: true, status: "already-captured", resolvedCount: 0, notClosedCount: v.alsoCloses.length };
   }
   // BI-713DF34D: the owner queue's own rule (ownership, task-bound and kernel
   // exclusions, retraction) holds on write too, so a stale page or a coworker
@@ -141,32 +147,33 @@ export async function captureOrgDecisionOutcomeAs(
 
   const capturedAt = new Date().toISOString();
   const rationale = v.rationale ?? v.answer;
-  // BI-932C2A81: cluster membership is re-derived here, server-side, from the
-  // same function the review page renders with — never taken from the client —
-  // so what the card promised to close is what actually closes. The domainClass
-  // filter is gone deliberately: BI-F5F2869D made domain a prior rather than a
-  // gate because the same question gets bucketed differently by different
-  // callers, and re-imposing the split here would strand the siblings again.
-  // BI-713DF34D: candidates come from the owner queue's own predicate (any
-  // route, as the review page lists them), within this row's profile.
-  const clusterCandidates = await prisma.decisionInteraction.findMany({
-    where: { AND: [ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull), { profileId: row.profileId }] },
-    orderBy: { createdAt: "desc" },
-    select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true },
-  });
-  // BI-713DF34D: only rows the owner queue would offer can be closed by this
-  // answer; a withdrawn, task-bound or foreign sibling stays as it is.
-  const { clusters } = await clusterDecisionReviewRowsSemantic(openForOwnerRuling(clusterCandidates, organizationProfileIds));
-  const clusterIds = (
-    clusters.find((cluster) => cluster.members.some((member) => member.id === row.id))?.members ?? []
-  ).map((member) => member.id);
-  // The selected row came from the same unresolved query shape. Keep the
-  // operation safe under a concurrent reviewer even if it disappeared between
-  // reads: the selected id remains the capture target and update predicates
-  // below still require an unresolved row.
-  if (!clusterIds.includes(row.id)) clusterIds.push(row.id);
-
-  const siblings = clusterCandidates.filter((candidate) => candidate.id !== row.id && clusterIds.includes(candidate.id));
+  // BI-713DF34D: one answer closes only the other questions the owner was
+  // shown with it (`alsoCloses`), and of those only the ones still open here,
+  // in the same profile, and still in the same cluster as the selected row
+  // (BI-932C2A81), re-derived server-side by the clustering the page ran. A
+  // row the owner never saw is never closed, however closely it matches.
+  const shown = v.alsoCloses.length === 0 ? [] : openForOwnerRuling(
+    await prisma.decisionInteraction.findMany({
+      where: {
+        AND: [
+          ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull),
+          { profileId: row.profileId },
+          { interactionId: { in: v.alsoCloses } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true, question: true, profileId: true, domainClass: true },
+    }),
+    organizationProfileIds,
+  ).filter((candidate) => candidate.id !== row.id);
+  // The selected row leads, as the representative it was on the page, so
+  // each shown row is compared with it exactly as the page compared it.
+  const lead = row as unknown as (typeof shown)[number];
+  const { clusters } = shown.length === 0
+    ? { clusters: [] }
+    : await clusterDecisionReviewRowsSemantic([lead, ...shown]);
+  const siblings = (clusters.find((cluster) => cluster.members.some((member) => member.id === row.id))?.members ?? [])
+    .filter((member) => member.id !== row.id);
   const ownerOutcome = {
     answer: v.answer,
     rationale,
@@ -319,6 +326,7 @@ export async function captureOrgDecisionOutcomeAs(
     standingSlug,
     standingPromoted,
     resolvedCount: closedCount,
+    notClosedCount: v.alsoCloses.length - (closedCount - 1),
     warning,
   };}
 

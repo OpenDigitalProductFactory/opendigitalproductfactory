@@ -137,7 +137,7 @@ describe("decision page answer-first (BI-713DF34D)", () => {
     const before = result.arrival.textBefore;
     expect(before).toContain("The full question is under Details.");
     for (const text of ["When you record it", "If you don't answer", "Can it be undone", "Only by a new decision.",
-      "Limited to", "This question and any open questions asking the same thing."]) expect(before).toContain(text);
+      "Limited to", "This question only."]) expect(before).toContain(text);
     expect(containsRawId(before)).toBe(false);
     expect(result.arrival.wordsBefore).toBeLessThanOrEqual(ANSWER_ARRIVAL_WORD_BUDGET);
   });

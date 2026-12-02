@@ -76,7 +76,7 @@ describe("presentDecisionAnswerFirst", () => {
     expect(result.ask).toBe("Ship it?");
     expect(result.coworkerSays).toEqual(brief);
     expect(result.terms.map((row) => row.text).join(" ")).not.toMatch(/Both close|These two only/);
-    expect(result.terms.find((row) => row.label === "Limited to")!.text).toBe("This question and any open questions asking the same thing.");
+    expect(result.terms.find((row) => row.label === "Limited to")!.text).toBe("This question only.");
   });
 
   it("never lets a brief's ask stand in for the recorded question (re-check H1a)", () => {

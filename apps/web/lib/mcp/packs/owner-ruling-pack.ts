@@ -32,21 +32,22 @@ const PARAM_LABELS: ToolApprovalPresentation["paramLabels"] = {
 
 /**
  * A business review: the card leads with the owner's own words, quoted
- * exactly, and states the real scope. The answer also closes the other open
- * wordings of the same question (owner-ruling-capture clustering), and a
- * standing ruling publishes business policy (BI-713DF34D).
+ * exactly, and states the real scope. It closes this review only: the owner
+ * was shown one review, and an answer closes only what its owner was shown
+ * (owner-ruling-capture). A standing ruling publishes business policy
+ * (BI-713DF34D).
  */
 export const OWNER_RULING_BUSINESS_PRESENTATION: ToolApprovalPresentation = {
   question: "Record your answer on this decision?",
   quote: { param: "answer", lead: "Record your answer:" },
-  what: "Saves this as your answer, attributed to you, and closes this review and any open reviews asking the same thing.",
+  what: "Saves this as your answer, attributed to you, and closes this review only.",
   impact: "Only by a new decision.",
   whyDefault: "Your coworker is carrying an answer you gave in conversation, so you do not have to enter it again.",
   declineDoes: "Nothing is recorded; the review stays open for your answer.",
-  limit: "This review and any open reviews asking the same thing.",
+  limit: "This review only.",
   limitWhen: [{
     param: "makeStanding", equals: true,
-    limit: "This review, any open reviews asking the same thing, and published as your standing business answer for equivalent future decisions.",
+    limit: "This review, and published as your standing business answer for equivalent future decisions.",
   }],
   materialParams: ["chosenOptionId"],
   reversibility: "authority",
@@ -109,7 +110,7 @@ const definitions: RegisteredToolDefinition[] = [
       "Record a ruling THE OWNER HAS GIVEN in this conversation on an open decision review (an escalated or deferred decision listed by list_open_decision_reviews), so the owner does not have to re-enter it in the portal. "
       + "Use it ONLY to carry the owner's own words: never to resolve a review on your own judgement, and never for a recommendation the owner has not accepted. "
       + "It is a proposal: the owner sees exactly what will be recorded and approves it with one action; until then nothing is written. "
-      + "The ruling is recorded as the owner's answer (attributed to them), closes the review, and for a business review also closes the other open wordings of the same question. "
+      + "The ruling is recorded as the owner's answer (attributed to them) and closes this review only; other open reviews asking the same thing stay open for the owner. "
       + "For an organization business ruling that the owner intended to apply beyond this decision, propose makeStanding=true to publish it in the organization wiki. Omit it for one-off answers. "
       + "Use record_decision_outcome instead only to report what was done with a principle_decide recommendation. "
       + "Include approvalBrief so the owner can answer in seconds: in plain words, what they are saying yes to, what happens if they authorize, what happens if they decline or do not answer, and what it is limited to (e.g. 'This incident only.'). "
