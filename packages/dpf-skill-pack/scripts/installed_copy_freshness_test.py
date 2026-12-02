@@ -155,6 +155,27 @@ class InstalledCopyFreshnessTest(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("connector", lines[0])
 
+    def test_a_gui_hook_without_endpoint_env_uses_the_saved_endpoint_preference(self):
+        shared = install_copy(self.reference, updater.shared_managed_plugin_path(self.home))
+        alternate = "https://localhost:9443/api/mcp/v1?tier=full"
+        updater.ensure_claude_repo_mcp_config(shared, alternate, dry_run=False)
+        saved_env = self.home / ".dpf" / "agent-toolchain.env"
+        updater.write_text_if_changed(saved_env, "export DPF_MCP_URL='" + alternate + "'\n")
+        self.assertEqual(self.assess(), [])
+
+        # Named process configuration still wins over the saved preference.
+        self.assertIn("connector", self.assess({"DPF_MCP_URL": updater.DEFAULT_MCP_URL})[0])
+
+        # The saved preference never changes the endpoint the copy really loads.
+        updater.ensure_claude_repo_mcp_config(shared, updater.DEFAULT_MCP_URL, dry_run=False)
+        self.assertIn("expected https://localhost:9443/api/mcp/v1", self.assess()[0])
+
+    def test_the_saved_preference_ignores_nonliteral_or_plain_http_values(self):
+        saved = self.home / ".dpf" / "agent-toolchain.env"
+        updater.write_text_if_changed(saved, 'export DPF_MCP_URL="https://elsewhere.invalid/api/mcp/v1"\n'
+                                                       "export DPF_MCP_URL='http://127.0.0.1:3000/api/mcp/v1'\n")
+        self.assertEqual(freshness.expected_connector({}, self.home), (updater.with_mcp_catalog_tier(updater.DEFAULT_MCP_URL, "full"), False))
+
     def test_a_poisoned_shared_endpoint_does_not_outrank_claudes_own(self):
         # BI-D6A6462A: stale checkouts set the shared DPF_MCP_URL to
         # http://[::1]:3000. Claude's connector reads DPF_CLAUDE_MCP_URL, so a

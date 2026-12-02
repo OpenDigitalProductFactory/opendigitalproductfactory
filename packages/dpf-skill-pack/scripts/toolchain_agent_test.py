@@ -22,8 +22,11 @@ from typing import Any, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain_agent as agent  # noqa: E402
 import update_agent_toolchain as updater  # noqa: E402
+from portal_source import PortalRefusal  # noqa: E402
 
 ORIGIN = "https://localhost"
+LIVE_ORIGIN = "https://localhost:9443"
+LOOPBACK_HTTP = "http://127.0.0.1:3000"
 DID = "did_" + "a" * 64
 OTHER_DID = "did_" + "b" * 64
 HOUR = 3600.0
@@ -253,6 +256,64 @@ class RunOnceTest(unittest.TestCase):
             command = fakes.runs[0]
             self.assertEqual(command[command.index("--from-portal") + 1], ORIGIN)
             self.assertEqual(command[command.index("--expect-installation") + 1], DID)
+
+    def test_an_unreachable_https_origin_falls_back_to_the_next_https_pin(self) -> None:
+        for error in (OSError("connection refused"), PortalRefusal("unreachable", "TLS handshake failed")):
+            with self.subTest(error_type=type(error).__name__), tempfile.TemporaryDirectory() as tmp:
+                home = _home(Path(tmp), pins={LOOPBACK_HTTP: DID, LIVE_ORIGIN: DID, ORIGIN: DID})
+                fakes = Fakes()
+                attempts = []
+                online_manifest = fakes.manifest
+
+                def fetch(origin, expected, home, env):
+                    attempts.append((origin, expected))
+                    if origin == ORIGIN:
+                        raise error
+                    return online_manifest(origin, expected, home, env)
+
+                fakes.manifest = fetch
+                state = fakes.run(home, now=1000.0)
+                self.assertEqual(state["status"], "ok", state)
+                self.assertEqual(attempts, [(ORIGIN, DID), (LIVE_ORIGIN, DID)])
+                self.assertEqual(len(fakes.runs), 1)
+                command = fakes.runs[0]
+                self.assertEqual(command[command.index("--from-portal") + 1], LIVE_ORIGIN)
+                self.assertEqual(command[command.index("--expect-installation") + 1], DID)
+
+    def test_explicit_origin_is_tried_first_and_fallback_stays_on_its_device(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            other = "https://aaa.example"
+            home = _home(Path(tmp), pins={other: OTHER_DID, ORIGIN: DID, LIVE_ORIGIN: DID})
+            updater.write_json(agent.config_path(home), {"origin": LIVE_ORIGIN})
+            fakes = Fakes()
+            attempts = []
+            online_manifest = fakes.manifest
+
+            def fetch(origin, expected, home, env):
+                attempts.append((origin, expected))
+                if origin == LIVE_ORIGIN:
+                    raise PortalRefusal("unreachable", "offline")
+                return online_manifest(origin, expected, home, env)
+
+            fakes.manifest = fetch
+            self.assertEqual(fakes.run(home, now=1000.0)["status"], "ok")
+            self.assertEqual(attempts, [(LIVE_ORIGIN, DID), (ORIGIN, DID)])
+
+    def test_identity_refusal_does_not_fall_back_to_another_address(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _home(Path(tmp), pins={ORIGIN: DID, LIVE_ORIGIN: DID})
+            fakes = Fakes()
+            attempts = []
+
+            def fetch(origin, expected, home, env):
+                attempts.append((origin, expected))
+                raise PortalRefusal("identity_changed", "the pinned identity does not match")
+
+            fakes.manifest = fetch
+            state = fakes.run(home, now=1000.0)
+            self.assertEqual((state["status"], state["code"]), ("needs-operator", "identity_changed"))
+            self.assertEqual(attempts, [(ORIGIN, DID)])
+            self.assertEqual(fakes.runs, [])
 
     def test_a_concurrent_run_exits_busy_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

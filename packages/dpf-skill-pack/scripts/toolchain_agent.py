@@ -231,8 +231,8 @@ def backoff_seconds(failures: int) -> float:
     return min(DAY, HOUR * (2 ** max(0, failures - 1)))
 
 
-def select_target(home: Path, config: Mapping[str, Any]) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    """(origin, pinned device id, problem code). Only an already-pinned pair is ever used."""
+def target_candidates(home: Path, config: Mapping[str, Any]) -> tuple[list[tuple[str, str]], Optional[str]]:
+    """Order the pinned addresses of exactly one installation."""
     import portal_source
 
     pins = portal_source.read_pins(home)
@@ -241,18 +241,25 @@ def select_target(home: Path, config: Mapping[str, Any]) -> tuple[Optional[str],
         try:
             chosen = portal_source.normalize_origin(chosen)
         except Exception:
-            return None, None, "invalid-origin"
-        return (chosen, pins[chosen], None) if chosen in pins else (None, None, "not-paired")
-    if not pins:
-        return None, None, "not-paired"
+            return [], "invalid-origin"
+        if chosen not in pins:
+            return [], "not-paired"
+        device_id = pins[chosen]
+    else:
+        if not pins:
+            return [], "not-paired"
+        if len(set(pins.values())) > 1:
+            return [], "ambiguous-origin"
+        device_id = next(iter(pins.values()))
     # BI-C20AD3F0: several origins pinned to one device id are one installation
     # reached by more than one address (https://localhost and the plain-http
-    # loopback on a dev host). Prefer https, then the lowest origin, so the
-    # choice is stable. Different device ids are a real choice for the operator.
-    if len(set(pins.values())) > 1:
-        return None, None, "ambiguous-origin"
-    origin = min(pins, key=lambda candidate: (not candidate.startswith("https://"), candidate))
-    return origin, pins[origin], None
+    # loopback on a dev host). Try the explicit origin first, then HTTPS before
+    # HTTP in stable order. Never switch to another device, even on failure.
+    origins = sorted(
+        (origin for origin, pinned_id in pins.items() if pinned_id == device_id),
+        key=lambda origin: (origin != chosen, not origin.startswith("https://"), origin),
+    )
+    return [(origin, device_id) for origin in origins], None
 
 
 def decide(state: Mapping[str, Any], digest: str, versions: Mapping[str, Any], now: float) -> Optional[str]:
@@ -432,24 +439,28 @@ def run_once(
         # Another run owns the state file; report without writing over it.
         return {**state, "status": "busy"}
     try:
-        origin, device_id, problem = select_target(home, config)
+        candidates, problem = target_candidates(home, config)
         if problem:
             return finish("needs-operator", problem)
         script = updater.shared_managed_plugin_path(home) / "scripts" / "update_agent_toolchain.py"
         if not script.is_file():
             return finish("needs-operator", "not-bootstrapped")
-        try:
-            manifest = fetch_manifest(origin, device_id, home, env)
-        except OSError as error:
-            return finish("offline", None, str(error)[:200])
-        except Exception as error:  # PortalRefusal and malformed manifests
-            code = getattr(error, "code", "manifest-refused")
-            if code == "unreachable":
-                # portal_source reports a network failure as a refusal coded
-                # "unreachable". A portal restarting for an upgrade is that, and
-                # it needs no person: the next event or the daily run retries.
-                return finish("offline", None, str(getattr(error, "message", error))[:200])
-            return finish("needs-operator", str(code), str(getattr(error, "message", error))[:200])
+        offline_detail = ""
+        for origin, device_id in candidates:
+            try:
+                manifest = fetch_manifest(origin, device_id, home, env)
+            except Exception as error:  # PortalRefusal and malformed manifests
+                code = getattr(error, "code", "manifest-refused")
+                detail = str(getattr(error, "message", error))[:200]
+                if isinstance(error, OSError) or code == "unreachable":
+                    offline_detail = offline_detail or detail
+                    continue
+                # A reachable origin that fails verification is not offline.
+                # Do not conceal the refusal by trying a different address.
+                return finish("needs-operator", str(code), detail)
+            break
+        else:
+            return finish("offline", None, offline_detail)
         ahead = checkout_precedence(home, manifest, is_ancestor)
         if ahead:
             return finish("ahead-of-portal", None, ahead, "checkout-precedence")
