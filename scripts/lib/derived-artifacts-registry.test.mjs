@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { globToRegExp, matchesGlob, matchesAnyGlob, affectedEntries, DERIVED_ARTIFACTS } from "./derived-artifacts-registry.mjs";
+import { globToRegExp, matchesGlob, matchesAnyGlob, affectedEntries, DERIVED_ARTIFACTS, isScopeExemptDerivedPath } from "./derived-artifacts-registry.mjs";
 
 // ── glob matching ───────────────────────────────────────────────────────────
 
@@ -60,6 +60,18 @@ test("every registry entry has the required fields", () => {
 test("registry ids are unique", () => {
   const ids = DERIVED_ARTIFACTS.map((e) => e.id);
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test("scope exemption recognizes concrete checked outputs, not directories or output globs", () => {
+  assert.equal(isScopeExemptDerivedPath("./apps/web/lib/docs/doc-index.generated.json"), true);
+  assert.equal(isScopeExemptDerivedPath("docs\\architecture\\architecture-counts.generated.md"), true);
+  // This output is also an input to other generators, but is not hand-owned.
+  assert.equal(isScopeExemptDerivedPath("apps/web/lib/ea/route-manifest.json"), true);
+  assert.equal(isScopeExemptDerivedPath("apps/web/lib/docs"), false);
+  assert.equal(isScopeExemptDerivedPath("docs/business-types/not-a-registered-output.html"), false);
+  assert.equal(isScopeExemptDerivedPath("docs/user-guide/assets/diagrams/sample.svg"), false);
+  assert.equal(isScopeExemptDerivedPath("docs/architecture/agent-client-capability-parity.md"), false);
+  assert.equal(isScopeExemptDerivedPath("sbom/baseline.json"), false);
 });
 
 test("canonical judgment source and compiler lock enroll the Node20 guard distribution", () => {

@@ -5,7 +5,8 @@
 // command, one entry per artifact. Single source of truth consumed by
 // .githooks/pre-commit (regenerate + stage), .githooks/pre-push-gate
 // (dependency-graph-derived push exemption), and CI
-// (scripts/derived-artifacts-gate.mjs check-all).
+// (scripts/derived-artifacts-gate.mjs check-all). The Workroom and staged
+// scope checks also consult this registry for files owned by a generator.
 //
 // Filed after PR #3284 turned main red: it added a docs page without
 // regenerating apps/web/lib/docs/doc-index.generated.json, and the pre-push
@@ -61,9 +62,14 @@ export function matchesAnyGlob(filePath, globs) {
   return globs.some((g) => matchesGlob(filePath, g));
 }
 
+// scopeExempt opts a generator's literal, fully generated files into
+// nonexclusive scope. Its check must compare the output to the expected bytes.
+// Leave scopeExempt unset for advisory/partial checks, or name any mixed-source
+// files in except. Output globs never grant scope exemptions.
 export const DERIVED_ARTIFACTS = [
   {
     id: "paired-recovery-contract",
+    scopeExempt: true,
     description: "Shared paired-recovery parser staged in the promoter's bounded script context",
     sourceGlobs: [
       "packages/integration-shared/src/paired-recovery-contract.cjs",
@@ -75,6 +81,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "judgment-guard-runtime",
+    scopeExempt: true,
     description: "Verified scoped-judgment artifact -> dependency-free Node20 golden guard distribution",
     sourceGlobs: [
       "packages/validators/src/judgment/option-scoring.ts",
@@ -96,6 +103,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "doc-index",
+    scopeExempt: true,
     description: "Doc corpus index (link/anchor resolution)",
     sourceGlobs: ["docs/**/*.md", "apps/web/lib/docs/doc-link-resolver.mjs"],
     artifactPaths: ["apps/web/lib/docs/doc-index.generated.json"],
@@ -106,6 +114,7 @@ export const DERIVED_ARTIFACTS = [
     // BI-545943EE: the operating contract the process-spine SessionStart hook
     // carries inline when a client cannot prove the DPF skills are loaded.
     id: "operating-contract",
+    scopeExempt: true,
     description: "Inline operating contract for an unproven process spine (kernel principleDirection + AGENTS.md doctrine-store rule)",
     sourceGlobs: [
       "docs/founder-kernel/wiki/principles/decisions-belong-to-their-scope.md",
@@ -123,6 +132,8 @@ export const DERIVED_ARTIFACTS = [
     // profile. The credential policy's data copy, its test fixture and the
     // rendered matrix in the parity tracker are regenerated from it.
     id: "client-capabilities",
+    // The generator owns just the matrix block, not the surrounding prose.
+    scopeExempt: { except: ["docs/architecture/agent-client-capability-parity.md"] },
     description: "Client capability profile -> credential-policy data, policy fixture and parity matrix",
     sourceGlobs: [
       "packages/dpf-skill-pack/client-capabilities.json",
@@ -142,6 +153,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "doc-impact",
+    scopeExempt: true,
     description: "Doc-impact manifest (route/code -> user-guide page edges)",
     // BI-A9E32D80: the generator walks the whole published corpus
     // (publishedDocFiles), so an edit under docs/architecture that names a new
@@ -158,6 +170,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "public-archetype-pages",
+    scopeExempt: true,
     description: "Operator-first public archetype pages projected from canonical storefront definitions",
     sourceGlobs: [
       "docs/business-types/_content.mjs",
@@ -193,6 +206,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "architecture-counts",
+    scopeExempt: true,
     description: "Generated architecture counts include (models/enums/migrations/principles/routes)",
     sourceGlobs: [
       "packages/db/prisma/schema/**",
@@ -236,6 +250,7 @@ export const DERIVED_ARTIFACTS = [
   // freshly-written upstream artifact.
   {
     id: "route-manifest",
+    scopeExempt: true,
     description: "App Router route manifest (SysML route projection source)",
     sourceGlobs: [
       "apps/web/app/**/page.ts",
@@ -251,6 +266,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "route-audience",
+    scopeExempt: true,
     description: "Per-route audience + destination-kind classification (derives from the manifest)",
     sourceGlobs: [
       "apps/web/app/**/page.ts",
@@ -267,6 +283,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "route-shells",
+    scopeExempt: true,
     description: "Intended page-shell + sweep-eligibility registry (derives from manifest + audience)",
     sourceGlobs: [
       "apps/web/app/**/page.ts",
@@ -285,6 +302,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "page-purpose",
+    scopeExempt: true,
     description: "Per-route purpose-contract registry (derives from the shared route policy)",
     sourceGlobs: [
       "apps/web/app/**/page.ts",
@@ -307,6 +325,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "capability-completeness",
+    scopeExempt: true,
     description: "Capability completeness measure (seven planes, per agent identity)",
     sourceGlobs: [
       "packages/db/src/workforce-seed.ts",
@@ -335,6 +354,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "obligation-cadence-coverage",
+    scopeExempt: true,
     description: "Archetype obligation cadence coverage (common vs archetype packs)",
     sourceGlobs: [
       "packages/storefront-templates/src/archetypes/*.ts",
@@ -351,6 +371,7 @@ export const DERIVED_ARTIFACTS = [
   },
   {
     id: "capability-service-catalog",
+    scopeExempt: true,
     description: "Compiled capability/service catalog",
     sourceGlobs: [
       "scripts/platform-substrate-manifest.json",
@@ -383,4 +404,17 @@ export const DERIVED_ARTIFACTS = [
 /** Registry entries whose sourceGlobs match at least one of `files`. */
 export function affectedEntries(files, registry = DERIVED_ARTIFACTS) {
   return registry.filter((entry) => files.some((f) => matchesAnyGlob(f, entry.sourceGlobs)));
+}
+
+/**
+ * Whether a concrete repo path can skip exclusive edit custody. A generated
+ * output may itself feed another generator. That does not make it hand-owned.
+ * @param {string} filePath
+ */
+export function isScopeExemptDerivedPath(filePath) {
+  const path = filePath.replace(/\\/g, "/").replace(/^(?:\.\/)+|\/+$/g, "");
+  return DERIVED_ARTIFACTS.some(({ artifactPaths, scopeExempt, autoStage }) =>
+    autoStage !== false &&
+    (scopeExempt === true || (scopeExempt && !scopeExempt.except.includes(path))) &&
+    artifactPaths.some((output) => output === path && !/[*?]/.test(output)));
 }
