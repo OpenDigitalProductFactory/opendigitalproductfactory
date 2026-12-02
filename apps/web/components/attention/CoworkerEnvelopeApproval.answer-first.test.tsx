@@ -24,7 +24,12 @@ import type { AttentionEnvelopeApproval } from "@/lib/attention/types";
 import type { ToolApprovalPresentation } from "@/lib/tool-approval-presentation";
 import { PLATFORM_TOOLS } from "@/lib/mcp-tools";
 import { measureArrival } from "@/lib/ux-budget/arrival-measure";
-import { APPROVAL_DRAWER_LABEL } from "../../scripts/approval-disclosure-verification";
+import { SOURCE_CATALOG } from "@dpf/i18n";
+import {
+  APPROVAL_DRAWER_LABEL,
+  UNDO_ROWS,
+  unestablishedEffectWording,
+} from "../../scripts/approval-disclosure-verification";
 
 const NOW = Date.parse("2026-12-01T23:30:00.000Z");
 
@@ -328,5 +333,48 @@ describe("OwnerDecisionCards header carries the ask and leaves provenance below 
     const heading = container.querySelector("h3")!;
     expect(heading.textContent).toBe("Run inventory discovery triage?");
     expect(follows(authorize, textNode(container, entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : "AI coworker"))).toBe(true);
+  });
+});
+
+// BI-5C5DF972: the served scenario script must fail if the discovery-triage
+// card says its effect is not established, in whatever words the card uses.
+// Each case forces the card to an unverified effect and the check must flag it.
+describe("served discovery-triage check catches an unestablished effect", () => {
+  const primary = SOURCE_CATALOG.approvals.card.primary;
+  // jsdom has no layout, so this reads the undo row's markup; the served
+  // undoRowValue reads what Chromium renders (verifyInitialCardChecks).
+  const undoValue = (container: HTMLElement) => {
+    const term = [...container.querySelectorAll("dt")]
+      .find((element) => !element.closest("details") && element.textContent?.trim() === UNDO_ROWS.label);
+    const value = term?.nextElementSibling;
+    return value?.tagName === "DD" ? value.textContent?.trim() ?? null : null;
+  };
+  const served = (container: HTMLElement) =>
+    unestablishedEffectWording({ text: outsideDetails(container), undoValue: undoValue(container) });
+
+  it("passes today's discovery-triage card", () => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-known" }))} />);
+    expect(served(container)).toEqual([]);
+  });
+
+  const mutations: Array<[string, Partial<CoworkerEnvelopeRow>]> = [
+    ["no registry presentation", { approvalPresentation: null }],
+    ["an undeclared parameter", { proposedParameters: { trigger: "cadence", includeDecisions: false, extra: "x" } }],
+    ["empty parameters it does not allow", { approvalPresentation: { ...TRIAGE, allowEmptyParams: false }, proposedParameters: {} }],
+  ];
+  it.each(mutations)("flags the card when its effect is forced unverified by %s", (_name, mutation) => {
+    const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-mutant", ...mutation }))} />);
+    expect(undoValue(container)).toBe(primary.undo.unverified);
+    expect(served(container)).toContain(`${primary.undoLabel} ${primary.undo.unverified}`);
+  });
+
+  // The served check itself, row scope and visibility included, runs in
+  // Chromium against local cards and through the runner: verifyInitialCardChecks
+  // and verifyScenarioRunner in scripts/approval-disclosure-verification.ts, at
+  // the start of every served run and with --self-test locally.
+  it("matches the bare undo wording only in the undo row", () => {
+    expect(unestablishedEffectWording({ text: `Owner notes: ${primary.undo.unverified}`, undoValue: "Yes. It can be changed back later." })).toEqual([]);
+    expect(unestablishedEffectWording({ text: "Run inventory discovery triage?", undoValue: primary.undo.unverified }))
+      .toEqual([`${primary.undoLabel} ${primary.undo.unverified}`]);
   });
 });
