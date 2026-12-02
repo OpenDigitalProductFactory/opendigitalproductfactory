@@ -5,275 +5,380 @@ status: active
 # Ownership invariant: no open work without a live owner or a named reopen event
 
 Status: canonical design for BI-EA599FA7 (large, scope common, epic EP-FF11F38A),
-revision 2. This revision folds in:
+revision 3.
 
-- all seven findings of the independent Codex approach review b9b3c32c of
-  0b82040e (verdict REVISE; it kept WWMD decision DI-AD4320136ED0, "extend
-  existing owners");
-- the owner's direction that the duty binds to JSI role profiles.
+- Revision 2 folded in the seven findings of Codex approach review b9b3c32c and
+  the owner's JSI direction.
+- Revision 3 answers the full Codex re-review of d0b02a0c (REVISE). That review
+  kept the reuse direction (WWMD DI-AD4320136ED0), the C3a/C3b split and the
+  isolated restaurant receiver.
 
 Order, owners and coverage are in
 [the plan](../plans/2026-12-02-ownership-invariant.md).
 
 ## Problem
 
-On 2026-12-02 four pieces of coordinated work sat still for hours. Each had a
-prose status ("parked", "held", "open") and no live owner:
+On 2026-12-02 four pieces of coordinated work had a prose status and no live
+owner:
 
 - BI-0E615B5F: triaged build, no writer.
-- WC-172B4642: lease expired for 32 h.
+- WC-172B4642: lease expired 32 h, no authored head.
 - Two items waited on things nobody owned.
 
-Later the same day two coworker approval envelopes (cmx6h1xcr3wew0epkco7w7eap,
+Two coworker approval envelopes (cmx6h1xcr3wew0epkco7w7eap,
 cmx6beh6f38hn0epk8qzgjb3a) stayed waiting after their rooms' claims were
-auto-released. They could not be withdrawn: the original coworker has no
-governance profile row.
+released. Their original coworker has no governance profile, so the existing
+withdrawal fails closed.
 
-DPF has the parts (lease and grace, overseer rules, deferral fields, hold edges,
-attention sources, envelope expiry). What it lacks is one rule saying that
-every open subject is owned or validly held, and a duty that routes the next
-step to whoever is qualified to take it.
+The parts exist. What is missing is one rule that every open subject is owned
+or validly held, checked fairly across the population, routed to an owner who
+is actually qualified, and measured.
 
 ## Objectives
 
-**OBJ-1:** For each carrier's eligible population (Workrooms, backlog items,
-coworker approval envelopes; defined below), one pure classifier gives every
-subject exactly one verdict, by a fixed precedence. A valid pending hold is
-always protected before any stale-lease judgement.
+**OBJ-1:** One pure classifier gives each subject in a supported population a
+custody verdict and, independently, any event findings, by the per-carrier
+precedence below. A missing read is never a negative. Contradictory evidence
+never leads to action.
 
-**OBJ-2:** Each violation in the examined population reaches its next bounded
-step. The first slice routes to the principal holding the room's coordinator
-role. The second slice performs a guarded takeover, and only after its own
-safety proof. Examined population, overflow and the oldest unexamined subject
-are reported, so that being outside a page never reads as recovery.
+**OBJ-2:** Each custody violation and each event finding in the examined set is
+routed, once per episode, to the owner the routing table names. The first
+release is route-only. Guarded automated takeover of rooms is a separate slice
+behind its own proof. Examined, overflow, oldest-unexamined and
+unsupported-population gaps are reported per company, so being outside a page
+never reads as recovery.
 
-**OBJ-3:** Violation episodes are measured per company, carrier, subject and
-cause, from first observation to canonical resolution. They are persisted
-idempotently in each carrier's own journal.
+**OBJ-3:** Violation episodes are measured from first observation to
+canonical resolution and persisted idempotently by a single writer in each
+carrier's own journal. The one explicit exception is roomless envelopes: there
+is no suitable journal for them, so they are counted per cycle and labelled
+unpersisted. History is bounded by each journal's retention.
 
-**OBJ-4:** The ownership duty is configured through JSI role profiles and
-authority bindings, not fixed in the overseer:
+**OBJ-4:** Who may route, assign, hold or execute is resolved per principal
+from the versioned JSI activity policy, served qualification and the
+actor-specific TAK/GPP/GAID grant intersection. It is never resolved from
+shape-wide eligibility. When qualification is unserved or unknown, automated
+assignment holds.
 
-- coordinator roles detect, route and assign;
-- worker roles hold and execute;
-- the owner of a hold's event answers for that event.
-
-**OBJ-5:** The behaviour works through normal paths in one isolated restaurant
-company on a DEV install, with negative controls. It is common by construction,
-but installed evidence is claimed only for that archetype.
+**OBJ-5:** The route-only behaviour works through normal paths in one
+isolated restaurant company on a DEV install, on a named restaurant journey,
+with negative and cross-company controls. It is recorded as a bounded release,
+not as the whole invariant shipped.
 
 ## Design
 
-### Eligible populations per carrier (review finding 1)
+### Company binding per carrier
 
-| Carrier | Included | Excluded, and who owns it instead | Read from (existing owner) | Episode journal |
-|---|---|---|---|---|
-| Workroom | Nonterminal rooms of any shape, Build Studio rooms included through their build liveness. Standing rooms are included; a planned standing wait counts as a hold whose event is the shape's next scheduled wake. | Terminal rooms (complete, abandoned, archived), reconciled by R1, R2 and R5 | A bounded cursor read keyed on (updatedAt, id) through the Workroom store. The drive's own 200-row selector is not the population and is not reused as one. | `WorkroomActivity`, kind `workroom-overseer` |
-| Backlog item | `in-progress`; `open` with `triageOutcome=build`; `deferred` | `triaging` intake (owned by triage; counted, not judged); done and retired | Indexed reads on (status, updatedAt) and (status, deferReviewAt) through the backlog query owner | `BacklogItemActivity` (the item's own journal; never a dummy room) |
-| Coworker approval envelope | `proposed` (awaiting a decision); approved but not yet run (owned by its execution attempt) | Terminal rows (executed, failed, declined, cancelled, expired) | Expiry and settlement are read through the Concierge sweep's envelope owners (envelope-expiry, obsolete-scope-envelope) | The envelope's own status transitions and settlement audit. A roomless envelope that has no journal row is counted and labelled unpersisted, never written into a room. |
+No organization is inferred and no default or first organization is ever
+used. A subject whose company is unresolved is observed and counted, never
+routed or acted on, and never shown outside platform operators.
 
-Each sweep reports, per company and carrier: the number examined, overflow (not
-examined this cycle), and the age of the oldest unexamined subject. One cycle
-is promised only for the examined set. C2 measures throughput (subjects per
-cycle at the current page size) before any install-wide bound is stated.
-Company isolation: every read and every episode carries the organization id,
-and nothing crosses organizations.
-
-### Verdicts and precedence (review finding 2)
-
-Custody (who holds the subject), working (whether it is actually advancing) and
-eligibility to act (authority and JSI) are separate inputs. The classifier is a
-pure normalized function with source-specific adapters, next to
-`work-capsules/liveness.ts`, with `now` passed in. The first matching row wins:
-
-| Order | Condition (from existing evidence) | Verdict | Next step owner |
+| Carrier | Authoritative linkage | Platform or common scope | Missing or conflicting linkage |
 |---|---|---|---|
-| 1 | Subject terminal, or liveness says delivered, execution-terminal or build-terminal | `reconcile` (not an ownership verdict) | Existing R1, R2, R5 and closeout |
-| 2 | Evidence missing or contradictory (for example two live holders, or an unreadable hold) | `unknown` | Reported; no action |
-| 3 | A valid pending hold, by kind. A relation hold with complete metadata (the relation writer already rejects incomplete blocking metadata) and its kind's evidence still pending: `source` means the child room is nonterminal and has no completion receipt; `decision` means the decision record is open; `runtime` means the capacity `resetAt` is ahead. A deferral before its `deferReviewAt`. An envelope awaiting a decision before `expiresAt`. A liveness `durable-wait`, `stalled` with an open PR, or `paused` within grace. | `held` (protected) | The hold's event owner |
-| 4 | Lease current, or liveness `live` or recent `no-signal` | `live` | The worker holding the lease |
-| 5 | A deferral past `deferReviewAt` whose free-text trigger is not machine-proven | `review-due` | `deferOwnerPrincipalId` |
-| 6 | A hold whose event is machine-proven satisfied (for example a child completion receipt) and has not been handled | `reopen-fired` | The canonical event handler (for `source`, the child-completion handler), never a generic edge delete or stage advance |
-| 7 | A pending hold whose event owner is unavailable: a person resolver whose principal is inactive, or a system or decision resolver whose own subject is itself in violation. A person with no Workroom lease is not idle on that ground alone. | `hold-owner-idle` | The resolver's coordinator |
-| 8 | Lease expired past `WORK_CAPSULE_PAUSE_GRACE_MS` with no protecting hold, and liveness `recovery-required` or `idle-stale` | `lease-past-grace` | The room's coordinator role |
-| 9 | In the eligible population with no lease, no healthy build and no hold, including a stale `executorRef` with no lease | `ownerless` | The room's coordinator role (for a roomless backlog item, the item's accountable role) |
+| Workroom | `Workroom.backlogItemId` resolves to `BacklogItem.organizationId`. If no item is bound, the organization of the archetype room definition it was created from. | The bound item has a null organization and `scopeKind` platform or common: the platform scope, owned by the platform coordinator, kept separate from every company | Neither link resolves, or the two links disagree: `unresolved-scope`, counted as a gap, no action |
+| Backlog item | `BacklogItem.organizationId` | Null organization with `scopeKind` platform or common: the platform scope | Null organization with any other `scopeKind`: `unresolved-scope` |
+| Envelope | `CoworkerActionEnvelope.authorityDecisionId` resolves to `AuthorizationDecisionLog.organizationId`. Otherwise the envelope's TaskRun resolves to its bound Workroom and then to the room's company. | Not applicable | Neither resolves, or they disagree: `unresolved-scope` |
 
-R4, the drive-hold tick budget, stays a separate, labelled check. It raises no
-ownership escalation while the hold is a valid pending hold under row 3. The
-`room.authoredHead` condition is dropped from R3's ownership use. That is the
-likely WC-172B4642 miss; C3a confirms it with a failing test first.
+Unsupported populations, each a bounded and counted gap in the first release:
 
-### Episodes and idempotency (findings 1 and 3)
+- legacy rooms with neither linkage;
+- envelopes with neither an authority decision nor a task;
+- hold edges of a kind with no supported predicate (see the hold table).
 
-Episode key: organization, carrier, canonical subject id, verdict code, and
-occurrence (the evidence instant: lease expiry, review date, fired event id or
-expiry). Each episode records:
+The first release does not claim every room on day one.
 
-- first observed;
-- evidence time;
-- routed, with the pending route;
-- canonically resolved.
+### Population reads: cursor, fairness, due lane (C2b)
+
+Each overseer cycle reads two sets per carrier.
+
+**Rotation lane.** A keyset cursor on the immutable `id`, not on `updatedAt`.
+The watermark is persisted in the overseer job's own previous run output, which
+is existing job-engine state. Every subject is examined within
+ceil(population ÷ page) cycles, and that bound is reported.
+
+**Due lane.** A bounded indexed read of subjects whose evidence instant has
+passed:
+
+- `leaseExpiresAt` past the grace (index on `leaseExpiresAt`);
+- `deferReviewAt` due (index on `(status, deferReviewAt)`);
+- envelope `expiresAt` due (index on `expiresAt`).
+
+Time-critical subjects are therefore not left behind the rotation.
+
+The cursor and its fairness test belong to C2b's owner, the overseer job.
+
+**Leaving the population.** Each cycle re-reads by id the subjects of open
+episodes, bounded by a cap and with any overflow reported. A subject that is
+terminal, retired or deleted closes its episode with the resolution
+`left-population` and its evidence. A room deletion cascades its trail, so its
+episode history ends with the room. That is stated as a limit, not hidden.
+
+### Episodes: occurrence, single writer, retention
+
+Episode key: organization, carrier, canonical subject id, cause, and
+occurrence. The occurrence is the evidence instant:
+
+- lease expiry;
+- review date;
+- fired event id;
+- envelope expiry;
+- for `ownerless`, the instant of the subject's last custody change (claim
+  release, executor change or status change). When that instant cannot be
+  read, the first observation is used, and a new `ownerless` episode can open
+  only after the previous one has closed.
+
+Each episode records first observed, evidence time, routed (with its pending
+route) and resolved.
+
+Only the overseer job writes episodes. One run at a time is enforced by the
+existing job concurrency slot. Each open or close runs under a transaction
+advisory lock on the episode key (the pattern `withArchetypeProjectionTransaction`
+uses): check, then insert. A replay therefore adds nothing.
 
 An episode closes only on fresh evidence of the canonical resolution:
 
-- a claim or lease by a qualified worker;
+- a qualified claim or lease;
 - the handled event;
-- the settled envelope.
+- a settled envelope;
+- `left-population`.
 
-A recurrence opens a new episode. The single attention slot of R3 and R4 is
-not used as history or as general idempotency.
+A recurrence opens a new episode.
 
-### Duties bound to JSI role profiles (owner direction; OBJ-4)
+Journals and retention:
 
-No new store is added. Duties resolve at action time from existing substrate:
+- rooms: `WorkroomActivity`, 180 days, cascades with the room;
+- backlog items: `BacklogItemActivity`, 365 days;
+- roomless envelopes: counted per cycle and unpersisted (OBJ-3).
 
-- Workroom participant roles (`WorkroomParticipantRole`: accountable,
-  coordinator, contributor, specialist);
-- TAK `AuthorityBinding` and its grants, as read by `coordinator-eligibility.ts`;
-- JSI qualification records (`jsi-qualification.ts`: job `{id, version}`,
-  activity scope, and a ceiling of `operationKeys` with an oversight mode).
+C2 performs **no domain mutation, observability writes only**.
 
-| Duty | Bound role | Qualification it needs (existing substrate) |
+### Custody verdict and event findings (C2a)
+
+**Event findings** are checked on every subject, whatever the lease or custody
+says. A valid lease never hides an unhandled event.
+
+- `reopen-fired`: the hold's event is machine-proven satisfied and its
+  canonical handler has not consumed it.
+- `review-due`: a deferral is past `deferReviewAt`. The free-text trigger is
+  not machine-proven.
+- `hold-owner-unavailable`: the hold's event owner is proven unavailable.
+
+**Hold kinds and their machine predicates.** Unsupported means `unknown`,
+never pending and never fired.
+
+| Hold kind | Pending when | Satisfied when | Event owner, and viability |
+|---|---|---|---|
+| `source` (child room) | No native child success, stop or receipt exists for the exact child, stage, cycle and iteration named on the edge | That receipt exists and the parent's child-completion handler has not consumed it | The child-completion handler (`drive-child-rooms`, `workroom-drive-children`). Viable while the child room is not in violation. |
+| `decision` | The decision interaction has no recorded outcome | An outcome is recorded | The decision's owner principal. Viable while that principal is active. |
+| `runtime` (capacity) | The provider `resetAt` plus the canonical grace is ahead | It has passed | The room's executor, or the drive |
+| `person` | Always, while unresolved | The resolver records the outcome | The `resolverRef` principal. Viable while the principal is active and still appointed. A person without a Workroom lease is viable. |
+| `system` | Only where a named predicate exists for that system | As defined by that predicate | Otherwise `unknown` |
+| Standing scheduled wait | The shape's next scheduled wake is ahead | The wake passed and the room was not woken | The drive |
+| Deferral (backlog) | `deferReviewAt` is ahead | Not applicable; a passed date produces `review-due` | `deferOwnerPrincipalId`. Viable while that principal is active. |
+| Legacy edge with incomplete metadata | Not a hold | Not applicable | Counted. The relation writer already rejects new incomplete edges. |
+
+**Custody precedence, Workroom.** The first matching row wins.
+
+| Order | Facts (existing liveness verdicts) | Custody verdict |
 |---|---|---|
-| Detect (classify, read-only) | none; the platform drive runs it | No authority; read-only |
-| Route a violation | The participant in the `coordinator` role (the Process Overseer) | `coordinatorEligibility`: `authorityBinding` eligible for the room's shape, and `jsi` eligible for the coordination job |
-| Assign a receiver (C3b only) | The same coordinator role, acting through a named service actor | An authority binding grant covering the reassign and claim operations, and a JSI ceiling whose `operationKeys` include `reassign_workroom_executor` and `claim_backlog_item_for_work` |
-| Hold and execute | The `contributor` or `specialist` worker role | A JSI qualification for the room's job and stage, active (not suspended or expired), with the stage's operations in its ceiling |
-| Answer for a hold's event | The hold's `resolverRef` principal, or its system owner | The resolver's own role profile |
-| Decide when nobody is eligible | The `accountable` participant (a person) | Engaged only per `escalation-is-a-gate-not-a-trust-tier` |
+| 1 | `delivered`, `execution-terminal`, `build-terminal`, or a terminal status | `reconcile` (R1, R2, R5, closeout) |
+| 2 | `recovery-required`, two live holders, or an unreadable lease or hold | `unknown`: no action; reported to the existing recovery projection |
+| 3 | A pending hold whose event owner is resolved and viable | `held` |
+| 4 | `live`; `paused` (provider reset plus grace, the canonical rule); `durable-wait`; `stalled` with an open PR; `lease-expired` still within `WORK_CAPSULE_PAUSE_GRACE_MS` | `live` custody. Progress is reported separately: heartbeat-only and `no-signal` count as custody but not as progress. |
+| 5 | `lease-expired` past the grace, with no row 3 or row 4 fact, whether or not there is an authored head | `lease-past-grace`. This is the WC-172B4642 regression. |
+| 6 | `idle-stale`, or a stale `executorRef` with no lease and no healthy build | `ownerless` |
+| 7 | A pending hold whose event owner is not viable | `ownerless`, together with the `hold-owner-unavailable` finding |
 
-If no coordinator-role principal is eligible, the route goes to the accountable
-participant. The existing `coordinator_jsi_ineligible` and
-`coordinator_authority_binding_ineligible` deviations stay visible through
-workroom-stall (BI-2A5F1E77). This must stay consistent with the agent-standards
-update in progress (SOAP, JSI, TAK, GAID), which is not awaited.
+**Custody precedence, backlog item** (populations: `in-progress`, `open` with
+`triageOutcome=build`, `deferred`).
 
-### Routing first, guarded takeover second (review finding 3, critical)
+| Order | Facts | Custody verdict |
+|---|---|---|
+| 1 | Done or retired | `reconcile` |
+| 2 | A conflicting claim (claimant and bound room disagree) | `unknown` |
+| 3 | `deferred` with complete deferral fields, the review date ahead and a viable owner | `held` |
+| 4 | A canonical claimant: `claimedById` or `claimedByAgentId` with an active `claimStatus` from the governed claim, and the claimant principal active. Or a bound Workroom whose custody is `live` or `held`. | `live`. A claimed item needs no Workroom lease. |
+| 5 | `in-progress`, or `open`+build, with neither of the above | `ownerless` (cause `unclaimed` or `stale-claim`) |
 
-**C3a, route-only.** For each violation the overseer writes one routing record
-(an episode route) and one attention item to the coordinator-role principal. It
-changes no lease, no claim and no stage. A roomless backlog item is routed to
-its accountable role, together with the governed claim
-(`claim_backlog_item_for_work`) as the step to take.
-`get_next_recommended_work` is advisory and is never used as a writer.
+**Custody precedence, envelope.**
 
-**C3b, guarded automated takeover (BI-C3640535).** It depends on BI-EBFFFE89,
-which is necessary but not sufficient. It requires:
+| Order | Facts | Custody verdict |
+|---|---|---|
+| 1 | Executed, failed, declined, cancelled or expired | `reconcile` |
+| 2 | Approved with an execution reservation (`resolvedAt` plus a task link) | `live`, owned by the execution attempt, whose TaskRun liveness then applies |
+| 3 | `proposed` with `expiresAt` null or ahead | `held`, awaiting a valid decision by the delegating user. A null deadline is a positive state, not a defect. |
+| 4 | `proposed`, `expiresAt` passed, not yet settled | `held`, lapsed and due for expiry, owned by the Concierge expiry. It becomes a violation only when the expiry run itself is overdue against its measured cadence. |
+| 5 | Obsolete-scope settlement inconclusive (for example a missing governance profile) | `unproven-stale`, a violation routed to coworker governance |
 
-- a named service actor that holds an authority binding;
-- a receiver selected separately, qualified by JSI for the room's job, stage
-  and company;
-- under the canonical lease lock, a recheck of the lease version, executor,
-  session generation, hold state, grants and source;
-- scope, permit and attempt fencing, so the prior writer cannot continue;
-- proof by a receipt plus the receiver's actual claim, start and readback, not
-  by the lease write alone.
+R4, the drive-hold tick budget, stays a separate, labelled check and raises no
+ownership escalation while a row-3 hold is valid.
 
-The overseer runs on the drive's already loaded snapshot, so changed or
-assigned rows are excluded from dispatch in the same cycle, or reloaded and
-fenced. Human, provider-managed and uncertain sessions stay on their existing
-paths. Until the refusal and race tests pass, the default is no mutation. Those
-tests cover:
+### Routing table, C3a (route-only)
 
-- same-holder renewal;
-- replacement;
-- parallel sweep and drive;
-- a live or unknown session;
-- changed grants, source or hold;
-- no eligible receiver.
+| Finding or verdict | Routed to | Projected by (existing source, extended) |
+|---|---|---|
+| Workroom `lease-past-grace` or `ownerless` | The coordinator-role principal resolved per OBJ-4; else the accountable participant | The `workroom-overseer` attention source |
+| `reopen-fired` | The canonical event handler (for `source`, the child-completion handler; for a standing wait, the drive), as a wake, never a generic edge delete or stage advance | The drive wake path |
+| `review-due` | `deferOwnerPrincipalId` | The backlog deferral attention, read from `BacklogItemActivity` |
+| `hold-owner-unavailable` | The coordinator role of the hold's room | The `workroom-overseer` source |
+| Backlog `ownerless` (roomless) | The item's accountable role, with the governed claim (`claim_backlog_item_for_work`) as the step. Only a human or coworker claims; no automated backlog claim in this revision. | The `workroom-overseer` source, extended to read route records from `BacklogItemActivity`. The room-local slot is not assumed. |
+| Envelope `unproven-stale` | Coworker governance, with a bounded follow-up | `orphaned-approval`, extended with an active-delegate, missing-profile branch. Today it filters on absence. |
+| `unknown` or `unresolved-scope` | Not routed. Counted for platform operators only. | Cycle summary |
 
-### Envelopes (review finding 4)
+Routing an unfilled-role gap to an authorized accountable owner informs that
+owner. It is not approval of any operation.
 
-R6 stays scope settlement only. Neither R6 nor the coordinator approves,
-denies or replays an envelope. The states are distinct and each is read back:
+### Duties bound to JSI and grants (OBJ-4)
 
-- awaiting a valid decision;
-- unproven stale;
-- proved obsolete (cancelled through obsolete-scope settlement);
-- expired (through `envelope-expiry`, the Concierge sweep every four hours).
+No new store is added. The authoritative JSI qualification carrier and its
+readers are owned by **BI-6DB95601**. The current read seam is a fixture and
+not production persistence or issuance (docs/architecture/job-specific-intelligence.md).
+Until BI-6DB95601 serves qualifications, every JSI answer below is `unserved`.
 
-A missing original governance profile is one fail-closed reason for
-"unproven stale". It is routed as typed evidence to coworker governance with a
-bounded follow-up, and the delegate is not reported as absent. For an envelope
-with a null `expiresAt`, there is no deadline: the envelope stays held only by
-its delegating user's decision, and is reported to coworker governance if
-unproven stale. Before any settlement, the current lapse is verified in the
-write itself. A race with execution reservation, cancellation or expiry
-proves no effect.
-
-Detection is per overseer cycle. Settlement follows the Concierge cadence, and
-both bounds are reported separately. A person deciding on another's behalf is
-the existing reasoned override (BI-7BCC87BB). It is not transferred authority
-and not an automated path.
-
-### Standards combination (review finding 5): proposed, not conformance
-
-| Rule | Source, edition and section to verify | Local applicability | Semantic loss | Status |
+| Duty | Versioned activity policy | Assignment and qualification source | Grant intersection (exact principal, company, operation, target, oversight) | When absent, unknown or unserved |
 |---|---|---|---|---|
-| Stale records are reassigned | ITIL, the edition behind DPF's `itil5` slug, checked against PeopleCert's current publication; incident and service-request management practices, assignment | DPF adapts "one current assignee" to every open record and to AI coworkers | ITIL has no AI-actor model; DPF's adaptation goes further than the source | proposed |
-| One accountable party | COBIT 2019, organizational-structure component, RACI charts per management objective | The accountable participant, distinct from the executor lease | Accountability is not custody | proposed |
-| Stage-scoped ownership | IT4IT 3.0.1 value streams as crosswalked in `ea/it4it-crosswalk.ts` (not the 2.x R2D, D2C and S2P streams), with stage participation refs from `workroom-stage-it4it.ts` | Delivery shapes only | No organization or role assignment in the refs | proposed |
-| Team accountabilities | Scrum Guide 2020: Developers, Product Owner, Scrum Master | Informs role separation only | No per-item assignee in the source | candidate (no framework slug) |
-| WIP and item age | Kanban Guide: WIP control, work item age | Feeds the age measures | Source is flow-level | candidate (no framework slug) |
-| Responsibility assignment matrix | PMI RAM; no PMBOK edition or section bound | none yet | unbound | candidate |
+| Detect | None. A fixed system observer. | None | Authorized reads only. No power to act. | Not applicable |
+| Route (attention) | The room's coordination job `{id, version}` and its `activityKey`, as consumed by `resolveS5JsiEligibility` | The appointment is the `WorkroomParticipant` with role coordinator. Qualification is the JSI record for that principal and job from BI-6DB95601's reader. | A current admitted `AuthorityBinding` for that exact principal, with subjects and a grant key covering attention or route on that room's company, plus a GAID identity. Not shape-wide eligibility. | Route to the accountable participant, informational only, and record `qualified-target-unavailable` |
+| Assign (C3b) | The same coordination job, with an operation covering reassignment | Coordinator appointment plus a served positive JSI record whose ceiling includes the reassign operation and whose oversight mode permits unattended effect | The exact binding and grant for the reassign operation on that room, plus a GPP permit for the effect | Hold. No automated assignment. Stays routed. |
+| Hold and execute | The room's job and stage activity | The receiver's served positive JSI record for job, stage and company, plus a participant appointment as contributor or specialist | The receiver's own binding and permit for the stage's operations | Hold. Not a receiver. |
+| Answer a hold event | The resolver's own role policy | The `resolverRef` principal, or the system owner, by hold kind | That owner's existing grants | Per the hold table: `unknown` |
 
-Rows are written to `EaFrameworkMapping` using its existing `notes`,
-`mappingType` and `semanticDisparity` fields. Edition and section go in the
-notes, because the model has no edition field. No new authority layer is added.
+The legacy `resolveCoordinatorEligibility` path loads bindings by shape and has
+no per-principal JSI input. It is never used as a grant or as proof of
+qualification. A fixture verdict is never promoted into a grant.
 
-The grace (`WORK_CAPSULE_PAUSE_GRACE_MS`) and the drive cron remain WWMD code
-constants and a safety minimum. A per-company review cadence is out of scope
-until an existing organization policy source is shown to carry it.
+### Guarded takeover, C3b (rooms only)
+
+C3b depends on BI-EBFFFE89 (necessary, not sufficient), on BI-6DB95601
+serving qualifications, and on C3a.
+
+The command mode is new: an **unattended reassign** inside the existing
+governed owners (`workroom-lease.ts` and the governed claim). A named service
+principal executes it, using its own binding and a GPP permit. It never goes
+through the legacy `reassignWorkCapsuleExecutor`, which supports live
+replacement and writes the actor as holder. It never impersonates the receiver.
+
+**Before commit**, under the canonical lease lock, compare-and-set on:
+
+- lease version, `executorRef` and session generation;
+- holder principal;
+- hold state and source version;
+- the receiver's served JSI and grants.
+
+Any mismatch refuses, and the room stays routed.
+
+Fencing: the permit and source version also bind the receiver's start, so the
+prior writer cannot continue. A revoked or ambiguous prior effect (an uncertain
+start or an unknown attempt) means the room holds and no takeover happens.
+
+**After commit**, the assignment is proven by the receipt plus the receiver's
+actual claim, start and readback. A lost or refused start leaves a bounded,
+owned `assignment-pending` state in the room's workspace state, with idempotent
+readback. It returns to routed after a bounded wait. There is never a second
+writer and never an abandoned fresh lease.
+
+Rows changed in a cycle are excluded from that cycle's drive dispatch.
+
+Backlog claims stay human or coworker-owned in this revision.
+
+### Envelopes, C4
+
+R6 stays scope settlement only. Neither R6 nor the coordinator approves, denies
+or replays an envelope. Owner-only decisions stay outside the admin path
+(`envelope-actions`).
+
+Two settlement paths stay distinct:
+
+- **Expiry** is the Concierge's due-and-unreserved compare-and-set
+  (`envelope-expiry`), which rechecks the lapse in the write.
+- **Obsolescence cancellation** uses its own bound proof
+  (`obsolete-scope-envelope`) and needs no lapse.
+
+For an unknown or raced result, the claim is only that this attempt had no
+effect. A reservation by another writer is reported, not assumed away.
+
+The Concierge four-hour cadence is a schedule, not a bound. Its due backlog and
+cap are measured and reported before any settlement bound is stated.
+
+### Standards: proposed mapping work
+
+| Rule | Source, edition and section to verify | Applicability | Semantic loss | Status |
+|---|---|---|---|---|
+| Stale records are reassigned | ITIL, the edition behind DPF's `itil5` slug, to be verified at clause level against PeopleCert's publication; incident and service-request management, assignment | DPF adapts this to every open record and to AI coworkers | No AI-actor model in the source | proposed |
+| One accountable party | COBIT 2019, organizational-structure component, RACI per management objective | The accountable participant, distinct from the executor lease | Accountability is not custody | proposed |
+| Stage-scoped ownership | IT4IT 3.0.1 value streams as crosswalked in `ea/it4it-crosswalk.ts`, with participation refs from `workroom-stage-it4it.ts` | Delivery shapes only | No organization or role assignment in the refs | proposed |
+| Team accountabilities | Scrum Guide 2020 | Role separation | No per-item assignee | candidate |
+| WIP and item age | Kanban Guide | Age measures | Flow-level only | candidate |
+| Responsibility assignment matrix | PMI RAM, no PMBOK edition bound | none | unbound | candidate |
+
+Rows go into `EaFrameworkMapping`, with edition, section and source link in its
+existing `notes`. A row is marked verified only after the exact clause has been
+checked. The grace and the drive cron stay WWMD safety constants.
 
 ## Acceptance
 
 | AC | Objectives | Statement |
 |---|---|---|
-| AC-1 | OBJ-1 | For every precedence row, a classifier test gives the expected verdict, including a valid pending `source` hold on a room with a stale author lease, which stays held. |
-| AC-2 | OBJ-1 | Unknown or contradictory evidence yields `unknown` with no action, and a terminal subject yields `reconcile`. |
-| AC-3 | OBJ-2 | Each sweep reports examined, overflow and the oldest unexamined age per company and carrier, and an unexamined subject is never reported as resolved. |
-| AC-4 | OBJ-2, OBJ-4 | C3a routes each violation once to the coordinator-role principal resolved from participant role, authority binding and JSI eligibility, or else to the accountable participant, and changes no lease, claim or stage. |
-| AC-5 | OBJ-2 | C3b mutates only after BI-EBFFFE89 lands and its refusal and race tests pass, with a named service actor, a separately bound qualified receiver, a recheck under the lock, fencing and readback of the receiver's claim. |
-| AC-6 | OBJ-3 | Episodes are keyed by organization, carrier, subject, cause and occurrence; a second cycle adds no duplicate effect; unresolved routed episodes stay open; recurrence opens a new episode. |
-| AC-7 | OBJ-2 | A waiting envelope whose original coworker lacks a governance profile is routed to coworker governance as unproven stale, and is never approved, denied or replayed by R6 or the coordinator. |
-| AC-8 | OBJ-4 | Changing a coordinator's JSI qualification to suspended changes the route target with no code change. |
-| AC-9 | OBJ-5 | On an isolated Windows DEV restaurant company, the deployed scheduler, through normal paths, classifies and routes: a roomless due item, a roomless build item, a room past grace, a satisfied hold and a stale envelope. The checks hold: the valid parked control stays held; the live writer is untouched; no-eligible goes to the accountable participant; nothing crosses to a second company. |
+| AC-1 | OBJ-1 | A Workroom whose lease expired more than the grace ago, with no authored head, no open PR, no durable wait, no capacity reset ahead and no valid hold, classifies as lease-past-grace (the WC-172B4642 regression). |
+| AC-2 | OBJ-1 | A valid pending source hold whose child receipt is absent for its exact iteration stays held even when the author lease is stale, and becomes ownerless with hold-owner-unavailable when its event owner is not viable. |
+| AC-3 | OBJ-1 | An unhandled satisfied event or a due deferral is found while the subject also has a valid live lease. |
+| AC-4 | OBJ-1 | recovery-required, two live holders or an unreadable hold yields unknown with no route, and an unread input is never treated as a negative. |
+| AC-5 | OBJ-1 | Positive custody cases hold: a claimed backlog item with an active claimant and no Workroom lease is live, a proposed envelope with null expiresAt is held, and an approved envelope with an execution reservation is live under its attempt. |
+| AC-6 | OBJ-3 | Episodes are keyed by organization, carrier, subject, cause and occurrence; a replay adds nothing; unresolved routed episodes stay open; a subject that leaves the population closes as left-population; recurrence opens a new episode; roomless envelopes are counted per cycle and labelled unpersisted. |
+| AC-7 | OBJ-2 | Each sweep reports examined, overflow, oldest unexamined and unsupported-population gaps per company, the rotation reaches every subject within its reported bound, and the due lane picks up a due subject outside the current rotation page. |
+| AC-8 | OBJ-2 | A subject with missing or conflicting company linkage is counted as unresolved-scope and is never routed, and no inferred or default organization is used. |
+| AC-9 | OBJ-2, OBJ-4 | C3a routes each finding once to the owner its routing table names, writes no lease, claim or stage, and records qualified-target-unavailable when no principal holds a current binding and served positive JSI. |
+| AC-10 | OBJ-4 | Contract now: with JSI unserved or unknown the route target and the C3b decision come from the per-principal resolver, never shape-wide eligibility, and no automated assignment occurs. |
+| AC-11 | OBJ-4 | Installed later, after BI-6DB95601 serves: revoking a coordinator's served qualification through the existing issuer changes the route target on the next cycle with no code change. |
+| AC-12 | OBJ-2 | C3b refuses on any compare-and-set mismatch, holds on a revoked or ambiguous prior effect, fences the prior writer, and proves assignment only by receipt plus the receiver's claim, start and readback. |
+| AC-13 | OBJ-2 | Envelope expiry settles only due and unreserved rows, obsolescence cancellation uses its bound proof without a lapse, and a missing-profile envelope with an active delegate is routed to coworker governance and never approved, denied or replayed. |
+| AC-14 | OBJ-5 | On an isolated Windows DEV restaurant company, the deployed scheduler routes the reservation-exception journey cases through normal paths, the valid parked control stays held, the live writer is untouched, no-eligible goes to the accountable participant, and a second company with the same role and shape names is never touched. |
 
-## Acceptance company and scenario (review finding 6)
+## Acceptance company and journey (C5)
 
-The acceptance company is an isolated restaurant company on the Windows DEV
-install (or a disposable DEV install), created through normal company
-onboarding with its room definitions and scoped staffing. It is not
-`load-demo-business` on the first deployment organization.
+The company is an isolated restaurant company on the Windows DEV install (or a
+disposable DEV install), created through normal onboarding.
 
-C5's first step names the scenario's canonical room, shape key and organization
-from the installed registry, and pins the deployed build identity. The proof is
-read back through the user-visible routed or assigned state and the command and
-settlement receipts. The opt-in two-table pg harness stays a separate
-regression. C5 claims installed evidence only for this archetype. Anything
-still outside the first bounded contract (for example C3b, if not yet proven)
-is labelled as such.
+The journey is **reservation exceptions**: a pending, needs-reschedule or
+overlap-quarantined `StorefrontBooking`, already projected by the
+`reservation-exception` attention source (BI-3DA1DFDC). The restaurant's
+front-of-house coworker prepares it in a Workroom, and the owner confirms it.
+
+The candidate shape is the restaurant archetype's projected room definition for
+that stage (`projectArchetypeRoomDefinitions`). A projected definition is not
+evidence. C5's first step must show an installed binding from that definition
+to a staffed, driven room occurrence before any coverage claim.
+
+C5 is recorded as a **bounded route-only release**. Safe assignment and its
+readback stay open in C3b. A joined claim later needs:
+
+- an actual authorized receiver claim and start;
+- a distinct no-eligible route;
+- episode closure on a canonical event;
+- no duplicate effect on replay;
+- cross-company denial for indistinguishable names.
+
+The opt-in pg harness stays a separate regression.
 
 ## Research: comparable implementations
 
-- **ServiceNow and Jira Service Management.** Assignment rules, SLA timers and
-  reassignment or escalation of unassigned or stale records.
-  - Adopt: a single current assignee and timer-driven staleness.
+- **ServiceNow and Jira Service Management.** Assignment rules, SLA timers,
+  reassignment.
+  - Adopt: one current assignee and timer-driven staleness.
   - Reject: a person by default.
 - **GitHub actions/stale and Jira automation stale-issue rules.**
   - Adopt: age detection.
-  - Reject: closing for inactivity. In DPF, paused work is not abandoned work,
-    so a valid hold is protected however old it is.
+  - Reject: closing for inactivity. In DPF, paused work is not abandoned work.
 - **Kubernetes coordination Leases and controller reconciliation.**
-  - Adopt: the lease means liveness only, and a loop reconciles desired state
-    against actual state.
-  - Reject: a single global leader. Each room keeps its own lease and
-    coordinator role.
+  - Adopt: the lease means liveness only, and reconciliation runs against
+    desired state.
+  - Reject: a global leader.
 
 ## Out of scope
 
 - Born-owned rooms: BI-80D690A0.
-- Onboarding role binding: BI-D8801F17. C3b and C5 receive staffing from it,
-  or show the existing installed binding.
-- New screens. Screens are built on demand.
+- Onboarding role binding: BI-D8801F17. C3b and C5 consume it or show the
+  installed binding.
+- The authoritative JSI carrier: BI-6DB95601.
+- New screens.
 - Any WWWD-tunable cadence.
