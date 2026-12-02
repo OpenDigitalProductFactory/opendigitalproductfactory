@@ -214,6 +214,16 @@ target is `design`; BI-CAB5D233); without it `routeToPlatformReviewer` is
 not-applicable and the steward never opens. Token-bound `request_coworker` from
 a credentials client stays refused.
 
+**Repository-backed spec approval (BI-B420985F).** After the current design-spec
+passes, the spec-approval route excludes the design-spec reviewer and the artifact
+author, including agent aliases of those principals. A steward may issue both
+packets, but cannot substitute the same reviewing actor for both decisions. The
+approver still needs the existing review and source-read grants. If no distinct
+eligible approver remains, the `design-checklist-reviewer` role owns the
+`no-eligible-reviewer` hold. Assign or activate a qualified distinct approver and
+retry the exact Workroom recovery. Do not dispatch the design reviewer again or
+record approval to clear the hold.
+
 Build Studio plan rooms (BI-27519C1A): review admission asks the Build Studio
 issuer the dispatcher used whether a review is owed, never the item projection.
 A build whose plan raised its shape owes a plan review the projection does not
@@ -384,7 +394,7 @@ For a `feature` initiative:
 1. **Triage** the item (`triage_backlog_item`) — leaves `triaging`.
 2. **Author the artifacts**: canonical design spec (with the Research & Benchmarking section) + phased plan under `docs/superpowers/`, DCO-signed and **pushed** to a resolvable branch.
 3. **Bind the Workroom** to the item with real `baseSha` + `headSha` pointing at the pushed artifact (`adopt_worktree`).
-4. **Get the recovery packet** (`claim_backlog_item_for_work`) → dispatch: research (AGT-WS-BUILD), design-spec + spec-approval (AGT-WS-REVIEW), architecture-review (AGT-WS-EA).
+4. **Get the recovery packet** (`claim_backlog_item_for_work`) → dispatch: research (AGT-WS-BUILD), design-spec (AGT-WS-REVIEW), spec-approval (a distinct qualified reviewer for the repository-backed design), architecture-review (AGT-WS-EA).
 5. **Baseline minted** by spec-approval → **record plan-coverage** (`record_plan_backlog_coverage`, binds to the baseline) → dispatch plan-review (AGT-WS-REVIEW).
 6. **Implement**; land the change via the normal PR/merge-queue path (build gate is provenance-blind — governance approves the *evidence*).
 7. **Completion**: `record_execution_evidence` (delivery) → dispatch acceptance-review + `record_product_outcome_observation` (AGT-WS acceptance-reviewer) → close.

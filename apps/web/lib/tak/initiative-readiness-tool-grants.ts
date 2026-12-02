@@ -11,6 +11,7 @@ import type { ToolDefinition } from "@/lib/mcp-tool-types";
 import { createObjectiveMappingRequestKey } from "@/lib/mcp-task-objective-mapping-request-key";
 import { formatInitiativeReviewObjective, IMMUTABLE_REVIEW_READER_TOOL as IMMUTABLE_READER_TOOL } from "./initiative-review-objective";
 import { BUILD_ARTIFACT_REVISION_READER_TOOL } from "./terminal-tool-policy";
+import { specApprovalSeparation, type SpecApprovalSeparationDb } from "./spec-approval-separation";
 
 export type InitiativeReadinessLane = {
   capability: NonNullable<ToolDefinition["requiredCapability"]>;
@@ -156,6 +157,8 @@ export type InitiativeReviewerRecovery = {
      *
      * - "no-eligible-reviewer": nobody holds the grant in a production, active,
      *   unarchived state. Somebody must be assigned or activated.
+     * - "reviewer-independence-unavailable": the current design review or the
+     *   relevant principal identities could not be verified.
      * - "dispatch-context-required": an eligible reviewer WAS found, but no
      *   Workroom branch + immutable head was supplied to bind the request to.
      *   Nothing is wrong with the reviewer roster.
@@ -169,7 +172,7 @@ export type InitiativeReviewerRecovery = {
      * caller hunting for missing grants instead of supplying what is actually
      * missing.
      */
-    reason: "no-eligible-reviewer" | "dispatch-context-required" | "no-canonical-artifact" | "no-eligible-evidence" | "research-evidence-required";
+    reason: "no-eligible-reviewer" | "reviewer-independence-unavailable" | "dispatch-context-required" | "no-canonical-artifact" | "no-eligible-evidence" | "research-evidence-required";
     nextAction: string;
   }>;
   /**
@@ -224,10 +227,11 @@ export type GrantHolderRow = {
   };
 };
 
-export type ReviewerRouteDb = {
+export type ReviewerRouteDb = SpecApprovalSeparationDb & {
   agentToolGrant?: { findMany(args: unknown): Promise<GrantHolderRow[]> };
   backlogItem?: { findUnique?(args: { where: { itemId: string }; select: { claimedByAgentId: true } })
     : Promise<{ claimedByAgentId: string | null } | null> };
+
 };
 
 /**
@@ -395,6 +399,23 @@ export async function resolveInitiativeReviewerRecovery(input: {
       && requiredGrants.every((grant) => grantsByAgent.get(row.agent.agentId)?.has(grant))
       && (!entry.route.lane.independent || row.agent.agentId !== input.currentAgentId)
       && (!independentDisposition || row.agent.agentId !== claimant?.claimedByAgentId));
+    const design = input.canonicalArtifact;
+    const separation = entry.gate === "spec-approval" && input.dispatchContext && design?.resolved
+      && (!design.kind || design.kind === "repo-blob-at-commit") && input.decision.subject.kind === "backlog-item"
+      ? await specApprovalSeparation(input.db, input.decision.subject.id, input.dispatchContext.repositoryFullName,
+        design, candidates.map((candidate) => candidate.agent.agentId))
+      : null;
+    if (separation?.state === "unavailable") {
+      escalations.push({
+        accountableRole: entry.role, toolName: entry.route.toolName, grant: entry.route.lane.grant,
+        reason: "reviewer-independence-unavailable",
+        nextAction: "Verify the current design-spec receipt and the reviewer and artifact author identities, then retry this Workroom's spec approval.",
+      });
+      continue;
+    }
+    if (separation?.state === "current-pass") {
+      candidates = candidates.filter((candidate) => !separation.excludedAgentIds.has(candidate.agent.agentId));
+    }
     if (input.isReviewerEligible) {
       const eligibility = await Promise.all(candidates.map(async (row) => ({ row, allowed: await input.isReviewerEligible!(row.agent.agentId) })));
       candidates = eligibility.filter((entry) => entry.allowed).map((entry) => entry.row);
@@ -508,9 +529,11 @@ export async function resolveInitiativeReviewerRecovery(input: {
       toolName: entry.route.toolName,
       grant: entry.route.lane.grant,
       reason: "no-eligible-reviewer",
-      nextAction: bindable
-        ? `Assign or activate a production reviewer with exact grants ${requiredGrants.join(" and ")} on the same agent; do not proxy the receipt.`
-        : `Assign or activate a production reviewer with exact grant ${entry.route.lane.grant}; do not proxy the receipt.`,
+      nextAction: separation?.state === "current-pass"
+        ? `Assign or activate a production approver distinct from the design-spec reviewer and artifact author, with exact grants ${requiredGrants.join(" and ")} on the same agent; then retry spec approval.`
+        : bindable
+          ? `Assign or activate a production reviewer with exact grants ${requiredGrants.join(" and ")} on the same agent; do not proxy the receipt.`
+          : `Assign or activate a production reviewer with exact grant ${entry.route.lane.grant}; do not proxy the receipt.`,
     });
   }
   return { reviewerRoutes, escalations, unroutable };
