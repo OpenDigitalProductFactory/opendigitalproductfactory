@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -229,6 +230,8 @@ export function registerLocalQueueObserver({
   identity,
   branch,
   sha,
+  kind,
+  leaseId,
   // BI-3A34D7A9: the session id the LEASE carries, which is the owning client
   // thread and no longer encodes this observer's token/pid. Defaults to the
   // observer's own id so pre-existing callers keep working unchanged.
@@ -247,6 +250,8 @@ export function registerLocalQueueObserver({
     ownerSessionId,
     branch,
     sha,
+    ...(kind ? { kind } : {}),
+    ...(leaseId ? { leaseId } : {}),
     registeredAt: now().toISOString(),
     startedAt,
   };
@@ -326,15 +331,21 @@ export function findQueueWaiter({
   directory,
   branch,
   sha,
+  kind,
+  leaseId,
   observerAlive = createObserverLivenessProbe(),
   excludePids = [],
 }) {
   // BI-F63D8202: the caller is still registered when it asks. Counting that
   // pid would make the first claim look like a waiter that already exists.
+  // Branch/SHA-only callers retain their diagnostic view. A claim lookup
+  // must supply both identifiers and never treats an unbound observer as a match.
+  const exact = kind !== undefined || leaseId !== undefined;
   const excluded = new Set(excludePids);
   const records = readObserverRecords(directory)
     .map(({ record }) => record)
     .filter((record) => record.branch === branch && record.sha === sha)
+    .filter((record) => !exact || (Boolean(kind && leaseId) && record.kind === kind && record.leaseId === leaseId))
     .filter((record) => !excluded.has(record.pid));
   const alivePids = records.filter((record) => observerAlive(record).alive).map((record) => record.pid);
   return {
@@ -343,6 +354,22 @@ export function findQueueWaiter({
     pids: records.map((record) => record.pid),
     alivePids,
   };
+}
+
+/** Replace only this observer's binding without dropping its liveness record. */
+export function replaceLocalQueueObserverLease({ path, token, leaseId }) {
+  const record = readObserver(path);
+  if (record?.observerToken !== token || !record.kind || !leaseId) return false;
+  if (record.leaseId === leaseId) return true;
+  const temporary = path + "." + randomUUID() + ".tmp";
+  writeFileSync(temporary, JSON.stringify({ ...record, leaseId }) + "\n", { flag: "wx" });
+  try {
+    if (readObserver(path)?.observerToken !== token) return false;
+    renameSync(temporary, path);
+    return true;
+  } finally {
+    try { unlinkSync(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
 }
 
 export function releaseLocalQueueObserver({ path, token }) {

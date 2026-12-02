@@ -9,6 +9,7 @@ import {
   DEFAULT_RESUME_INTERVAL_MS,
   RESUME_MARKER_ENV,
 } from "./lib/durable-wait-resumer.mjs";
+import { scriptArgv } from "./lib/script-argv.mjs";
 import { isEntryModule } from "./lib/entry-module.mjs";
 import { sourcePreflightRemedy } from "./lib/gate-exit-classification.mjs";
 import { advanceGateReservationPin } from "./lib/gate-reservation-handoff.mjs";
@@ -22,6 +23,7 @@ import {
 import {
   createGateObserverIdentity,
   registerLocalQueueObserver,
+  replaceLocalQueueObserverLease,
   releaseLocalQueueObserver,
 } from "./lib/local-queue-observer.mjs";
 
@@ -211,6 +213,7 @@ export async function resumeUntilAdmitted({
   sleepFn = sleep,
   log = () => {},
   random = Math.random,
+  onLeaseAdvance = () => {},
 }) {
   const giveUpAt = now() + deadlineMs;
   let attempts = 0;
@@ -236,6 +239,7 @@ export async function resumeUntilAdmitted({
       }
       if (handoff.valid) {
         currentArgv = handoff.argv;
+        onLeaseAdvance(handoff.leaseId);
         log("queue-reservation-handoff", { priorLeaseId: handoff.priorLeaseId, leaseId: handoff.leaseId });
       }
     }
@@ -257,6 +261,22 @@ export async function resumeUntilAdmitted({
   }
 }
 
+function observerReservation(argv) {
+  const target = argv[0]?.split(/[/\\]/).at(-1);
+  const kind = target === "gate-worktree.mjs" ? "gate"
+    : target === "dev-preview-queue-resume.mjs" ? "preview" : undefined;
+  if (!kind) return {};
+  try {
+    const { values } = utilParseArgs({
+      args: scriptArgv(argv.slice(1)), strict: false, allowPositionals: true,
+      options: { "resume-lease-id": { type: "string" } },
+    });
+    return { kind, leaseId: values["resume-lease-id"] };
+  } catch {
+    return { kind };
+  }
+}
+
 async function main() {
   const options = parseResumerArgs(process.argv.slice(2));
   if (options.gateArgv.length === 0) {
@@ -274,6 +294,7 @@ async function main() {
       observerPath = registerLocalQueueObserver({
         directory: options.observerDirectory,
         identity,
+        ...observerReservation(options.gateArgv),
         ownerSessionId: options.ownerSessionId || identity.ownerSessionId,
         branch: options.branch,
         sha: options.sha,
@@ -293,6 +314,9 @@ async function main() {
       intervalMs: options.intervalMs,
       deadlineMs: options.deadlineMs,
       cwd: options.gateCwd,
+      onLeaseAdvance: leaseId => {
+        if (observerPath) replaceLocalQueueObserverLease({ path: observerPath, token: identity.token, leaseId });
+      },
       log,
     });
     log("finished", { code, attempts, blockedAttempts, outcome });
