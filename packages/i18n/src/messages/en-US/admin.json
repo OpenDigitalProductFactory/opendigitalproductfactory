@@ -181,6 +181,8 @@
     "intro": "Each morning the sweep checks work waiting for acceptance. When this is on, it closes the items that already pass every completion check, and nothing that needs a decision.",
     "recordProblem": "The saved setting is incomplete or for something else, so the sweep closes nothing. Allow it again to fix it.",
     "allowedBy": "Allowed by",
+    "allowedItems": "Allowed backlog items",
+    "authorizingDecision": "Authorizing decision",
     "reason": "Reason",
     "limit": "Limit",
     "limitValue": "Up to {$limit} items per run",
