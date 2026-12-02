@@ -1,14 +1,41 @@
 import type { RegisteredToolDefinition, ToolResult } from "@/lib/mcp-tool-types";
+import type { ToolCallConsequenceRefiner } from "@/lib/tool-consequence";
 import type { ToolPack } from "../tool-pack";
+
+const refineUpgradeConsequence: ToolCallConsequenceRefiner = async ({ params, context }) => {
+  if (Object.hasOwn(params, "targetBinding") || Object.hasOwn(params, "confirmedReadyToSwapMaxMs")) {
+    const { parseExactUpgradeConfirmation, validateExactUpgradeConfirmation } = await import("@/lib/self-upgrade/exact-confirmation");
+    const parsed = parseExactUpgradeConfirmation(params);
+    const delegated = parsed.kind === "exact"
+      && (await validateExactUpgradeConfirmation(parsed.confirmation, context?.agentId)).ok;
+    return delegated
+      ? { consequence: null, reason: "governed-exact-nonproduction-upgrade" }
+      : { consequence: "irreversible", reason: "unverified-exact-upgrade-confirmation" };
+  }
+  if (Object.keys(params).some((key) => key !== "reason") ||
+      (params["reason"] !== undefined && typeof params["reason"] !== "string")) {
+    return { consequence: "irreversible", reason: "non-routine-upgrade-request" };
+  }
+  const [{ prisma }, { loadInstanceStance, prismaInstanceStanceStore }] = await Promise.all([
+    import("@dpf/db"),
+    import("@/lib/install/instance-stance"),
+  ]);
+  const stance = await loadInstanceStance(prismaInstanceStanceStore(prisma));
+  return stance.environmentClass === "development" && stance.primaryPurpose === "evolve-dpf"
+    ? { consequence: null, reason: "governed-development-upgrade-request" }
+    : { consequence: "irreversible", reason: "upgrade-request-outside-development" };
+};
 
 const definitions: RegisteredToolDefinition[] = [
   {
     name: "request_self_upgrade",
     description:
-      "Request the governed portal self-upgrade pipeline. Inside the maintenance window it queues the same run path as the operator control; outside the window, or during an operator blackout, nothing runs now — the request is deferred to the next window (status deferred_to_window, with runAt saying when the scheduled upgrade picks it up). An operator can still deploy immediately from /ops/self-upgrade. Routine requests also wait for the release batch: when fewer merged updates have accumulated than the batch threshold, it returns a batch-below-threshold result with the pending tally instead of queueing — wait for the batch to deploy before validating live.",
+      "Request the governed portal self-upgrade pipeline. Inside the maintenance window it queues the same run path as the operator control; outside the window, or during an operator blackout, nothing runs now — the request is deferred to the next window (status deferred_to_window, with runAt saying when the scheduled upgrade picks it up). An operator can still deploy immediately from /ops/self-upgrade. Routine requests also wait for the release batch: when fewer merged updates have accumulated than the batch threshold, it returns a batch-below-threshold result with the pending tally instead of queueing — wait for the batch to deploy before validating live. On an installer-attested development/test install, a coworker with a recorded self-upgrade grant can instead confirm an exact release using both fields returned by get_self_upgrade_queue_status({ includeExactConfirmation: true }). Exact confirmations are not deferred.",
     inputSchema: {
       type: "object",
       properties: {
+        targetBinding: { type: "string", description: "Signed release binding from the queue status exactConfirmation. Supply together with confirmedReadyToSwapMaxMs." },
+        confirmedReadyToSwapMaxMs: { type: "integer", description: "Exact maintenance limit from the same queue status exactConfirmation." },
         reason: {
           type: "string",
           description: "Optional short audit tag for the request origin.",
@@ -22,20 +49,7 @@ const definitions: RegisteredToolDefinition[] = [
     sideEffect: true,
     // Execution retains its controls; a delegated DEV agent may request admission.
     consequence: "irreversible",
-    consequenceForCall: async ({ params }) => {
-      if (Object.keys(params).some((key) => key !== "reason") ||
-          (params["reason"] !== undefined && typeof params["reason"] !== "string")) {
-        return { consequence: "irreversible", reason: "non-routine-upgrade-request" };
-      }
-      const [{ prisma }, { loadInstanceStance, prismaInstanceStanceStore }] = await Promise.all([
-        import("@dpf/db"),
-        import("@/lib/install/instance-stance"),
-      ]);
-      const stance = await loadInstanceStance(prismaInstanceStanceStore(prisma));
-      return stance.environmentClass === "development" && stance.primaryPurpose === "evolve-dpf"
-        ? { consequence: null, reason: "governed-development-upgrade-request" }
-        : { consequence: "irreversible", reason: "upgrade-request-outside-development" };
-    },
+    consequenceForCall: refineUpgradeConsequence,
   },
   {
     name: "repair_promoter_image",
@@ -56,10 +70,10 @@ const definitions: RegisteredToolDefinition[] = [
   {
     name: "get_self_upgrade_queue_status",
     description:
-      "Read the release-batch queue state for the governed self-upgrade: how many merged updates (PRs) are pending since the deployed lineage, the batch threshold and max-wait valve, and whether a routine upgrade is currently eligible. Use it to decide whether an upgrade is imminent or more updates are still to be tallied — if not imminent, keep working and validate live after the batch deploys. Read-only.",
+      "Read the release-batch queue state for the governed self-upgrade: how many merged updates (PRs) are pending since the deployed lineage, the batch threshold and max-wait valve, and whether a routine upgrade is currently eligible. Use it to decide whether an upgrade is imminent or more updates are still to be tallied — if not imminent, keep working and validate live after the batch deploys. Read-only. Set includeExactConfirmation to obtain the verified release binding and maintenance limit when your recorded grant and installation permit exact confirmation.",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: { includeExactConfirmation: { type: "boolean", description: "Include the current signed release and maintenance maximum for a delegated non-production exact request." } },
       required: [],
     },
     workroomAccess: "outside-workroom",
@@ -97,10 +111,21 @@ async function requestSelfUpgradeTool(
   context?: { agentId?: string },
 ): Promise<ToolResult> {
   const { requestSelfUpgrade } = await import("@/lib/self-upgrade/request");
+  const { parseExactUpgradeConfirmation } = await import("@/lib/self-upgrade/exact-confirmation");
+  const parsed = parseExactUpgradeConfirmation(params);
+  if (parsed.kind === "invalid") return {
+    success: false, error: "invalid-exact-confirmation",
+    message: "Supply the release binding and exact maintenance limit together. Force and other overrides are not supported.",
+  };
   const result = await requestSelfUpgrade({
-    requestedBy: `mcp:${auditTag(params, context)}`,
+    requestedBy: `mcp:${parsed.kind === "exact" ? context?.agentId ?? "agent" : auditTag(params, context)}`,
     actorKind: "agent",
+    ...(parsed.kind === "exact" ? { exact: { confirmation: parsed.confirmation, agentId: context?.agentId } } : {}),
   });
+
+  if (result.status === "exact_confirmation_refused") {
+    return { success: false, error: result.reason, message: result.message };
+  }
 
   if (result.status === "queued") {
     return {
@@ -217,7 +242,9 @@ async function repairPromoterImageTool(): Promise<ToolResult> {
   };
 }
 
-async function getSelfUpgradeQueueStatusTool(): Promise<ToolResult> {
+async function getSelfUpgradeQueueStatusTool(
+  params: Record<string, unknown>, _userId: string, context?: { agentId?: string },
+): Promise<ToolResult> {
   const [
     { resolveReleaseBatchStatus },
     { getSelfUpgradeConfig },
@@ -249,6 +276,11 @@ async function getSelfUpgradeQueueStatusTool(): Promise<ToolResult> {
       .catch(() => null),
   ]);
   const support = batch.support;
+  const exactConfirmation = params.includeExactConfirmation === true
+    && support.enabled && support.targetKind === "release-artifact"
+    ? await (await import("@/lib/self-upgrade/exact-confirmation"))
+      .readExactUpgradeConfirmation(context?.agentId).catch(() => null)
+    : null;
   // BI-3CA18934: the unattended path is throttled by checkIntervalHours and
   // gated by window/cooldown/blackout, none of which this status consulted. It
   // reported routineUpgradeEligible:true while the next unattended check was 22
@@ -262,6 +294,7 @@ async function getSelfUpgradeQueueStatusTool(): Promise<ToolResult> {
     success: true,
     message: support.message ?? batch.summary,
     data: {
+      ...(exactConfirmation ? { exactConfirmation } : {}),
       configuredEnabled: support.configuredEnabled,
       supported: support.supported,
       enabled: support.enabled,
