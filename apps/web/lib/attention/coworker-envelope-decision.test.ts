@@ -4,8 +4,8 @@ import {
   envelopeIdFromExecutionResult,
   originalToolParameters,
   summarizeCoworkerEnvelopeDecision,
-  envelopePrimaryDecision,
 } from "./coworker-envelope-decision";
+import { envelopePrimaryDecision } from "./envelope-answer-first";
 
 const RESEARCH = {
   toolName: "record_initiative_evidence",

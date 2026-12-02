@@ -42,7 +42,8 @@ describe("PATCH /api/v1/ops/backlog/:id terminal readiness", () => {
     });
   });
 
-  it("returns a stable conflict and never directly writes done when readiness denies completion", async () => {
+  it.each(["open", "retired"])("returns a stable conflict for %s and never directly writes done", async (status) => {
+    mocks.findUnique.mockResolvedValueOnce({ id: "bi-row", itemId: "BI-123", status, organizationId: "org-1" });
     const response = await PATCH(new Request("http://localhost/api/v1/ops/backlog/bi-row", {
       method: "PATCH",
       body: JSON.stringify({ status: "done" }),
@@ -57,7 +58,7 @@ describe("PATCH /api/v1/ops/backlog/:id terminal readiness", () => {
     });
     expect(mocks.completeTerminal).toHaveBeenCalledWith(expect.objectContaining({
       itemId: "BI-123",
-      expectedStatus: "open",
+      expectedStatus: status,
       actor: expect.objectContaining({ actorRef: "user-1" }),
     }));
     expect(mocks.updateItem).not.toHaveBeenCalled();

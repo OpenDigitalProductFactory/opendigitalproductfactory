@@ -23,6 +23,9 @@ import {
   OrgDecisionCaptureList,
   type OpenOrgDecision,
 } from "@/components/wiki/OrgDecisionCaptureList";
+import { presentDecisionAnswerFirst } from "@/lib/decision/decision-answer-first";
+import { issueReviewDisclosure } from "@/lib/decision/review-disclosure";
+import { auth } from "@/lib/auth";
 import { GapAnswerForm } from "./gap-answer-form";
 import { WeightProposalForm } from "./weight-proposal-form";
 import { listOpenWeightAdjustmentProposals } from "@/lib/decision-perspective/weight-proposal-store";
@@ -43,7 +46,7 @@ export const metadata = {
 };
 
 import { listCraftConsultDemand } from "@/lib/decision-perspective/craft-consult-demand";
-import { ownerRulingQueueWhere } from "@/lib/decision-perspective/owner-ruling-queue";
+import { OWNER_RULING_OPEN_SELECT, openForOwnerRuling, ownerRulingQueueWhere } from "@/lib/decision-perspective/owner-ruling-queue";
 
 import { humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
 
@@ -181,17 +184,13 @@ export default async function DecisionReviewPage({
       // inline capture loop's inbox (BI-9677364B).
       prisma.decisionInteraction.findMany({
         // BI-EB5E9BE3: ownership, not route. See owner-ruling-queue.ts.
-        where: ownerRulingQueueWhere(organizationProfileIds, Prisma.DbNull),
+        where: ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull),
         orderBy: { createdAt: "desc" },
         take: 20,
         select: {
+          ...OWNER_RULING_OPEN_SELECT,
           interactionId: true,
-          profileId: true,
-          domainClass: true,
-          question: true,
           riskTier: true,
-          outcomeType: true,
-          escalationRoute: true,
           createdAt: true,
           scoredOptions: true,
           recommendedOptionId: true,
@@ -265,10 +264,30 @@ export default async function DecisionReviewPage({
   // an outage must never widen what a single answer resolves. The capture action
   // re-derives the same clusters server-side, so what the card claims to close
   // and what actually closes cannot drift apart.
-  const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(openOrgRows);
-  const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => ({
+  // BI-713DF34D: the same rule as the answer page and the capture write, so a
+  // withdrawn row is neither offered nor counted among what one answer closes.
+  const { clusters: orgClusters } = await clusterDecisionReviewRowsSemantic(
+    openForOwnerRuling(openOrgRows, organizationProfileIds),
+  );
+  // BI-713DF34D: each card's list is signed for this person and this
+  // question, and the answer returns the signature, not ids, so an answer
+  // can close only what this card showed.
+  const actor = (await auth())?.user?.id ?? null;
+  const openOrgDecisions: OpenOrgDecision[] = orgClusters.map(({ representative: row, members }) => {
+    const alsoCloses = members
+      .filter((m) => m.interactionId !== row.interactionId)
+      .map((m) => ({ interactionId: m.interactionId, question: m.question }));
+    return {
     interactionId: row.interactionId,
-    question: row.question,
+    // BI-713DF34D: the card leads with one plain sentence; the recorded
+    // wording, ids and evidence included, stays one disclosure away.
+    ...(() => {
+      // The platform's own question leads: its plain first sentence, or the
+      // recorded question itself when it has none; never a caller's brief.
+      const answerFirst = presentDecisionAnswerFirst({ question: row.question, outcomePayload: row.outcomePayload, awaitingAnswer: true });
+      if (answerFirst.recordedQuestion) return { question: answerFirst.recordedQuestion, fullQuestion: undefined };
+      return { question: answerFirst.ask, fullQuestion: answerFirst.askIsWholeQuestion ? undefined : row.question };
+    })(),
     riskTier: row.riskTier,
     outcomeType: row.outcomeType,
     createdAt: row.createdAt.toISOString(),
@@ -280,11 +299,14 @@ export default async function DecisionReviewPage({
     recommendedOptionId: row.recommendedOptionId ?? null,
     occurrenceCount: members.length,
     // The operator must see what one answer will close (design §"show the
-    // operator what is being collapsed"), not just a count.
-    variantQuestions: members
-      .filter((m) => m.interactionId !== row.interactionId)
-      .map((m) => m.question),
-  }));
+    // operator what is being collapsed"), not just a count. Only these can
+    // close, through the signed disclosure (BI-713DF34D).
+    alsoCloses,
+    disclosure: actor && alsoCloses.length > 0
+      ? issueReviewDisclosure({ actor, selected: row.interactionId, shown: alsoCloses })
+      : null,
+    };
+  });
 
   const findings = buildReviewFindings({
     conflicts: conflictRows as ConflictRow[],

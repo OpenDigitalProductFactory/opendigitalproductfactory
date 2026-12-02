@@ -74,7 +74,7 @@ edge into the runner, the readiness composer or `lib/self-upgrade/quiescence.ts`
 
 A definition also declares its reach. `sideEffect` plus `consequence` (`outward` | `irreversible` | `authority`) is what puts a tool behind the consult-before-consequential-act gate, and an `outward` tool additionally names whose stance governs it with `consequenceScope`: `business` (default, WWWD-alignment-gated) or `platform` (platform development or operations that leave the install, such as `create_portal_pr` or `contribute_to_hive`; receipted and outward-reviewed, never scored against the customer business stance). Declare both on the tool; never infer them from the pack name (BI-63B14D4B).
 
-A tool definition may also co-locate an optional declarative `approvalPresentation` descriptor (`lib/tool-approval-presentation.ts`, BI-CF03AA73) naming its plain-language owner question, concrete `what` and `impact` lines, optional `whyDefault` and `declineDoes` copy, reversibility posture, strict `allowedParams` allowlist, and human-readable `paramLabels`. The approval card reads that descriptor only when the captured arguments match `allowedParams` (and `allowEmptyParams` when `{}`) and the declared posture never weakens `consequence`; unexpected arguments or unregistered tools fail closed to the unverified hold presentation with all material facts surfaced. Presentation never alters authorization or execution binding.
+A tool definition may also co-locate an optional declarative `approvalPresentation` descriptor (`lib/tool-approval-presentation.ts`, BI-CF03AA73) naming its plain-language owner question, concrete `what` and `impact` lines, optional `whyDefault` and `declineDoes` copy, reversibility posture, strict `allowedParams` allowlist, and human-readable `paramLabels`. The approval card reads that descriptor only when the captured arguments match `allowedParams` (and `allowEmptyParams` when `{}`) and the declared posture never weakens `consequence`; unexpected arguments or unregistered tools fail closed to the unverified hold presentation with all material facts surfaced. Presentation never alters authorization or execution binding. A descriptor may also name a `quote` parameter shown in full as the proposition, `limit`/`limitWhen` scope lines, `materialParams` shown as exact terms, and an optional caller `approvalBrief` input that is explanation only, shown after the control (BI-713DF34D). When the terms depend on the call's actual target, the definition adds `resolveApprovalPresentation(params)`, read server-side when the inbox card is built; `record_owner_ruling` uses it so a business review and a Build Studio review state their real scope. A null result or a failure shows no presentation, never the static one. An unusable `approvalBrief` is refused at the admission boundary every transport shares in `governedExecuteTool`, before capability, authority or any approval request.
 
 ### Per-call effects under existing policy
 
@@ -181,6 +181,17 @@ default connection. The room stores the connection for reattach and addresses
 the session by its client GAID and thread ID. A steer request for a running turn
 on a driver without steering reports `capability-unavailable` and queues the
 input as the next turn.
+
+Its `verify-pr` action (BI-616132D0) takes the pull request's full `headSha`. It
+requests at most one no-write CI verification of a PR-custody room's exact head, as
+the authenticated caller. The work-capsules pack routes it to the repair launch's
+verification mode (`apps/web/lib/build/pr-ci-verify.ts`; see the
+[build gate runbook](build-gate-runbook.md)), so the runtime module never handles it.
+It is consequential like `start`. A successful request returns an opaque
+run identifier, not a passing verdict. Only a PR targeting `main` is admitted.
+Until the operator provisions the reviewed dispatcher pin, the tool returns
+`HOLD_PR_VERIFY_DISPATCH_IDENTITY_UNPROVISIONED` without reserving a run. If
+dispatch is uncertain, do not retry that head.
 
 `claim_backlog_item_for_work` and `adopt_worktree` accept `baseSha`/`headSha` as a
 full SHA or a prefix of 7 or more hex characters (BI-DF34D948). The handlers expand a

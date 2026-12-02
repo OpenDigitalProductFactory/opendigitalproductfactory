@@ -384,21 +384,20 @@ export async function loadCoworkerEnvelopeItems(
     // Observability must never affect the inbox it rides on.
   });
 
-  return allRows.map((row) => {
+  return Promise.all(allRows.map(async (row) => {
     const toolMeta = metadataByTool.get(row.manifestActionId);
+    const proposed = proposedByEnvelopeId.get(row.id);
     return coworkerEnvelopeToAttentionItem(
       {
         ...row,
-        ...(proposedByEnvelopeId.has(row.id)
-          ? { proposedParameters: proposedByEnvelopeId.get(row.id) }
-          : {}),
+        ...(proposedByEnvelopeId.has(row.id) ? { proposedParameters: proposed } : {}),
         consequence: toolMeta?.consequence ?? null,
-        approvalPresentation: toolMeta?.approvalPresentation ?? null,
+        approvalPresentation: await presentationFor(row, proposed, toolMeta),
         ...targetLabels.get(row.id),
       },
       nowMs,
     );
-  });
+  }));
 }
 
 /**
@@ -443,7 +442,7 @@ export async function loadOnBehalfEnvelopeItem(
     ...row,
     ...(proposed.has(row.id) ? { proposedParameters: proposed.get(row.id) } : {}),
     consequence: toolMeta?.consequence ?? null,
-    approvalPresentation: toolMeta?.approvalPresentation ?? null,
+    approvalPresentation: await presentationFor(row, proposed.get(row.id), toolMeta),
     ...targetLabels.get(row.id),
   }, nowMs);
   if (!item.envelope) return [item];
@@ -624,11 +623,15 @@ async function loadProposedParameters(
 
 /** Declared consequence and co-located presentation metadata from the tool registry.
  *  Display only: an unavailable registry fails closed to no presentation and none declared. */
-async function loadToolPresentationMetadata(
-  toolNames: string[],
-): Promise<Map<string, { consequence: ToolConsequence | null; approvalPresentation: ToolApprovalPresentation | null }>> {
+type ToolPresentationMetadata = {
+  consequence: ToolConsequence | null;
+  approvalPresentation: ToolApprovalPresentation | null;
+  resolveApprovalPresentation?: (params: Record<string, unknown>) => Promise<ToolApprovalPresentation | null>;
+};
+
+async function loadToolPresentationMetadata(toolNames: string[]): Promise<Map<string, ToolPresentationMetadata>> {
   const wanted = new Set(toolNames);
-  const out = new Map<string, { consequence: ToolConsequence | null; approvalPresentation: ToolApprovalPresentation | null }>();
+  const out = new Map<string, ToolPresentationMetadata>();
   if (wanted.size === 0) return out;
   try {
     const { PLATFORM_TOOLS } = await import("@/lib/mcp-tools");
@@ -637,6 +640,7 @@ async function loadToolPresentationMetadata(
         out.set(tool.name, {
           consequence: tool.consequence ?? null,
           approvalPresentation: tool.approvalPresentation ?? null,
+          ...(tool.resolveApprovalPresentation ? { resolveApprovalPresentation: tool.resolveApprovalPresentation } : {}),
         });
       }
     }
@@ -644,4 +648,22 @@ async function loadToolPresentationMetadata(
     // Display-only enrichment; the card falls back to "none declared" and unverified.
   }
   return out;
+}
+
+/**
+ * The presentation for one request (BI-713DF34D). A tool whose terms depend on
+ * its actual target resolves them from these exact parameters; if that target
+ * cannot be resolved the card shows no presentation, never the static terms.
+ */
+async function presentationFor(
+  row: CoworkerEnvelopeRow, proposed: unknown, meta: ToolPresentationMetadata | undefined,
+): Promise<ToolApprovalPresentation | null> {
+  if (!meta?.resolveApprovalPresentation) return meta?.approvalPresentation ?? null;
+  const params = originalToolParameters(proposed) ?? originalToolParameters(row.argsJson);
+  if (!params) return null;
+  try {
+    return await meta.resolveApprovalPresentation(params);
+  } catch {
+    return null;
+  }
 }

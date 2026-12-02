@@ -1,0 +1,122 @@
+# The protected default branch owns the verifier. The candidate contributes
+# dependency data only. Never use a candidate action, executable or cache.
+name: PR head verification
+run-name: "PR head verification ${{ inputs.request_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      head_sha:
+        description: Exact pull request head commit
+        required: true
+        type: string
+      base_sha:
+        description: Exact pull request base commit
+        required: true
+        type: string
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
+      request_id:
+        description: Opaque DPF reservation receipt
+        required: true
+        type: string
+      admission:
+        description: Signed short-lived DPF admission
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  admit:
+    name: Admit authorized DPF dispatch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require a first-attempt dispatch on protected main
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify the signed exact-source admission
+        run: node scripts/pr-head-verification.mjs admit
+
+  verify:
+    name: Verify dependency data without writes
+    needs: admit
+    concurrency:
+      group: dependency-head-verification-${{ inputs.pr_number }}-${{ inputs.head_sha }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERIFY_IMAGE: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: trusted/.node-version
+          package-manager-cache: false
+      - name: Recheck the admission before fetching any candidate source
+        run: node trusted/scripts/pr-head-verification.mjs admit
+      - name: Prove the signed base is in protected main history
+        env:
+          VERIFY_BASE: ${{ inputs.base_sha }}
+        run: node trusted/scripts/pr-head-verification.mjs verify-base trusted "$VERIFY_BASE" "$GITHUB_SHA"
+      - name: Fetch exact PR objects without checking out either snapshot
+        env:
+          VERIFY_HEAD: ${{ inputs.head_sha }}
+          VERIFY_BASE: ${{ inputs.base_sha }}
+          VERIFY_CONTENTS_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERIFY_HEAD" =~ ^[a-f0-9]{40}$ && "$VERIFY_BASE" =~ ^[a-f0-9]{40}$ ]]
+          objects="$RUNNER_TEMP/verify-objects"
+          git init --bare "$objects"
+          authorization="$(printf 'x-access-token:%s' "$VERIFY_CONTENTS_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $authorization" \
+            GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false \
+            git -C "$objects" fetch --no-tags --no-recurse-submodules --no-auto-maintenance --depth=1 -- \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$VERIFY_HEAD" "$VERIFY_BASE"
+      - name: Prepare bounded source snapshots and the pinned runtime
+        env:
+          VERIFY_HEAD: ${{ inputs.head_sha }}
+          VERIFY_BASE: ${{ inputs.base_sha }}
+        run: |
+          node trusted/scripts/pr-head-verification.mjs snapshot "$RUNNER_TEMP/verify-objects" "$VERIFY_HEAD" "$RUNNER_TEMP/verify-head"
+          node trusted/scripts/pr-head-verification.mjs snapshot "$RUNNER_TEMP/verify-objects" "$VERIFY_BASE" "$RUNNER_TEMP/verify-base"
+          docker pull "$VERIFY_IMAGE"
+      - name: Run trusted dependency guards in separate offline read-only containers
+        run: |
+          for side in head base; do
+            docker run --rm --pull never --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --pids-limit 64 \
+              --memory 768m --cpus 2 --entrypoint /usr/local/bin/node \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/trusted/scripts,target=/trusted/scripts,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/trusted/.node-version,target=/trusted/.node-version,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/verify-$side,target=/snapshot,readonly" \
+              "$VERIFY_IMAGE" /trusted/scripts/pr-head-verification.mjs diagnose /snapshot /trusted/.node-version > "$RUNNER_TEMP/verify-$side.json"
+          done
+      - name: Compare complete dependency guard reports
+        run: node trusted/scripts/pr-head-verification.mjs compare "$RUNNER_TEMP/verify-head.json" "$RUNNER_TEMP/verify-base.json"

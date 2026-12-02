@@ -15,7 +15,7 @@ describe("drive_workroom_runtime per-call consequence", () => {
   });
 
   it("keeps start, stop, decide and anything unknown consequential", async () => {
-    for (const action of ["start", "stop", "decide", "fly", undefined]) {
+    for (const action of ["start", "stop", "decide", "verify-pr", "fly", undefined]) {
       await expect(call(action)).resolves.toMatchObject({ consequence: "authority" });
     }
   });

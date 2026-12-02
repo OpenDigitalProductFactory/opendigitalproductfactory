@@ -81,7 +81,7 @@ export async function PATCH(
       ...(!isNowDone && wasDone ? { completedAt: null } : {}),
     };
 
-    if (isNowDone && !wasDone) {
+    if (isNowDone && existing.status !== "done") {
       const terminal = await completeBacklogItemTransition({
         itemId: existing.itemId,
         expectedStatus: existing.status,

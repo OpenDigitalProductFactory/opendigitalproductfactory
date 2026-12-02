@@ -21,6 +21,7 @@ import {
 } from "./terminal-transition-repository";
 import { refreshMergeSignalTrunk } from "./merge-delivery-signal";
 import { prepareCurrentDesignObservation } from "./canonical-artifact-discovery";
+import type { VerifiedDefectPrevention } from "../defect-prevention";
 
 type BacklogTerminalClient = BacklogCompletionDb & {
   $queryRawUnsafe(query: string, ...values: unknown[]): Promise<unknown>;
@@ -78,6 +79,7 @@ export async function completeBacklogItemTransition(args: {
   let acceptanceState = "missing";
   let closureFollowsDelivery = false;
   let customerReported = false;
+  let prevention: VerifiedDefectPrevention | null = null;
   // BI-DC2758DE: refresh the trunk the merge signal reads before the
   // transaction opens; the signal itself never touches the network.
   if (!args.dependencies?.resolveMergeDelivery) await refreshMergeSignalTrunk();
@@ -111,6 +113,8 @@ export async function completeBacklogItemTransition(args: {
         currentDesign: await currentDesign.admissionGuard(tx as never),
         db: tx,
         item: lockedItem,
+        closingActor: args.actor,
+        ...(args.additionalData ? { pendingEdits: args.additionalData } : {}),
         rawManifest: args.completionEvidence,
         transitionObject: { kind: "backlog-item", id: lockedItem.id, expectedVersion: args.expectedStatus, targetState: "done" },
         evaluatedAt,
@@ -126,6 +130,8 @@ export async function completeBacklogItemTransition(args: {
           effectiveShape: evaluated.decision.shapeDecision.effective,
           actor: args.actor, authority: args.authority });
         evaluated = await evaluateBacklogItemCompletion({ db: tx, item: lockedItem,
+          closingActor: args.actor,
+          ...(args.additionalData ? { pendingEdits: args.additionalData } : {}),
           currentDesign: await currentDesign.admissionGuard(tx as never),
           rawManifest: args.completionEvidence,
           transitionObject: { kind: "backlog-item", id: lockedItem.id, expectedVersion: args.expectedStatus, targetState: "done" },
@@ -135,6 +141,7 @@ export async function completeBacklogItemTransition(args: {
       acceptanceState = evaluated.acceptanceState;
       closureFollowsDelivery = evaluated.closureFollowsDelivery;
       customerReported = evaluated.customerReported;
+      prevention = evaluated.prevention ?? null;
       return {
         completionInputContext: evaluated.completionInputContext ?? null,
         governed: evaluated.governed,
@@ -156,6 +163,7 @@ export async function completeBacklogItemTransition(args: {
           // design spec or was recognised on the merge alone.
           hasDesignSpec: evaluated.hasDesignSpec,
           deliveryEvidenceRefs: evaluated.deliveryEvidenceRefs,
+          prevention,
           evaluatedAt,
         }),
       };
@@ -182,7 +190,8 @@ export async function completeBacklogItemTransition(args: {
           backlogItemId: lockedItem.id,
           kind: "status_change",
           summary: `${args.expectedStatus} → done${closure ? ` (${closure.payload.closureBasis}; acceptance ${closure.payload.acceptanceObligation})` : ""}`,
-          payload: { from: args.expectedStatus, to: "done", resolution, ...(closure?.payload ?? {}) },
+          payload: { from: args.expectedStatus, to: "done", resolution,
+            ...(closure?.payload ?? {}), ...(prevention ? { prevention } : {}) },
           recordedById: args.actor.humanContextRef,
           recordedByAgentId: args.actor.agentContextRef,
         } });

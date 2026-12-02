@@ -16,6 +16,9 @@ const { mockAuth, mockPrisma } = vi.hoisted(() => ({
     buildActivity: {
       create: vi.fn(),
     },
+    decisionPerspectiveProfile: { findUnique: vi.fn() },
+    principal: { findFirst: vi.fn() },
+    user: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -75,6 +78,54 @@ describe("captureDecisionInteraction", () => {
     await expect(captureDecisionInteraction({ buildId: "FB-123", interactionId: "DI-ABC123", outcomeType: "escalate", answer: "Approved with the recorded limits" })).resolves.toMatchObject({ captureType: "escalation" });
     expect(mockPrisma.escalationCapture.create).toHaveBeenCalledOnce();
     expect(mockPrisma.deferralCapture.create).not.toHaveBeenCalled();
+  });
+
+  function capturePlatformException(overrides: {
+    profile?: Record<string, unknown>;
+    user?: Record<string, unknown>;
+  } = {}) {
+    const choice = "no-prevention-possible";
+    mockPrisma.decisionInteraction.findUnique.mockResolvedValue(interactionRow({
+      gateKey: "build-studio", profileId: "platform-profile", question: "Prevention exception for BI-DEFECT: Fixture reason",
+      escalationRoute: "human", scoredOptions: [{ id: choice }],
+    }));
+    mockPrisma.decisionPerspectiveProfile.findUnique.mockResolvedValue({
+      ownerPrincipalId: "platform-owner", ownerOrganizationId: null, ...overrides.profile,
+    });
+    mockPrisma.principal.findFirst.mockResolvedValue({ id: "platform-owner" });
+    mockPrisma.user.findUnique.mockResolvedValue({
+      email: "owner@example.test", isActive: true, automationVerificationId: null, automationProfile: null,
+      automationSlot: null, automationExpiresAt: null, ...overrides.user,
+    });
+    return captureDecisionInteraction({ buildId: "FB-123", interactionId: "DI-ABC123", outcomeType: "escalate",
+      answer: "Confirmed the exception", chosenOptionId: choice });
+  }
+
+  it("attests a platform prevention exception recorded by the direct human owner of the WWMD profile", async () => {
+    await expect(capturePlatformException()).resolves.toMatchObject({ status: "captured" });
+    expect(mockPrisma.escalationCapture.create).toHaveBeenCalledWith({ data: expect.objectContaining({ resolverPrincipalId: "platform-owner" }) });
+    expect(mockPrisma.decisionInteraction.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ humanOutcome: expect.objectContaining({ directOwnerPrincipalId: "platform-owner" }) }),
+    }));
+  });
+
+  it.each([
+    ["the portal user is not the profile owner", { profile: { ownerPrincipalId: "different-owner" } }],
+    ["the profile belongs to an organization", { profile: { ownerOrganizationId: "fixture-org" } }],
+    ["the user has an automation verification ID", { user: { automationVerificationId: "fixture-verification" } }],
+    ["the user has an automation profile", { user: { automationProfile: "fixture-profile" } }],
+    ["the user has an automation slot", { user: { automationSlot: "fixture-slot" } }],
+    ["the user has an automation expiration", { user: { automationExpiresAt: new Date("2026-12-02T00:00:00Z") } }],
+    ["the user is inactive", { user: { isActive: false } }],
+    ["the user's email is empty", { user: { email: "" } }],
+  ] as const)("does not attest platform exception ownership when %s", async (_reason, overrides) => {
+    // Ordinary capture still works. Neither persisted record attests that
+    // this ruling was made by the direct human owner of the platform scope.
+    await expect(capturePlatformException(overrides)).resolves.toMatchObject({ status: "captured" });
+    expect(mockPrisma.escalationCapture.create).toHaveBeenCalledOnce();
+    expect(mockPrisma.escalationCapture.create.mock.calls[0]![0].data).not.toHaveProperty("resolverPrincipalId");
+    expect(mockPrisma.decisionInteraction.update).toHaveBeenCalledOnce();
+    expect(mockPrisma.decisionInteraction.update.mock.calls[0]![0].data.humanOutcome).not.toHaveProperty("directOwnerPrincipalId");
   });
 
   it.each(["independent_review", "decided"])("rejects owner capture for the recorded %s route", async (escalationRoute) => {

@@ -350,6 +350,31 @@ async function updateBacklogItemStatus(
       message: `cannot move ${itemIdRaw} from ${item.status} to ${target}`,
     };
 
+  if (params["recurrenceEvidenceId"] !== undefined) {
+    const evidenceId = typeof params["recurrenceEvidenceId"] === "string" ? params["recurrenceEvidenceId"].trim() : "";
+    if (target !== "open" || !evidenceId) return {
+      success: false, error: "invalid_recurrence_evidence", message: "Recurrence needs status=open and a failure activity ID.",
+    };
+    const { reopenDefectOnRecurrence, RECURRENCE_ERROR_MESSAGES } = await import("@/lib/backlog/defect-recurrence");
+    const recurrence = await reopenDefectOnRecurrence({
+      db: prisma, itemId: itemIdRaw, evidenceId, userId, agentId: context?.agentId ?? null, reason,
+    });
+    if (!recurrence.ok) return { success: false, error: recurrence.error,
+      message: RECURRENCE_ERROR_MESSAGES[recurrence.error] ?? "No recurrence was recorded." };
+    const reopened = recurrence.data;
+    if (!reopened.replayed) {
+      void import("@/lib/queue/bridges/backlog-bridge").then(async ({ bridgeBacklogItemToWorkItem }) => {
+        await bridgeBacklogItemToWorkItem(reopened.itemId);
+        if (reopened.preventionItemId) await bridgeBacklogItemToWorkItem(reopened.preventionItemId);
+      }).catch((error) => console.warn("[cwq-bridge] could not sync defect recurrence", getErrorMessage(error)));
+    }
+    return { success: true, entityId: reopened.itemId,
+      message: reopened.replayed ? "This recurrence was already recorded."
+        : reopened.preventionItemId ? "Defect reopened and linked prevention returned to active work."
+        : "Defect reopened. Its prior delivery no longer closes it.",
+      data: reopened };
+  }
+
   // Claim-on-start (BI-B62B9F1E): the DB UPDATE is the gate (row-level
   // serialize), not a pre-transaction freshness read. Concurrent sessions
   // race on the same row; the loser's WHERE fails (count=0) → claim_conflict.

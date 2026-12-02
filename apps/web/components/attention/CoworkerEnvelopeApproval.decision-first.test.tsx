@@ -67,9 +67,10 @@ describe("CoworkerEnvelopeApproval — decision-first card (BI-CF03AA73)", () =>
 
     expect(visible).toContain("Run inventory discovery triage?");
     expect(visible).toContain("Internal · Reversible");
-    expect(visible).toContain("What");
+    // BI-713DF34D: What / Impact became the answer-first consequence lines.
+    expect(visible).toContain("If you authorize");
+    expect(visible).toContain("Can it be undone");
     expect(visible).toContain("Why now");
-    expect(visible).toContain("Impact");
     expect(visible).toContain("high-confidence catalog matches");
     expect(visible).toContain("Scheduled inventory triage check");
     expect(visible).toContain("Stays inside DPF");
@@ -83,7 +84,7 @@ describe("CoworkerEnvelopeApproval — decision-first card (BI-CF03AA73)", () =>
     expect(screen.queryByText("Not attached")).toBeNull();
     expect(screen.queryByText("Not linked to backlog")).toBeNull();
 
-    const drawer = screen.getByText("Technical evidence").closest("details")!;
+    const drawer = screen.getByText("Details").closest("details")!;
     expect(drawer.open).toBe(false);
     expect(drawer.textContent).toContain("Scheduled daily cadence");
     expect(drawer.textContent).toContain("Compact summary only");
@@ -153,7 +154,7 @@ describe("CoworkerEnvelopeApproval — decision-first card (BI-CF03AA73)", () =>
     expect(visible).toContain("Authorize only if both records describe the same work");
     expect(visible).not.toContain("Why now");
     expect(visible).not.toContain("CI presentation only");
-    const drawer = screen.getByText("Technical evidence").closest("details")!;
+    const drawer = screen.getByText("Details").closest("details")!;
     expect(drawer.textContent).toContain("CI presentation only");
   });
 });

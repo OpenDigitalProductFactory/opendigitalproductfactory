@@ -12,6 +12,8 @@
 //   node scripts/pre-push-dco-check.mjs --base <ref>    # override the base ref
 //   node scripts/pre-push-dco-check.mjs --head <ref>    # override HEAD
 //   node scripts/pre-push-dco-check.mjs --range A..B    # scan an explicit range
+// The Git hook supplies --head and --remote-tip from each pre-push ref line.
+// This excludes only commits already reachable from that destination tip.
 //
 // Base ref precedence: --base, then $DPF_PREPUSH_BASE_REF, then origin/main
 // (mirrors the pre-push gate's docs-only exemption base).
@@ -36,13 +38,16 @@ export function parseArgs(argv) {
     args: scriptArgv(argv),
     strict: false,
     allowPositionals: true,
-    options: { base: { type: "string" }, head: { type: "string" }, range: { type: "string" } },
+    options: {
+      base: { type: "string" }, head: { type: "string" }, range: { type: "string" }, "remote-tip": { type: "string" },
+    },
   });
   const text = (value) => (typeof value === "string" ? value : undefined);
   return {
     base: text(values.base),
     head: values.head === undefined ? "HEAD" : text(values.head),
     range: text(values.range),
+    remoteTip: text(values["remote-tip"]),
   };
 }
 
@@ -55,18 +60,20 @@ export function parseArgs(argv) {
 export function evaluateDcoPush({ argv = [], env = process.env, git, cwd } = {}) {
   const opts = parseArgs(argv);
   const baseRef = opts.base || env.DPF_PREPUSH_BASE_REF || "origin/main";
-  const { range, baseResolved } = resolvePushRange({
+  const { range, baseResolved, excludedTip } = resolvePushRange({
     explicitRange: opts.range,
     baseRef,
     head: opts.head,
+    remoteTip: opts.remoteTip,
     git,
     cwd,
   });
   if (!range) {
     return { code: 2, unsigned: [], range: null, baseResolved, baseRef };
   }
-  const unsigned = findUnsignedCommits(range, { git, cwd });
-  return { code: unsigned.length > 0 ? 1 : 0, unsigned, range, baseResolved, baseRef };
+  const unsigned = findUnsignedCommits(range, { excludedTip, git, cwd });
+  const scannedRange = excludedTip ? `${range} excluding ${excludedTip}` : range;
+  return { code: unsigned.length > 0 ? 1 : 0, unsigned, range: scannedRange, baseResolved, baseRef };
 }
 
 export function main({ argv = process.argv.slice(2), env = process.env, out = process.stdout, err = process.stderr } = {}) {

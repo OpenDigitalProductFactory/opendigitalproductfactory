@@ -22,6 +22,7 @@
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { formatTxtBudgetHeader, parseTxtBudgetHeader, validateBudget } from "./lib/baseline-budget.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(here, "..");
@@ -81,9 +82,13 @@ async function main() {
 
   if (update) {
     const keep = parsed.untagged.map((u) => u.model).filter((m) => baseline.has(m) || baseline.size === 0);
+    const budget = parseTxtBudgetHeader(readFileSync(BASELINE_PATH, "utf8"));
+    // Renewal is deliberate. Allow regeneration to shrink even an expired list,
+    // but never invent a replacement budget or discard the owning team's date.
+    const budgetIssues = validateBudget(budget, { label: BASELINE_PATH, enforceExpiry: false });
+    if (budgetIssues.length > 0) throw new Error(budgetIssues.join(" "));
     const body =
-      "# owner: platform-architecture\n" +
-      "# expiry: 2026-12-01\n" +
+      formatTxtBudgetHeader(budget) +
       "# scripts/model-metadata-baseline.txt — models that carry NO /// @dpf tag yet (BI-D9F158AF).\n" +
       "# Shrink-only ratchet: a model leaves this file when it gains a tag; a new model can never enter it.\n" +
       "# Regenerate with: node scripts/check-model-metadata-tags.mjs --update\n" +

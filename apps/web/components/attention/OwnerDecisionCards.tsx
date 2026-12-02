@@ -7,7 +7,6 @@ import { ownerDecisionCardDomId } from "@/lib/attention/owner-decision-dom-id";
 import type { OwnerAttentionEntry } from "@/lib/attention/owner-projection";
 import { CollapsibleList, ExpandableCard, StatusBadge } from "@/components/ui/report-kit";
 import { Surface } from "@/components/ui/Surface";
-import { envelopePrimaryDecision } from "@/lib/attention/coworker-envelope-decision";
 import { SOURCE_CATALOG } from "@dpf/i18n";
 import { CoworkerEnvelopeApproval } from "./CoworkerEnvelopeApproval";
 import { CoworkerProposalActions } from "./CoworkerProposalActions";
@@ -16,13 +15,24 @@ import { ResearchProposalActions } from "./ResearchProposalActions";
 import { LEAVE_DECISION_ROUTE } from "@/lib/workforce/leave/leave-decision-proposal-contract";
 import { ComplianceEvidenceReviewActions } from "./ComplianceEvidenceReviewActions";
 
+/** Cards the inbox shows on arrival before "Show N more". */
+const OWNER_DECISION_PREVIEW = 3;
+
 export function OwnerDecisionCards({
   entries,
   limit,
+  leadShownAbove = false,
   focusItemId,
 }: {
   entries: OwnerAttentionEntry[];
   limit?: number;
+  /**
+   * The page already shows one card above this list (an approval link's
+   * request), so this list shows one fewer on arrival. A boolean, because a
+   * server page cannot import a plain value from this client module: it
+   * would arrive as a client reference, not a number.
+   */
+  leadShownAbove?: boolean;
   /**
    * The card a deep link asked for (BI-0012E6CA): it renders open and is
    * scrolled into view. Without it, a URL fragment naming a card's DOM id
@@ -36,7 +46,8 @@ export function OwnerDecisionCards({
   );
   const [arrivalTarget, setArrivalTarget] = useState(openId);
   // Preserve priority order while making a linked decision reachable on arrival.
-  const previewCount = Math.max(3, shown.findIndex((entry) => entry.item.id === arrivalTarget) + 1);
+  const previewBase = leadShownAbove ? OWNER_DECISION_PREVIEW - 1 : OWNER_DECISION_PREVIEW;
+  const previewCount = Math.max(previewBase, shown.findIndex((entry) => entry.item.id === arrivalTarget) + 1);
 
   useEffect(() => {
     const fragment = typeof window === "undefined" ? "" : decodeURIComponent(window.location.hash.slice(1));
@@ -61,30 +72,16 @@ export function OwnerDecisionCards({
         const disclosureId = ownerDecisionCardDomId(entry.item.id);
         const open = openId === entry.item.id;
         if (entry.item.envelope) {
-          const primary = envelopePrimaryDecision(entry.item.envelope.decision);
+          // BI-713DF34D: the card owns its own order (ask, consequences,
+          // control, then context), so the header lives inside it.
           return (
-            <Surface as="article" key={entry.item.id} id={disclosureId} className="scroll-mt-4 space-y-3">
-              <header>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <h3 className="text-dpf-title font-dpf-medium text-dpf-text">{entry.item.envelope.expiredUnanswered ? SOURCE_CATALOG.approvals.expiredUnanswered.label : primary.title}</h3>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!entry.item.envelope.expiredUnanswered ? (
-                      <StatusBadge
-                        domain="approvalPosture"
-                        status={primary.posture}
-                        label={SOURCE_CATALOG.approvals.card.primary.posture[primary.posture]}
-                        variant="soft"
-                        textTone="body"
-                        size="md"
-                        uppercase={false}
-                      />
-                    ) : null}
-                    {entry.card.tags.map((tag) => <StatusBadge key={`${tag.kind}:${tag.label}`} domain="ownerDecisionImpact" status={tag.kind} label={tag.label} variant="soft" textTone="body" size="md" uppercase={false} />)}
-                  </div>
-                </div>
-                <p className="mt-1 break-words text-dpf-caption text-dpf-muted">{entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : SOURCE_CATALOG.approvals.card.coworkerByline}</p>
-              </header>
-              <CoworkerEnvelopeApproval approval={entry.item.envelope} builderLinks={entry.card.technical.builderActions} />
+            <Surface as="article" key={entry.item.id} id={disclosureId} className="scroll-mt-4">
+              <CoworkerEnvelopeApproval
+                approval={entry.item.envelope}
+                builderLinks={entry.card.technical.builderActions}
+                tags={entry.card.tags}
+                byline={entry.card.byline && !/\bAgt\b/i.test(entry.card.byline) ? entry.card.byline : SOURCE_CATALOG.approvals.card.coworkerByline}
+              />
             </Surface>
           );
         }

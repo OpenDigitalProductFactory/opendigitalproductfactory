@@ -538,7 +538,7 @@ export async function evaluatePerspectiveGate(input: {
       agentId,
       proposedOptionId: input.proposedOptionId ?? null,
       outcomePayloadExtra: {
-        ...(isWwwd ? { orgProfileSelected, caller: input.caller ?? null } : {}),
+        ...(isWwwd ? { orgProfileSelected, decisionOrganizationId: input.organizationId ?? null, caller: input.caller ?? null } : {}),
         ...(input.enforcement === "shadow" ? { enforcement: "shadow" } : {}),
       },
     });
@@ -748,7 +748,8 @@ export async function evaluatePerspectiveGate(input: {
     outcomePayloadExtra: {
       ...(input.outcomePayloadExtra ?? {}),
       ...(isWwwd ? {
-        orgProfileSelected, constitutionalAlignment: evaluation.constitutionalAlignment ?? null,
+        orgProfileSelected, decisionOrganizationId: input.organizationId ?? null,
+        constitutionalAlignment: evaluation.constitutionalAlignment ?? null,
         caller: input.caller ?? null,
       } : {}),
       ...(input.enforcement === "shadow" ? { enforcement: "shadow" } : {}),

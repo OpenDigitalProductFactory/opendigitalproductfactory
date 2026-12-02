@@ -11,6 +11,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isOwnerRulingQueueRow,
+  openForOwnerRuling,
   ownerRulingQueueWhere,
   type OwnerRulingCandidate,
 } from "./owner-ruling-queue";
@@ -93,5 +94,18 @@ describe("owner ruling queue selects on ownership, not route (BI-EB5E9BE3)", () 
     expect(where).not.toHaveProperty("routeContext");
     expect(where.profileId).toEqual({ in: ORG_PROFILES });
     expect(where.buildId).toBeNull();
+  });
+});
+
+// BI-713DF34D re-check M3: the review list, the answer page and the capture
+// core's sibling closure all keep only rows the owner queue would offer.
+describe("openForOwnerRuling", () => {
+  it("drops a withdrawn row alongside every queue exclusion, keeping order", () => {
+    const withdrawn = { ...row(), interactionId: "DI-WITHDRAWN",
+      outcomePayload: { retraction: { retractedAt: "2026-12-01T00:00:00.000Z", reason: "superseded", supersededByTool: "x" } } };
+    const open = { ...row(), interactionId: "DI-OPEN", outcomePayload: {} };
+    const taskBound = { ...row({ taskRunId: "TR-1" }), interactionId: "DI-TASK", outcomePayload: {} };
+    const kept = openForOwnerRuling([withdrawn, open, taskBound], ORG_PROFILES);
+    expect(kept.map((candidate) => candidate.interactionId)).toEqual(["DI-OPEN"]);
   });
 });

@@ -1,0 +1,32 @@
+{
+  "version": "1",
+  "accountableOwner": "data-steward",
+  "affectedCopies": [
+    "BacklogItem.defectTracked is a durable projection of authoritative defect classification",
+    "Backlog completion and recurrence read the same retained classification"
+  ],
+  "migration": {
+    "name": "20261202010000_preserve_tracked_defects",
+    "backfill": "Add an internal boolean defaulting to false. Set it only for items with attributable defect evidence in their work type, failure source, repair build, declaration activity or bound Workroom. No status, ownership, resolution or history changes. A past reclassification that already erased all its evidence cannot be inferred."
+  },
+  "tests": [
+    "apps/web/lib/backlog/defect-tracking-migration.test.ts",
+    "apps/web/lib/backlog/initiative-readiness/delivered-outcome-recording.test.ts"
+  ],
+  "changes": [
+    {
+      "kind": "model",
+      "assetId": "data:backlog-item#defect-tracking",
+      "prismaModel": "BacklogItem",
+      "lifecycleDisposition": "The flag is retained with the item. No row is created, reopened or deleted. Prior defect tracking outlives activity-history retention and editable planning fields.",
+      "fields": [
+        {
+          "fieldId": "data:backlog-item#defectTracked",
+          "resolution": "governed",
+          "reason": "Remember that prevention is owed when editable source fields, active fix custody or Workroom shape change. The database only adds the classification and never clears it.",
+          "provenance": "Backlog work type and source, FeatureBuild.kind, BacklogItemActivity break-fix declaration, and Workroom delivery shape"
+        }
+      ]
+    }
+  ]
+}

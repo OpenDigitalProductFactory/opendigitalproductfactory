@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -177,11 +177,13 @@ test("parseArgs: supports spaced and = forms", () => {
     base: "x",
     head: "y",
     range: "a..b",
+    remoteTip: undefined,
   });
   assert.deepEqual(parseArgs(["--base=x", "--range=a..b"]), {
     base: "x",
     head: "HEAD",
     range: "a..b",
+    remoteTip: undefined,
   });
 });
 
@@ -292,6 +294,89 @@ function runCli(cwd, ...args) {
   const r = spawnSync(process.execPath, [dcoCli, ...args], { cwd, encoding: "utf8" });
   return { code: r.status, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
+
+function runHook(cwd, remoteTip, localTip = git(cwd, "rev-parse", "HEAD")) {
+  const r = spawnSync("sh", [join(repoRoot, ".githooks", "pre-push-gate")], {
+    cwd,
+    input: `refs/heads/topic ${localTip} refs/heads/topic ${remoteTip}\n`,
+    env: { ...process.env, DPF_PREPUSH_BASE_REF: "main", DPF_PREPUSH_GATE_INFLIGHT: "", DPF_SKIP_PREPUSH_GATE: "" },
+    encoding: "utf8",
+  });
+  if (r.error) throw r.error;
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+function withBotOnTopic(run) {
+  const dir = makeRepo();
+  try {
+    mkdirSync(join(dir, "scripts", "lib"), { recursive: true });
+    for (const file of ["pre-push-dco-check.mjs", "lib/dco-signoff.mjs", "lib/script-argv.mjs"]) {
+      copyFileSync(join(repoRoot, "scripts", file), join(dir, "scripts", file));
+    }
+    git(dir, "checkout", "-q", "-b", "topic");
+    git(dir, "commit", "-q", "--allow-empty",
+      "--author=dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+      "-m", "bot dependency update\n\nSigned-off-by: dependabot[bot] <support@github.com>");
+    run(dir, git(dir, "rev-parse", "HEAD"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("pre-push: accepts a signed repair on an existing Dependabot branch", () => {
+  withBotOnTopic((dir, botTip) => {
+    git(dir, "checkout", "-q", "main");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "already on the base branch");
+    git(dir, "checkout", "-q", "topic");
+    git(dir, "merge", "-q", "--signoff", "--no-edit", "main");
+    git(dir, "commit", "-q", "--allow-empty", "-s", "-m", "sign-off from the maintainer");
+    const r = runHook(dir, botTip);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /carry a DCO sign-off/);
+  });
+});
+
+test("pre-push: refuses each new invalid human sign-off over an existing bot commit", () => {
+  withBotOnTopic((dir, botTip) => {
+    git(dir, "commit", "-q", "--allow-empty", "-m", "forgot the trailer");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "wrong signer\n\nSigned-off-by: Other Person <dev@example.com>");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "wrong email\n\nSigned-off-by: Dev Example <elsewhere@example.com>");
+    const r = runHook(dir, botTip);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /3 commit\(s\)/);
+    assert.match(r.err, /forgot the trailer/);
+    assert.match(r.err, /wrong signer/);
+    assert.match(r.err, /wrong email/);
+    assert.doesNotMatch(r.err, /bot dependency update/);
+  });
+});
+
+test("pre-push: a new destination gets no exception for the bot sign-off", () => {
+  withBotOnTopic((dir) => {
+    const r = runHook(dir, "0".repeat(40));
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /bot dependency update/);
+  });
+});
+
+test("pre-push: an unavailable destination tip falls back to the full PR range", () => {
+  withBotOnTopic((dir) => {
+    const r = runHook(dir, "a".repeat(40));
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /bot dependency update/);
+  });
+});
+
+test("pre-push: checks the tip being pushed even when it is not HEAD", () => {
+  withBotOnTopic((dir, botTip) => {
+    git(dir, "commit", "-q", "--allow-empty", "-m", "unsigned commit at the pushed tip");
+    const localTip = git(dir, "rev-parse", "HEAD");
+    git(dir, "checkout", "-q", "-b", "other", "main");
+    const r = runHook(dir, botTip, localTip);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /unsigned commit at the pushed tip/);
+  });
+});
 
 test("e2e: signed branch passes (code 0)", () => {
   const dir = makeRepo();

@@ -20,7 +20,14 @@ import { promoteStanceMaterial } from "@/lib/decision-perspective/stance-promoti
 import type { DecisionDomainClass } from "@/lib/decision-perspective/types";
 import { storeWikiPage } from "@/lib/wiki/embeddings";
 import { clusterDecisionReviewRowsSemantic } from "@/lib/decision/review-clustering";
-import { humanCaptureOutcome, humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
+import { humanCaptureOutcome } from "@/lib/decision-perspective/human-escalation";
+import {
+  OWNER_RULING_OPEN_SELECT,
+  isOpenForOwnerRuling,
+  openForOwnerRuling,
+  ownerRulingOpenWriteWhere,
+  ownerRulingQueueWhere,
+} from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   buildStandingStancePage,
   validateOrgDecisionCapture,
@@ -28,6 +35,11 @@ import {
 } from "@/lib/wiki/org-decision-capture";
 import { syncWikiPageLinks } from "@/lib/wiki/page-links";
 import type { DecisionGateCaptureDraft } from "@/lib/decision-perspective/capture-types";
+import { isPlatformAutomationPersona } from "@/lib/govern/automation-persona-identity";
+import { resolveActiveHumanPrincipalRecordIdForUser } from "@/lib/identity/principal-linking";
+import { isRecord } from "@/lib/shared/coerce";
+import { isDefectPreventionQuestion, NO_DEFECT_PREVENTION } from "./decision-outcome";
+import { questionHash, verifyReviewDisclosure, type DisclosureRefusal } from "./review-disclosure";
 
 export type CaptureOrgDecisionResult =
   | {
@@ -39,10 +51,25 @@ export type CaptureOrgDecisionResult =
       standingPromoted?: boolean;
       /** Number of unresolved ledger occurrences closed by this one ruling. */
       resolvedCount: number;
+      /**
+       * Other questions the page showed as closed by this answer that did not
+       * close: already answered or withdrawn, no longer open here, or no
+       * longer asking the same thing (BI-713DF34D).
+       */
+      notClosedCount: number;
+      /**
+       * Set when the card's signed list was refused (expired, another
+       * person's, another question's, or altered), so only the selected
+       * question closed (BI-713DF34D).
+       */
+      disclosureRefused?: DisclosureRefusal;
       /** Non-fatal follow-on failure after the ruling itself was recorded. */
       warning?: string;
     }
   | { ok: false; error: string };
+
+/** Thrown inside the write when the answered row is no longer open; rolls the write back. */
+class OwnerRulingRaceLost extends Error {}
 
 function captureId(prefix: "ESC" | "DEF"): string {
   return `${prefix}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
@@ -50,6 +77,49 @@ function captureId(prefix: "ESC" | "DEF"): string {
 
 
 type CaptureType = "escalation" | "deferral";
+
+/** Only the portal actions pass this after their authenticated session check.
+ * The coworker tool retains ordinary capture, with no direct-owner evidence. */
+type CaptureSource = "user-session";
+
+async function directPreventionOwner(
+  db: Prisma.TransactionClient,
+  input: {
+    userId: string;
+    source: CaptureSource | undefined;
+    row: Pick<Prisma.DecisionInteractionGetPayload<object>, "question" | "gateKey" | "profileId" | "outcomePayload">;
+    chosenOptionId: string | null;
+  },
+): Promise<string | undefined> {
+  const { userId, source, row, chosenOptionId } = input;
+  if (source !== "user-session" || chosenOptionId !== NO_DEFECT_PREVENTION
+    || !isDefectPreventionQuestion(row.question)) return;
+
+  const user = await db.user.findUnique({ where: { id: userId }, select: {
+    isActive: true, email: true, automationVerificationId: true, automationProfile: true,
+    automationSlot: true, automationExpiresAt: true,
+  } });
+  if (!user?.isActive || !user.email?.trim() || isPlatformAutomationPersona(user.email)
+    || user.automationVerificationId != null || user.automationProfile != null
+    || user.automationSlot != null || user.automationExpiresAt != null) return;
+  const principalId = await resolveActiveHumanPrincipalRecordIdForUser(userId, db);
+  if (!principalId) return;
+
+  if (row.gateKey === "org-business") {
+    const organizationId = isRecord(row.outcomePayload) ? row.outcomePayload.decisionOrganizationId : null;
+    if (typeof organizationId !== "string" || !organizationId) return;
+    const org = await db.organization.findUnique({
+      where: { id: organizationId }, select: { topAccountablePrincipalId: true },
+    });
+    return org?.topAccountablePrincipalId === principalId ? principalId : undefined;
+  }
+  if (row.gateKey === "kernel-consult" || row.gateKey === "build-studio") {
+    const profile = await db.decisionPerspectiveProfile.findUnique({
+      where: { profileId: row.profileId }, select: { ownerPrincipalId: true, ownerOrganizationId: true },
+    });
+    if (profile?.ownerOrganizationId === null && profile.ownerPrincipalId === principalId) return principalId;
+  }
+}
 
 export type BuildCaptureResult = {
   status: "captured" | "already-captured";
@@ -75,11 +145,21 @@ function trimmed(value: string | null | undefined): string {
 export async function captureOrgDecisionOutcomeAs(
   userId: string,
   input: OrgDecisionCaptureInput,
+  source?: CaptureSource,
 ): Promise<CaptureOrgDecisionResult> {
   const v = validateOrgDecisionCapture(input);
   if (!v.ok) {
     return { ok: false, error: v.error };
   }
+  // BI-713DF34D: the other questions this answer may close are the ones the
+  // server signed for this person's card on this question, nothing else.
+  // No list sent verifies as empty inside the verifier, so every answer takes
+  // the same path here.
+  const disclosure = verifyReviewDisclosure(v.disclosure, { actor: userId, selected: v.interactionId });
+  const disclosed = disclosure.ok
+    ? disclosure.data.filter((question) => question.interactionId !== v.interactionId)
+    : [];
+  const disclosureRefused = disclosure.ok ? undefined : disclosure.reason;
 
   const row = await prisma.decisionInteraction.findUnique({
     where: { interactionId: v.interactionId },
@@ -100,7 +180,16 @@ export async function captureOrgDecisionOutcomeAs(
     return { ok: false, error: "This decision was resolved by the gate and needs no answer." };
   }
   if (row.humanOutcome !== null || row.escalationCapture || row.deferralCapture) {
-    return { ok: true, status: "already-captured", resolvedCount: 0 };
+    return { ok: true, status: "already-captured", resolvedCount: 0, notClosedCount: disclosed.length, disclosureRefused };
+  }
+  // BI-713DF34D: the owner queue's own rule (ownership, task-bound and kernel
+  // exclusions, retraction) holds on write too, so a stale page or a coworker
+  // proposal cannot answer a decision the queue would not offer.
+  const organizationProfileIds = (
+    await prisma.decisionPerspectiveProfile.findMany({ where: { kind: "organization" }, select: { profileId: true } })
+  ).map((profile) => profile.profileId);
+  if (!isOpenForOwnerRuling(row, organizationProfileIds)) {
+    return { ok: false, error: "This decision is not open for your answer here: it was withdrawn, belongs to a task, or is not your business's to rule on. Nothing was recorded." };
   }
 
   // BI-6DCF772F: a structured option pick must be one of the options this gate
@@ -122,41 +211,74 @@ export async function captureOrgDecisionOutcomeAs(
 
   const capturedAt = new Date().toISOString();
   const rationale = v.rationale ?? v.answer;
-  // BI-932C2A81: cluster membership is re-derived here, server-side, from the
-  // same function the review page renders with — never taken from the client —
-  // so what the card promised to close is what actually closes. The domainClass
-  // filter is gone deliberately: BI-F5F2869D made domain a prior rather than a
-  // gate because the same question gets bucketed differently by different
-  // callers, and re-imposing the split here would strand the siblings again.
-  const clusterCandidates = await prisma.decisionInteraction.findMany({
-    where: {
-      profileId: row.profileId,
-      AND: [humanEscalationWhere()],
-      buildId: null,
-      routeContext: "/coworker-business",
-      humanOutcome: { equals: Prisma.DbNull },
-    },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, profileId: true, domainClass: true, question: true },
-  });
-  const { clusters } = await clusterDecisionReviewRowsSemantic(clusterCandidates);
-  const clusterIds = (
-    clusters.find((cluster) => cluster.members.some((member) => member.id === row.id))?.members ?? []
-  ).map((member) => member.id);
-  // The selected row came from the same unresolved query shape. Keep the
-  // operation safe under a concurrent reviewer even if it disappeared between
-  // reads: the selected id remains the capture target and update predicates
-  // below still require an unresolved row.
-  if (!clusterIds.includes(row.id)) clusterIds.push(row.id);
-
+  // BI-713DF34D: one answer closes only the other questions the owner was
+  // shown with it (the verified disclosure), and of those only the ones still
+  // open here, in the same profile, still worded exactly as shown, and still
+  // in the same cluster as the selected row (BI-932C2A81), re-derived
+  // server-side by the clustering the page ran. A row the owner never saw is
+  // never closed, however closely it matches.
+  const shownHash = new Map(disclosed.map((question) => [question.interactionId, question.questionHash]));
+  const shown = disclosed.length === 0 ? [] : openForOwnerRuling(
+    await prisma.decisionInteraction.findMany({
+      where: {
+        AND: [
+          ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull),
+          { profileId: row.profileId },
+          { interactionId: { in: [...shownHash.keys()] } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true, question: true, profileId: true, domainClass: true },
+    }),
+    organizationProfileIds,
+  ).filter((candidate) => candidate.id !== row.id
+    && questionHash(candidate.question) === shownHash.get(candidate.interactionId));
+  // The selected row leads, as the representative it was on the page, so
+  // each shown row is compared with it exactly as the page compared it.
+  const lead = row as unknown as (typeof shown)[number];
+  const { clusters } = shown.length === 0
+    ? { clusters: [] }
+    : await clusterDecisionReviewRowsSemantic([lead, ...shown]);
+  const siblings = (clusters.find((cluster) => cluster.members.some((member) => member.id === row.id))?.members ?? [])
+    .filter((member) => member.id !== row.id);
+  const ownerOutcome = {
+    answer: v.answer,
+    rationale,
+    candidateMaterial: v.makeStanding,
+    resolverUserId: userId,
+    capturedAt,
+    clearsGate: captureOutcome === "escalate",
+    sourceInteractionId: row.interactionId,
+  };
+  let closedCount = 0;
   try {
     await prisma.$transaction(async (tx) => {
+      const directOwnerPrincipalId = captureOutcome === "escalate"
+        ? await directPreventionOwner(tx, { userId, source, row, chosenOptionId: v.chosenOptionId }) : undefined;
+      // BI-713DF34D: the write carries the whole open-for-owner rule and the
+      // payload this answer was based on, so a row answered, withdrawn or moved
+      // out of the owner's queue since it was read changes nothing. The count
+      // the database returns is the receipt.
+      const primary = await tx.decisionInteraction.updateMany({
+        where: ownerRulingOpenWriteWhere(row, organizationProfileIds, Prisma),
+        data: {
+          chosenOptionId: v.chosenOptionId,
+          humanOutcome: {
+            ...ownerOutcome,
+            ...(directOwnerPrincipalId ? { directOwnerPrincipalId } : {}),
+            type: captureOutcome === "escalate" ? "escalation" : "deferral",
+            chosenOptionId: v.chosenOptionId,
+          },
+        },
+      });
+      if (primary.count !== 1) throw new OwnerRulingRaceLost();
       if (captureOutcome === "escalate") {
         await tx.escalationCapture.create({
           data: {
             escalationId: captureId("ESC"),
             interactionId: row.id,
             resolverUserId: userId,
+            ...(directOwnerPrincipalId ? { resolverPrincipalId: directOwnerPrincipalId } : {}),
             prompt: row.question,
             answer: v.answer,
             criteria: [],
@@ -178,47 +300,22 @@ export async function captureOrgDecisionOutcomeAs(
           },
         });
       }
-      await tx.decisionInteraction.update({
-        where: { id: row.id },
-        data: {
-          chosenOptionId: v.chosenOptionId,
-          humanOutcome: {
-            type: captureOutcome === "escalate" ? "escalation" : "deferral",
-            answer: v.answer,
-            rationale,
-            candidateMaterial: v.makeStanding,
-            resolverUserId: userId,
-            capturedAt,
-            clearsGate: captureOutcome === "escalate",
-            chosenOptionId: v.chosenOptionId,
-            sourceInteractionId: row.interactionId,
-          },
-        },
-      });
-      const matchingIds = clusterIds.filter((id) => id !== row.id);
-      if (matchingIds.length > 0) {
-        await tx.decisionInteraction.updateMany({
-          where: {
-            id: { in: matchingIds },
-            humanOutcome: { equals: Prisma.DbNull },
-          },
-          data: {
-            humanOutcome: {
-              type: "clustered-owner-answer",
-              answer: v.answer,
-              rationale,
-              candidateMaterial: v.makeStanding,
-              resolverUserId: userId,
-              capturedAt,
-              clearsGate: captureOutcome === "escalate",
-              chosenOptionId: null,
-              sourceInteractionId: row.interactionId,
-            },
-          },
+      closedCount = primary.count;
+      // Each sibling closes under the same rule and its own read payload; one
+      // withdrawn or answered since the cluster was formed stays as it is and
+      // is not counted.
+      for (const sibling of siblings) {
+        const closed = await tx.decisionInteraction.updateMany({
+          where: ownerRulingOpenWriteWhere(sibling, organizationProfileIds, Prisma),
+          data: { humanOutcome: { ...ownerOutcome, type: "clustered-owner-answer", chosenOptionId: null } },
         });
+        closedCount += closed.count;
       }
     });
   } catch (err) {
+    if (err instanceof OwnerRulingRaceLost) {
+      return { ok: false, error: "This decision was already answered or withdrawn before your answer arrived. Nothing was recorded." };
+    }
     return { ok: false, error: (err as Error).message || "Could not record the answer." };
   }
 
@@ -299,7 +396,9 @@ export async function captureOrgDecisionOutcomeAs(
     status: "captured",
     standingSlug,
     standingPromoted,
-    resolvedCount: clusterIds.length,
+    resolvedCount: closedCount,
+    notClosedCount: disclosed.length - (closedCount - 1),
+    disclosureRefused,
     warning,
   };}
 
@@ -307,6 +406,7 @@ export async function captureOrgDecisionOutcomeAs(
 export async function captureBuildDecisionAs(
   userId: string,
   input: DecisionGateCaptureDraft & { buildId: string },
+  source?: CaptureSource,
 ): Promise<BuildCaptureResult> {
   const answer = trimmed(input.answer);
   if (!answer) {
@@ -385,12 +485,14 @@ export async function captureBuildDecisionAs(
       const objectionsResolved = splitLines(input.objectionsResolvedText);
       const rationale = trimmed(input.rationale) || answer;
       const escalationId = captureId("ESC");
+      const directOwnerPrincipalId = await directPreventionOwner(tx, { userId, source, row, chosenOptionId });
 
       await tx.escalationCapture.create({
         data: {
           escalationId,
           interactionId: row.id,
           resolverUserId: userId,
+          ...(directOwnerPrincipalId ? { resolverPrincipalId: directOwnerPrincipalId } : {}),
           prompt: row.question,
           answer,
           criteria,
@@ -412,6 +514,7 @@ export async function captureBuildDecisionAs(
             objectionsResolved,
             candidateMaterial: input.candidateMaterial === true,
             resolverUserId: userId,
+            ...(directOwnerPrincipalId ? { directOwnerPrincipalId } : {}),
             capturedAt,
             clearsGate: true,
             chosenOptionId,

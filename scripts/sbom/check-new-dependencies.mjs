@@ -41,7 +41,9 @@ import {
   validateDependencyDispositions,
 } from "./dependency-dispositions.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const snapshot = process.env.DPF_PR_VERIFY_SNAPSHOT;
+const ROOT = snapshot ? resolve(snapshot) : resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const policyFailure = snapshot ? 3 : 1;
 const ALLOWLIST_PATH = join(ROOT, "sbom", "dependency-allowlist.json");
 const update = process.argv.includes("--update-allowlist");
 
@@ -81,9 +83,10 @@ export function createUpdatedAllowlist(current, priorAllowlist, today) {
 }
 
 function main() {
-  const current = listAllDirectDependencies(); // Map<name,{workspaces:Set,kinds:Set}>
+  const current = listAllDirectDependencies(ROOT); // Map<name,{workspaces:Set,kinds:Set}>
   const today = new Date().toISOString().slice(0, 10);
 
+  if (snapshot && update) throw new Error("snapshot is read-only");
   if (update) {
     const priorAllowlist = loadAllowlist();
     const next = createUpdatedAllowlist(current, priorAllowlist, today);
@@ -110,7 +113,7 @@ function main() {
         "",
       ].join("\n"),
     );
-    process.exit(1);
+    process.exit(policyFailure);
   }
 
   const acknowledged = new Set(Object.keys(allow.dependencies || {}));
@@ -137,7 +140,7 @@ function main() {
         "",
       ].join("\n"),
     );
-    process.exit(1);
+    process.exit(policyFailure);
   }
 
   const dispositionIssues = validateDependencyDispositions(current, allow);
@@ -152,20 +155,20 @@ function main() {
         "",
       ].join("\n"),
     );
-    process.exit(1);
+    process.exit(policyFailure);
   }
 
   const expectedMatrix = renderDependencyDispositionMatrix(current, allow);
   let actualMatrix = "";
   try {
-    actualMatrix = readFileSync(DEPENDENCY_DISPOSITION_MATRIX_PATH, "utf8");
+    actualMatrix = readFileSync(snapshot ? join(ROOT, "sbom", "dependency-disposition-matrix.md") : DEPENDENCY_DISPOSITION_MATRIX_PATH, "utf8");
   } catch {
     // A missing generated matrix is drift.
   }
   const drift = matrixDrift(expectedMatrix, actualMatrix);
   if (drift) {
     process.stderr.write(`::error::${drift}\n`);
-    process.exit(1);
+    process.exit(policyFailure);
   }
 
   process.stdout.write(`OK — no new direct dependencies (${acknowledged.size} acknowledged); external dispositions and matrix are current.\n`);

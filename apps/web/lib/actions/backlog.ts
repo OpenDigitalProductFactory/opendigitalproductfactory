@@ -246,7 +246,7 @@ export async function updateBacklogItem(id: string, input: BacklogItemInput): Pr
   };
   const actorUserId = await getSessionUserId();
   if (!actorUserId) throw new Error("An authenticated user is required to update backlog work");
-  if (input.status === "done" && !wasDone) {
+  if (input.status === "done" && existing?.status !== "done") {
     const { completeBacklogItemTransition } = await import(
       "@/lib/backlog/initiative-readiness/backlog-terminal-transition"
     );
@@ -407,7 +407,7 @@ export async function updateBacklogItemFields(id: string, patch: BacklogFieldPat
   }
 
   if (Object.keys(data).length === 0) return;
-  if (patch.status === "done" && !wasDone) {
+  if (patch.status === "done" && existing.status !== "done") {
     const actorUserId = await getSessionUserId();
     if (!actorUserId) throw new Error("An authenticated user is required to update backlog work");
     const { completeBacklogItemTransition } = await import(

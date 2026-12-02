@@ -25,7 +25,9 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadGraph, collectProdRoots, closureFromKeys, baseKey, DEPLOYED_WORKSPACES } from "./runtime-surface.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const snapshot = process.env.DPF_PR_VERIFY_SNAPSHOT;
+const ROOT = snapshot ? resolve(snapshot) : resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const policyFailure = snapshot ? 3 : 1;
 const BASELINE_PATH = join(ROOT, "sbom", "singleton-baseline.json");
 const update = process.argv.includes("--update-baseline");
 
@@ -78,6 +80,7 @@ function main() {
   const hazards = computeHazards();
   const multiMajor = hazards.filter((h) => h.majorCount > 1);
 
+  if (snapshot && update) throw new Error("snapshot is read-only");
   if (update) {
     const baseline = {
       note: "Accepted dual-package-hazard duplicates for scripts/sbom/check-singleton-safety.mjs. A singleton/instanceof/state library at multiple MAJORS in the production-runtime closure is gated; entries here are reviewed exceptions (contained: transitive-only and/or behind a separate renderer/realm boundary). Each needs a real `reason`. See docs/architecture/dependency-reduction-routine.md.",
@@ -88,7 +91,9 @@ function main() {
     return;
   }
 
-  const baseline = loadBaseline() || { accepted: [] };
+  const recordedBaseline = loadBaseline();
+  if (snapshot && !Array.isArray(recordedBaseline?.accepted)) throw new Error("invalid singleton baseline");
+  const baseline = recordedBaseline || { accepted: [] };
   const accepted = new Set((baseline.accepted || []).map((a) => a.name));
 
   const sameMajor = hazards.filter((h) => h.majorCount === 1);
@@ -112,7 +117,7 @@ function main() {
         "",
       ].join("\n"),
     );
-    process.exit(1);
+    process.exit(policyFailure);
   }
   process.stdout.write(`OK — no new dual-package hazards (${multiMajor.length} accepted multi-major, ${hazards.length} hazard-class dups in runtime).\n`);
 }

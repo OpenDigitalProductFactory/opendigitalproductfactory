@@ -57,6 +57,7 @@ const RS = "\x1e";
  * @param {string} range - a git revision range, e.g. "origin/main..HEAD". When
  *   empty/falsey, no commits are scanned (returns []).
  * @param {object}  opts
+ * @param {string}  [opts.excludedTip] - verified destination tip from Git's pre-push input
  * @param {(args:string[],o?:object)=>{status:number,stdout:string,stderr:string,error?:Error}} [opts.git]
  * @param {string}  [opts.cwd]
  * @returns {{ sha:string, subject:string, body:string }[]} unsigned commits, in
@@ -66,11 +67,11 @@ const RS = "\x1e";
  * @throws {Error} when git cannot enumerate the range (missing base ref, not a
  *   repo). Callers decide whether an un-enumerable range is fatal or a warn.
  */
-export function findUnsignedCommits(range, { git = defaultGit, cwd } = {}) {
+export function findUnsignedCommits(range, { excludedTip, git = defaultGit, cwd } = {}) {
   if (!range) return [];
   const format = ["%H", "%s", "%an", "%ae", "%b"].join(US);
   const result = git(
-    ["log", `--pretty=format:${format}${RS}`, range],
+    ["log", `--pretty=format:${format}${RS}`, range, ...(excludedTip ? [`^${excludedTip}`] : [])],
     { cwd },
   );
   if (result.error) {
@@ -107,11 +108,13 @@ export function findUnsignedCommits(range, { git = defaultGit, cwd } = {}) {
  * @param {string} [opts.explicitRange]
  * @param {string} [opts.baseRef]   default "origin/main"
  * @param {string} [opts.head]      default "HEAD"
+ * @param {string} [opts.remoteTip] destination object ID advertised by Git for this push
  */
 export function resolvePushRange({
   explicitRange,
   baseRef = "origin/main",
   head = "HEAD",
+  remoteTip,
   git = defaultGit,
   cwd,
 } = {}) {
@@ -119,5 +122,12 @@ export function resolvePushRange({
   const verify = git(["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd });
   const baseResolved = !verify.error && verify.status === 0;
   if (!baseResolved) return { range: null, baseResolved: false };
-  return { range: `${baseRef}..${head}`, baseResolved: true };
+  const result = { range: `${baseRef}..${head}`, baseResolved: true };
+  // All zeros means a new destination. If an existing remote tip is not
+  // available in this checkout, conservatively scan the full PR range.
+  if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(remoteTip ?? "") && /[1-9a-f]/.test(remoteTip)) {
+    const remote = git(["rev-parse", "--verify", "--quiet", `${remoteTip}^{commit}`], { cwd });
+    if (!remote.error && remote.status === 0) result.excludedTip = remoteTip;
+  }
+  return result;
 }

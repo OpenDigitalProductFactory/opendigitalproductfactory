@@ -64,7 +64,7 @@ if [ -n "$refs_input" ]; then
       "(delete)") continue ;;
     esac
     case "$local_sha" in
-      0000000000000000000000000000000000000000) continue ;;
+      0000000000000000000000000000000000000000|0000000000000000000000000000000000000000000000000000000000000000) continue ;;
     esac
     needs_gate=1
   done <<EOF
@@ -147,29 +147,47 @@ record_guard_outcome() {
 }
 trap 'record_guard_outcome $?' EXIT
 
-# DCO sign-off is mandatory for EVERY commit that will become part of the PR,
+# DCO sign-off is mandatory for every new PR commit sent by this push,
 # and it is checked here — before any skip/exempt exit below — because an
 # unsigned commit is unsigned regardless of what it changes. The "DCO" required
 # check is posted by the third-party DCO GitHub App only AFTER the push, so a
 # missing sign-off (classically a corrupted or auto-generated MERGE commit —
 # PR #4189 pushed exactly that) otherwise turns the PR red minutes later, once
-# the author has moved on. scripts/pre-push-dco-check.mjs scans origin/main..HEAD
-# (merges included) with the same predicate `pnpm pr:ready` uses. Its exit 2
+# the author has moved on. scripts/pre-push-dco-check.mjs scans each pushed
+# tip against origin/main (merges included), excluding history Git reports is
+# already on that destination ref. It uses the same predicate as `pnpm pr:ready`. Its exit 2
 # ("base ref unresolvable on this host") is a loud WARN, not a block — an
 # offline fork must not be hard-failed, and CI's DCO app still enforces it.
 # The [ -f ] guard lets the gate's temp-dir contract tests (no scripts/ tree)
 # fall through, matching the sibling derived-artifacts / semantic-review guards.
 if [ -f "scripts/pre-push-dco-check.mjs" ]; then
-  if node scripts/pre-push-dco-check.mjs; then
-    :
-  else
-    dco_status=$?
-    if [ "$dco_status" = "2" ]; then
-      echo "[pre-push-gate] DCO range could not be computed locally (see above) — CI's DCO app still enforces sign-off." >&2
+  check_dco() {
+    if node scripts/pre-push-dco-check.mjs "$@"; then
+      return 0
     else
-      echo "[pre-push-gate] DCO sign-off check failed — refusing to push (see above)." >&2
-      exit "$dco_status"
+      dco_status=$?
+      if [ "$dco_status" = "2" ]; then
+        echo "[pre-push-gate] DCO range could not be computed locally (see above) — CI's DCO app still enforces sign-off." >&2
+      else
+        echo "[pre-push-gate] DCO sign-off check failed — refusing to push (see above)." >&2
+        exit "$dco_status"
+      fi
     fi
+  }
+  if [ -z "$refs_input" ]; then
+    check_dco
+  else
+    while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+      case "$local_ref" in
+        ''|refs/tags/*|"(delete)") continue ;;
+      esac
+      case "$local_sha" in
+        0000000000000000000000000000000000000000|0000000000000000000000000000000000000000000000000000000000000000) continue ;;
+      esac
+      check_dco --head "$local_sha" --remote-tip "$remote_sha"
+    done <<EOF
+$refs_input
+EOF
   fi
 fi
 

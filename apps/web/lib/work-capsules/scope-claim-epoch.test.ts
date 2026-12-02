@@ -181,6 +181,78 @@ describe("prospective scope epochs belong to the committed acquisition", () => {
       expect(db.workroom.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["apps/web/lib/docs/doc-index.generated.json", "apps/web/lib/docs/doc-index.generated.json"],
+      ["apps/web/lib/docs/doc-impact.generated.json", "apps/web/lib/docs"],
+      ["docs/architecture", "docs/architecture/architecture-counts.generated.md"],
+    ])("does not enforce cross-room exclusivity between %s and %s", async (held, requested) => {
+      const legacyClaims = Object.freeze([Object.freeze({
+        kind: "path", value: held, intent: "edit",
+        recordedAt: "2026-06-18T00:00:00.000Z", recordedByPrincipalId: "PRN-2",
+        releaseEpoch: oldEpoch, note: "keep the original record",
+      })]);
+      const other = otherCapsule({ scopeClaims: legacyClaims });
+      db.workroom.findMany.mockResolvedValue([other]);
+      db.workroom.findUnique.mockResolvedValue({
+        id: "row-1", capsuleId: "WC-MINE001", status: "working", archivedAt: null,
+        scopeClaims: [], leaseHolderPrincipalId: "PRN-1", leaseExpiresAt: new Date(now.getTime() + 60_000),
+      });
+      db.workroom.update.mockResolvedValue({ id: "row-1", capsuleId: "WC-MINE001" });
+      db.workroomActivity.create.mockResolvedValue({ id: "act-1" });
+
+      await expect(claimWorkCapsuleScope({
+        db: capsuleDb(), capsuleId: "WC-MINE001", claims: [{ kind: "path", value: requested, intent: "edit" }],
+        actor, now,
+      })).resolves.toMatchObject({ capsuleId: "WC-MINE001" });
+
+      expect(db.workroom.update).toHaveBeenCalledTimes(1);
+      expect(db.workroom.update.mock.calls[0]![0].where).toMatchObject({ id: "row-1" });
+      expect(other.scopeClaims).toBe(legacyClaims);
+      expect(legacyClaims[0]).toMatchObject({ value: held, releaseEpoch: oldEpoch, note: "keep the original record" });
+    });
+
+    it.each([
+      "scripts/gen-doc-index.mjs",
+      "apps/web/lib/docs/unregistered.generated.json",
+      "docs/architecture/agent-client-capability-parity.md",
+      "sbom/baseline.json",
+      "docs/user-guide/assets/diagrams/sample.svg",
+    ])("still enforces exclusive path ownership for %s", async (value) => {
+      const claim = { kind: "path" as const, value, intent: "edit" as const };
+      db.workroom.findMany.mockResolvedValue([
+        otherCapsule({ scopeClaims: [{ ...claim, recordedAt: now.toISOString(), recordedByPrincipalId: "PRN-2" }] }),
+      ]);
+      await expect(detectScopeConflicts({
+        db: capsuleDb(), capsuleId: "WC-MINE001", claims: [claim], now,
+      })).resolves.toMatchObject([{ capsuleId: "WC-OTHER01", value }]);
+      expect(db.workroom.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses a mixed request when the non-derived path overlaps a held directory", async () => {
+      const held = "docs/architecture";
+      db.workroom.findMany.mockResolvedValue([
+        otherCapsule({
+          scopeClaims: [{ kind: "path", value: held, intent: "edit",
+            recordedAt: now.toISOString(), recordedByPrincipalId: "PRN-2" }],
+        }),
+      ]);
+      db.workroom.findUnique.mockResolvedValue({
+        id: "row-1", capsuleId: "WC-MINE001", status: "working", archivedAt: null, scopeClaims: [],
+      });
+
+      await expect(claimWorkCapsuleScope({
+        db: capsuleDb(), capsuleId: "WC-MINE001", actor, now,
+        claims: [
+          { kind: "path", value: "docs/architecture/architecture-counts.generated.md", intent: "read" },
+          { kind: "path", value: "docs/architecture/orientation.md", intent: "edit" },
+        ],
+      })).rejects.toMatchObject({
+        name: "ScopeOverlapError",
+        conflicts: [{ capsuleId: "WC-OTHER01", value: held, incomingIntent: "edit" }],
+      });
+      expect(db.workroom.update).not.toHaveBeenCalled();
+    });
+
     it("refuses scope claims on an abandoned capsule (BI-95E37EA1)", async () => {
       db.workroom.findUnique.mockResolvedValueOnce({
         id: "row-stale",

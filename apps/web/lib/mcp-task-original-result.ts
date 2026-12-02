@@ -36,6 +36,7 @@ export type OriginalReviewResult = {
     reviewerAgentId: string; itemId: string; gate: string; artifactRef: InitiativeReviewBinding["artifactRef"]; workroomId: string };
   observations: Observation[];
   receipt?: { receiptId: string; gate: string; decision: string };
+  terminalWriterWaitObservation?: Observation;
   terminalWriterRejection?: ReturnType<typeof terminalWriterRejectionStructuredContent>;
   terminalWriterRejectionUnavailable?: "budget";
   missingProof: string[];
@@ -325,6 +326,20 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
       delete result.proofInventory;
       result.proofInventoryUnavailable = "budget";
       if (JSON.stringify(result).length > ORIGINAL_REVIEW_RESULT_CHAR_CAP) delete result.proofInventoryUnavailable;
+    }
+    // A matching TaskRun checkpoint says why the worker parked, not whether
+    // the launcher or the effect owners have finished. Cancellation does not
+    // turn that same checkpoint into a positive settlement.
+    const waitAt = iso(wait?.observedAt);
+    if (result.classification === "unknown" && writers.length === 0 && wait && waitAt
+      && dispatchAttempt !== null && dispatch.state === "claimed" && iso(dispatch.claimedAt)
+      && (task.status === "input-required" || task.status === "canceled")
+      && Date.parse(waitAt) >= attemptStart && !wait.writerRejection && !wait.capacityDeferred) {
+      result.terminalWriterWaitObservation = observation("TaskRun.progressPayload.terminalWriterWait", waitAt, {
+        kind: wait.kind, writerToolName: wait.writerToolName, writerAttempt: wait.attempt,
+        dispatchAttempt, settlement: "unknown",
+      });
+      if (JSON.stringify(result).length > ORIGINAL_REVIEW_RESULT_CHAR_CAP) delete result.terminalWriterWaitObservation;
     }
     return result;
   } catch {

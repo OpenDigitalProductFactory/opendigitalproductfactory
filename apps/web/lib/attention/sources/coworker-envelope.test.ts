@@ -8,7 +8,7 @@ import {
   loadCoworkerEnvelopeItems,
   type CoworkerEnvelopeRow,
 } from "./coworker-envelope";
-import { envelopePrimaryDecision } from "../coworker-envelope-decision";
+import { envelopePrimaryDecision } from "../envelope-answer-first";
 import { classifyOwnerAttentionLane } from "../owner-routing";
 import { buildOwnerAttentionProjection } from "../owner-projection";
 import { portfolioOf } from "../outside-in";

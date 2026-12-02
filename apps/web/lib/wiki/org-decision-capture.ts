@@ -28,10 +28,18 @@ export type OrgDecisionCaptureInput = {
    * cannot see the row); here it is only trimmed and passed through.
    */
   chosenOptionId?: string | null;
+  /**
+   * BI-713DF34D: the server-signed list of other open questions the review
+   * card showed as closed by this answer (lib/decision/review-disclosure.ts).
+   * Only those can close, and only while each is still open and still asks
+   * the same thing. Omitted or refused, the answer closes the selected
+   * question alone.
+   */
+  disclosure?: string | null;
 };
 
 export type OrgDecisionCaptureValidation =
-  | { ok: true; interactionId: string; answer: string; rationale: string | null; makeStanding: boolean; standingTitle: string | null; chosenOptionId: string | null }
+  | { ok: true; interactionId: string; answer: string; rationale: string | null; makeStanding: boolean; standingTitle: string | null; chosenOptionId: string | null; disclosure: string | null }
   | { ok: false; error: string };
 
 export function validateOrgDecisionCapture(
@@ -53,6 +61,7 @@ export function validateOrgDecisionCapture(
     makeStanding: input.makeStanding === true,
     standingTitle: (input.standingTitle ?? "").trim() || null,
     chosenOptionId: (input.chosenOptionId ?? "").trim() || null,
+    disclosure: typeof input.disclosure === "string" && input.disclosure.trim() ? input.disclosure.trim() : null,
   };
 }
 

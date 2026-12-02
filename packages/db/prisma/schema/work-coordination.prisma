@@ -151,6 +151,9 @@ model BacklogItem {
   portfolioId             String?
   source                  String?
   workType                String?
+  // Durable closure classification, maintained by the database from every
+  // authoritative defect trigger. Work type stays editable for planning.
+  defectTracked           Boolean                       @default(false)
   triageOutcome           String?
   effortSize              String?
   proposedOutcome         String?

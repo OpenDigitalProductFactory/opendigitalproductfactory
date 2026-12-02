@@ -31,8 +31,13 @@ export function AttentionInbox({
   approvalQueue?: { total: number; shown: number; nextCursor: string | null; browsingOlder: boolean } | null;
   approvalCopy?: { displayedCount: string; summary: string; explanation: string; latest: string; older: string; unavailable: string };
 }) {
+  // BI-713DF34D: a deep link answers one request. That card leads the page,
+  // ahead of the queue counts and every other card; the rest follows it.
+  const lead = focusItemId ? projection.needsYouNow.find((entry) => entry.item.id === focusItemId) : undefined;
+  const others = lead ? projection.needsYouNow.filter((entry) => entry !== lead) : projection.needsYouNow;
   return (
     <div className="space-y-4">
+      {lead ? <OwnerDecisionCards entries={[lead]} focusItemId={lead.item.id} /> : null}
       {failedSources.length > 0 ? (
         <p className="rounded-md border border-[var(--dpf-warning)] bg-[var(--dpf-surface-2)] px-4 py-3 text-xs text-[var(--dpf-muted)]">
           Some decision sources could not be checked. Everything available is shown.
@@ -61,7 +66,14 @@ export function AttentionInbox({
         ) : null}
       </div>
 
-      {projection.count > 0 ? <OwnerDecisionCards entries={projection.needsYouNow} focusItemId={focusItemId} /> : null}
+      {/* The lead takes one of the arrival slots, so the page shows no more cards than it does without a link. */}
+      {projection.count > 0 && others.length > 0 ? (
+        <OwnerDecisionCards
+          entries={others}
+          focusItemId={lead ? undefined : focusItemId}
+          leadShownAbove={lead !== undefined}
+        />
+      ) : null}
 
       <DigitalTeamHandlingStrip
         custodianCount={projection.count === 0 ? 0 : projection.custodian.length}

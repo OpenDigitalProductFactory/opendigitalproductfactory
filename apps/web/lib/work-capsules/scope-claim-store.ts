@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { prisma } from "@dpf/db";
+import { isScopeExemptDerivedPath } from "../../../../scripts/lib/derived-artifacts-registry.mjs";
 import { workCapsuleActor } from "./handler-actor";
 import { commandPayloadBinding } from "./command-receipts";
 import type { ReceiptedWorkroomToolOptions } from "./receipted-tool";
@@ -18,6 +19,10 @@ import { assertScopeEpochEnrollmentReady, preparedScopeEpochEnrollment, retainPr
 import type { CapsuleDb, WorkCapsuleActor } from "./work-capsule-store-types";
 
 type ScopeClaimInput = Pick<ScopeClaim, "kind" | "value" | "intent">;
+
+function isExclusiveScope(claim: ScopeClaimInput): boolean {
+  return claim.kind !== "path" || !isScopeExemptDerivedPath(claim.value);
+}
 
 /**
  * A scope claim on another active capsule that conflicts with an incoming
@@ -65,7 +70,8 @@ export async function detectScopeConflicts(args: {
   claims: ScopeClaimInput[];
   now?: Date;
 }): Promise<ScopeConflict[]> {
-  if (args.claims.length === 0) return [];
+  const exclusiveClaims = args.claims.filter(isExclusiveScope);
+  if (exclusiveClaims.length === 0) return [];
 
   const now = args.now ?? new Date();
   const others = await args.db.workroom.findMany({
@@ -86,12 +92,15 @@ export async function detectScopeConflicts(args: {
   const conflicts: ScopeConflict[] = [];
   for (const other of others ?? []) {
     for (const existing of parseScopeClaims(other.scopeClaims)) {
+      // Ignore legacy derived-only claims here without touching the stored
+      // claim, epoch, release history, or directory ownership.
+      if (!isExclusiveScope(existing)) continue;
       // A `path` claim covers its whole subtree, so a directory claim conflicts
       // with a file/dir beneath it (and vice-versa) even though the kind:value
       // strings differ â€” without this, `path:dir/` and `path:dir/file.ts` were
       // treated as disjoint and two sessions could both "own" overlapping edit
       // scope. Non-path kinds keep exact-value matching.
-      const incoming = args.claims.find(
+      const incoming = exclusiveClaims.find(
         (c) =>
           c.kind === existing.kind &&
           scopeValuesOverlap(existing.kind, existing.value, c.value) &&

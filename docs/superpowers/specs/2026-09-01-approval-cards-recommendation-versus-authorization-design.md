@@ -492,3 +492,249 @@ GOV.UK / WAI-ARIA benchmarks:
   [2026-11-28-decision-first-approval-card-prototype.html](2026-11-28-decision-first-approval-card-prototype.html)
   and ordered implementation plan at
   [2026-11-28-decision-first-approval-card.md](../plans/2026-11-28-decision-first-approval-card.md).
+
+## Answer-first approvals and business decisions — BI-713DF34D, 2026-12-01
+
+### Observed problem
+
+An owner answering two requests the same evening reported that it took a lot
+of click-through and boilerplate to reach what needed a yes, and that the
+consequences were hard to understand. Measured on fixtures built from those
+requests:
+
+- **Inbox card (deep link).** 83 words sat above Authorize, none of which said
+  what was being approved. The words being approved (the owner's own recorded
+  answer) were inside a closed disclosure. The owner gave up on the card and
+  answered on a second screen.
+- **Decision record page.** The headline was the caller's whole question,
+  about 170 words of record ids, receipts and negative clauses, under tier,
+  outcome and risk chips and above caller/token metadata. There was no answer
+  control on the page: 211 words and then a link to a second screen.
+
+### Decision
+
+Answer-first, recorded as `DI-DDC19ECBF795` (`answer-first-bounded-brief`,
+over `platform-copy-only` and `required-plain-question`):
+
+1. **Order.** One plain sentence (the ask), then four lines: if you authorize
+   (or say yes), if you decline or don't answer, can it be undone, limited to.
+   Then the control. Why now, recommendation and byline follow the control.
+   Ids, tool names, parameters, provenance, caller, token, options and
+   doctrine sit in one `<details>` (**Details**) that is closed on arrival,
+   including on a deep link. A deep link renders the linked card first.
+2. **Who writes what.** The platform writes everything at the control: the
+   proposition, what the answer does, the actual scope, whether it can be
+   undone, and the material terms.
+   - For `record_owner_ruling` the `quote` parameter (the owner's own answer)
+     is the proposition, in full and never cut. Its scope comes from the
+     review the call actually targets: the registry's
+     `resolveApprovalPresentation` reads the decision when the card is built.
+     A coworker's proposal shows the owner one review, so it closes that
+     review only (see 5). A business review is also published as standing
+     business policy when `makeStanding` is set; a Build Studio review never
+     is. An unknown target shows no
+     presentation rather than the static terms. `materialParams` (the chosen
+     option) are shown as exact terms.
+   - On a decision page the proposition is the recorded question's own first
+     sentence when it is plain (at most 25 words and 200 characters, no raw
+     ids). Otherwise it is the recorded question itself, in full, above the
+     control.
+   - A caller may supply `approvalBrief` `{ask, ifApproved, ifDeclined, limit}`,
+     at most 60 words in all, with no raw ids. All four sentences, the ask
+     included, are explanation only: they appear after the control,
+     attributed to the coworker, and never stand in for a platform line.
+   - The brief is refused at the admission boundary every transport shares
+     (`governedExecuteTool`, before capability, authority or any approval
+     request), again at the coworker authority gate, and in the
+     `record_owner_ruling` and `evaluate_org_business_decision` handlers.
+     Before normalizing, the id check folds look-alike dashes, fullwidth
+     forms, and zero-width and bidi format characters, and it catches ids
+     split into any number of pieces by any run of spaces or dashes
+     ("BI-00  00AA07", "BI-0 0 0 0 AA07"). The split check applies only after
+     a platform prefix, so a standard's number ("ISO 27001", "EN 301 549",
+     "NIST SP 800-53") is left alone. Terms that cannot apply are refused before a proposal
+     exists: `makeStanding` on a Build Studio review.
+3. **What a caller never writes.** Effect, scope, undo, posture and material
+   terms come from the registry, the declared consequence and the exact
+   parameters only. This keeps the rule above: no model-written summary
+   substitutes for exact consequences.
+4. **A question with no plain first sentence.** The page says "Your coworker
+   needs your answer on this question, as recorded:" and shows the recorded
+   question in full above the control, ids included. Truth outranks brevity
+   here: the platform cannot shorten a caller's question without writing a
+   summary of its own. `evaluate_org_business_decision` refuses a brief unless
+   the question opens with a plain sentence, so a caller that writes for the
+   owner gets the short form. Review & adjust leads its cards with the same
+   proposition.
+5. **Answer on the same page.** A WWWD decision waiting for a human answer
+   renders the existing capture form on its own record page, with the same
+   server action. One rule (`isOpenForOwnerRuling`: the owner-ruling queue
+   predicate plus no retraction marker) decides what can be answered or
+   closed. The page and Review & adjust offer only those rows. The capture
+   action refuses any other row before it writes. The write enforces it too:
+   each update, for the answered row and for every matching question one
+   answer closes, carries the whole rule plus the stored payload it was read
+   with. A withdrawal rewrites that payload, so a row answered, withdrawn or
+   moved since it was read changes nothing. If the answered row loses that
+   race, nothing is recorded and the owner is told it was already answered or
+   withdrawn. The count of questions closed is the sum of the rows the
+   database reports it changed. The SQL form and the in-process form agree on
+   every row, checked on PostgreSQL by the real Prisma client: nullable
+   columns (`gateKey`, `routeContext`) have explicit NULL branches, because
+   SQL `NOT (col = x)` is not true for a NULL column and would refuse legacy
+   rows the page still offers. An unanswered `humanOutcome` is SQL NULL or
+   JSON null (`AnyNull`), and an `outcomePayload` read as null is compared as
+   JSON null (the column is NOT NULL).
+
+   An answer closes only what its owner was shown. Review & adjust shows its
+   newest 20 open rows, clustered (BI-932C2A81), and each card lists the other
+   questions one answer closes. The server signs that list when it renders
+   the card (`lib/decision/review-disclosure.ts`): an HMAC over the session
+   principal, the selected interaction id, each listed id with a SHA-256 of
+   the exact question text shown, sorted by id, and the time issued. The card
+   returns that signature, never an id list; a client-supplied id list is
+   ignored. The decision page and a coworker's proposal show one question
+   and send no list, and their scope line says "This question only."
+
+   On the server the signature is checked first, under the established
+   dedicated-key helper (`DPF_DECISION_DISCLOSURE_SECRET` when set, otherwise
+   the session secret, with no grace fallback), then its age (30 minutes),
+   then that it was issued to the person answering and for the question
+   being answered. A listed row then closes only if it is still open under
+   the rule above, is in the selected row's profile, still has the exact
+   question text the owner was shown, and is still in the selected row's
+   cluster. The cluster is re-derived with the page's clustering function,
+   the selected row leading as the representative it was on the page, with
+   the same exact-lexical fallback when embeddings are unavailable. A row the
+   card did not list is never closed, however closely it matches, and no
+   `take` limit applies to the write. A missing, altered, expired or
+   mismatched list closes the selected question alone, and the receipt says
+   that only this question closed and to reload. Otherwise the receipt states
+   how many listed questions did not close (already answered or withdrawn, no
+   longer open here, or no longer asking the same thing). The signature only
+   narrows what an authenticated owner's own answer closes; it grants
+   nothing, and it cannot be revoked before it expires, hence the short life.
+6. **An explicit choice.** No option is preselected, the recommendation
+   included. When options are offered, one must be chosen before the record
+   button enables, and the button names it ("Record: Do not allow it").
+   Declining is choosing the negative option, never an edit of a default.
+   Making the answer standing is a separate checkbox, off by default; when
+   checked, the scope line at the control adds publication as business
+   policy. This replaces the pre-checked standing toggle of BI-9677364B on
+   this form. After recording, the receipt is a polite status region and
+   takes focus.
+7. **An arrival budget, bounded at input.** Everything before the answer
+   control, scored options included, is held to 160 words
+   (`ANSWER_ARRIVAL_WORD_BUDGET`) for every decision whose question opens with
+   a plain sentence, both on arrival and when ready to submit (option chosen,
+   standing box checked; the owner's own typed answer is not counted).
+   `evaluate_org_business_decision` bounds what feeds it:
+   at most 4 options of 12 words or fewer, and a plain opening sentence of
+   25 words or fewer whenever a brief is given (`OWNER_ANSWER_LIMITS`).
+   Decisions recorded earlier with longer options, and questions with no
+   plain first sentence, are shown in full and can exceed it.
+
+Labels stay **Authorize** and **Decline** on coworker requests (this spec's
+rule that neither stage is called approval).
+
+### After (same fixtures)
+
+| Surface | Words before control | Controls before | Clicks to approved words | Screens |
+| --- | --- | --- | --- | --- |
+| Inbox card, deep link (before → after) | 83 → 80 | 0 → 0 | 1 → 0 | 2 → 1 |
+| Decision page, plain opening question with brief | 211 → 77 | 1 → 3 (back link, answer box, standing box) | n/a | 2 → 1 |
+| Decision page, every input bound (25-word ask, 60-word brief, four 12-word options) | n/a → 143 | 7 | n/a | 1 |
+| Same, ready to submit: option chosen | n/a → 143 | | n/a | 1 |
+| Same, ready to submit: option chosen and standing checked | n/a → 147 | | n/a | 1 |
+| Decision page, question with no plain first sentence | 211 → 178 (the recorded question in full) | 3 | n/a | 2 → 1 |
+
+The decision page counts rose after independent review, because the platform
+now states the proposition, effect, scope and undo at the control. At 390px
+with the app stylesheet (page content only, without the app shell), no fixture
+scrolls sideways. In the every-input-bound case the record button ends at
+781px of an 844px viewport on arrival, at 801px with an option chosen (its
+label then names the option on two lines), and at 821px with the standing box
+also checked. With the recorded question in full it starts at 825px, inside
+the viewport, and ends at 859px, just below it. The standing terms stay explicit at the control:
+the checkbox says the answer becomes the standing answer for equivalent
+future questions, published as business policy, and the scope line adds
+"Also equivalent future questions." when it is checked.
+
+Inside the app shell (real ShellLayout, Header, AppRail and breadcrumb around
+the same page content, owner navigation, coworker panel not docked), the
+every-input-bound case fits a desktop screen: at 1440×900 the record button
+ends at 638px on arrival and in both ready states. The test render drops the
+shell's `clamp()` page padding, so add up to 24px (at most 662px). On a phone
+it does not fit yet: at 390×844 the header ends at 61px and the stacked
+navigation rail at 214px, so the record button ends at about 1127px, below
+the first screen. Acceptance
+for this change is the route content at 390px and the full shell at desktop;
+the phone shell is BI-12EC3794 (compact the stacked rail or keep Record in
+view). Human comprehension time is unmeasured until an operator
+trial runs.
+
+### Non-goals
+
+No change to authority, binding, fingerprints, expiry, on-behalf or
+standing-ruling behaviour. Nothing is auto-approved. The `question` field of
+the decision tool is unchanged: it still carries context for scoring.
+Requiring a brief would break existing callers, so a missing brief degrades
+to the fallback.
+
+## Served check that an ordinary tool's effect is established — BI-5C5DF972, 2026-12-01
+
+### Observed problem
+
+The served approval script (`apps/web/scripts/approval-disclosure-verification.ts`,
+run by the UX route sweep) asserted that the discovery-triage card did not
+show "Reversibility is not established." After BI-713DF34D the card no longer
+renders that sentence, so the assertion could not fail: a card that reverted
+to an unverified effect would still pass.
+
+### Decision
+
+The discovery-triage branch fails on any primary-copy wording that says the
+effect is not established: `effectUnknown`, `effectNotEstablished`,
+`posture.unverified`, or `undo.unverified` as the value of the "Can it be
+undone" row. The card text is the same `innerText` read the scenario already
+makes, so text inside a closed Details or a hidden element is left out. The
+undo value is the `innerText` of the row's own `dd`, read in the page, so text
+the value keeps inside a closed Details does not count. Visibility is judged on
+the undo term and value elements themselves: either one hidden by `display`,
+`visibility` or `opacity` makes the row absent. Styling on elements inside the
+value is not judged. The read skips extra terms but stops at another
+recognised row label, matched by its markup text so that a hidden label still
+counts, and a value is never borrowed from the next row.
+
+The per-card checks are one function, `checkInitialCard`, called by the
+scenario loop. Before the scenarios run, `verifyInitialCardChecks` drives that
+same function in headless Chromium against seventeen local card fixtures. A
+known effect must pass, and so must each wording kept only inside a closed
+Details, in a hidden row, under a hidden label, as a hidden or transparent
+value, inside a closed Details within the undo value, or before a hidden
+next-row label. Each wording on view
+must fail, as must an undo value read past an extra term or after a hidden
+row. The served run records the number of fixtures it actually mounted and
+checked as `initialCardSelfTest`.
+
+`verifyScenarioRunner` then drives the scenario runner itself offline. CI
+identity, the signed-in owner, fixture records and result files are stubbed
+through one `ScenarioBoundaries` object; the browser, pages and checks are the
+runner's own. Every fixture must mount before the first scenario page opens,
+and a visibly bad first discovery-triage card must stop the run with the
+triage failure before anything is measured or written. The served run starts
+with this guard, and `--self-test` runs both without a running install.
+
+Whatever the run acquires is released on any throw, last acquired first:
+envelope removal, then the scoped fixture cleanup, then the browser, then the
+database connection. Each release is attempted even when an earlier one
+throws, and the run's own error is the one reported. A release error fails a
+run that otherwise passed, so a cleanup failure never leaves a passing
+receipt. Unit tests drive the served binding over a mocked database and
+session with a failed browser launch, a failed first result write, and a
+failed envelope removal.
+
+### Non-goals
+
+No change to card copy, budgets, fixtures, authority or the scenarios
+themselves.
