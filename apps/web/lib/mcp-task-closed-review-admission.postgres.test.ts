@@ -8,6 +8,7 @@ import { checkBoundReviewWriteExecution, findBoundReviewWinner, lockBoundReviewE
 import { remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import * as recovery from "./mcp-task-terminal-writer-recovery";
+import { createTerminalWriterEscalation, TERMINAL_WRITER_MAX_ATTEMPTS } from "./mcp-task-terminal-writer-escalation";
 import { readCurrentReassessmentContract } from "./mcp-task-reassessment-contract";
 import { appendCapturedTaskArtifact, capturedTaskArtifactId } from "./shared/captured-effect-store";
 import { REASSESSMENT_OWNER_VERSIONS, validateReassessmentRuntimeCompatibility,
@@ -46,7 +47,7 @@ vi.mock("./backlog/initiative-readiness/bound-review-effect", async importOrigin
 
 const url = process.env.DPF_SQL_TEST_DATABASE_URL ?? process.env.DPF_LOCAL_CI_TEST_DATABASE_URL;
 const schema = `review_admit_${randomUUID().replaceAll("-", "")}`;
-const tables = ["TaskRun", "TaskArtifact", "BacklogItem", "BacklogItemActivity", "AuthorizationDecisionLog", "CoworkerActionEnvelope", "ToolExecution"];
+const tables = ["TaskRun", "TaskArtifact", "BacklogItem", "BacklogItemActivity", "AuthorizationDecisionLog", "CoworkerActionEnvelope", "ToolExecution", "BuildStudioStallThreshold"];
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
 const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const userId = "fixture-current-owner", agentId = "fixture-reviewer", taskRunId = "TR-fixture-closed-original";
@@ -65,6 +66,8 @@ const authorityScope = parsed.authorityScope ?? [];
 const requestDigest = remoteTaskRequestDigest(parsed);
 const terminalToolPolicy = createInitiativeReviewTerminalToolPolicy(writerToolName, ["read_source_at_version", writerToolName], artifactRef)!;
 const claimAt = "2026-10-18T00:59:00.000Z", laterClaimAt = "2026-10-18T01:00:00.000Z";
+const originalStartedAt = new Date(Date.now() - 15_000);
+const watchdogSeconds = 900;
 const priorUncertainty = { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown" } as const;
 const generation = (attempt: number, claimedAt: string) => ({ executionUncertainty: priorUncertainty,
   dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed", attempt, claimedAt,
@@ -140,8 +143,11 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
     await fixture.db.authorizationDecisionLog.create({ data: { decisionId: authorityDecisionId, actorType: "agent",
       actorRef: agentId, policyVersion: authoritySnapshot.policyVersion, actionKey: writerToolName,
       decision: "allow", rationale: { taskRunId } } });
+    await fixture.db.buildStudioStallThreshold.create({ data: {
+      scope: "default", heartbeatTimeoutSeconds: 60, totalPhaseTimeoutSeconds: watchdogSeconds,
+    } });
     await fixture.db.taskRun.create({ data: { taskRunId, userId, currentAgentId: agentId, status: "input-required",
-      threadId, contextId: "fixture-context", title: "Synthetic held review", objective: "Assess source", authorityScope,
+      startedAt: originalStartedAt, threadId, contextId: "fixture-context", title: "Synthetic held review", objective: "Assess source", authorityScope,
       a2aMetadata: json({ trigger: "external-mcp", requestDigestVersion: 2, requestDigest, initiativeReviewBinding: binding }),
       progressPayload: json(originalProgress) } });
   });
@@ -197,10 +203,10 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
 
   async function expectNoAdmission(pending: Promise<Admission | null>, before: Original, expected: Admission) {
     const result = await pending;
-    expect(await consumption()).toHaveLength(0);
-    expect(await original()).toEqual(before);
+    expect.soft(result).toEqual(expected);
+    expect.soft(await consumption()).toHaveLength(0);
+    expect.soft(await original()).toEqual(before);
     expect(await fixture.db.taskRun.count()).toBe(1);
-    expect(result).toEqual(expected);
   }
 
   /** Observe the exact wait rather than guessing at scheduling from sleeps. */
@@ -350,6 +356,8 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
     expect(executionFence).toEqual(captureTaskExecutionFence(successor.progressPayload, requestDigest));
     expect(executionFence.reservation).toEqual(expect.any(String));
     expect(executionFence.reservation).not.toBe(originalFence.reservation);
+    expect.soft(admitted).toMatchObject({ terminalWriterAttempt: 2 });
+    expect.soft(successor.startedAt).toEqual(originalStartedAt);
     expect(successor.progressPayload).toEqual({
       deadlineAt: originalProgress.deadlineAt, requiresApproval: false,
       resumeReservedAt: executionFence.reservation,
@@ -371,6 +379,56 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
         .resolves.toMatchObject({ code: "AUTHORIZATION_DENIED" });
     });
     expect(await fixture.db.backlogItemActivity.count()).toBe(0);
+  });
+
+  const unsupportedCheckpoint = { kind: "refused", reason: "original-review-unsupported-checkpoint" } as const;
+
+  it("refuses a stored escalation even when the writer counter alone is below the limit", async () => {
+    const held = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+      progressPayload: json({ ...originalProgress, terminalWriterEscalation: createTerminalWriterEscalation({
+        writerToolName, attempt: 1, code: "terminal_writer_context_truncated", observedAt: claimAt,
+      }) }),
+    } });
+    const proof = await seedClosure(held);
+    await expectNoAdmission(attempt(held, proof), held, unsupportedCheckpoint);
+  });
+
+  it.each([TERMINAL_WRITER_MAX_ATTEMPTS, TERMINAL_WRITER_MAX_ATTEMPTS + 1])(
+    "refuses a held counter of %i even without a stored escalation", async attemptCount => {
+      const held = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+        progressPayload: json({ ...originalProgress, terminalWriterWait: { ...originalProgress.terminalWriterWait, attempt: attemptCount } }),
+      } });
+      const proof = await seedClosure(held);
+      await expectNoAdmission(attempt(held, proof), held, unsupportedCheckpoint);
+    });
+
+  it("refuses a held original whose writer count is not recorded", async () => {
+    const held = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+      progressPayload: json(generation(1, claimAt)),
+    } });
+    const proof = await seedClosure(held);
+    await expectNoAdmission(attempt(held, proof), held, unsupportedCheckpoint);
+  });
+
+  it.each([
+    { prior: 2, deferral: undefined, next: 3 },
+    { prior: 2, deferral: "capacity", next: 2 },
+  ])("returns attempt $next in the execution input field for prior $prior and deferral $deferral", async ({ prior, deferral, next }) => {
+    const held = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+      progressPayload: json({ ...originalProgress, terminalWriterWait: {
+        ...originalProgress.terminalWriterWait, attempt: prior, ...(deferral ? { capacityDeferred: deferral } : {}),
+      } }),
+    } });
+    const proof = await seedClosure(held);
+    await expect(attempt(held, proof)).resolves.toMatchObject({ kind: "admitted", taskRunId, terminalWriterAttempt: next });
+  });
+
+  it("refuses a watchdog window spent from the original TaskRun start", async () => {
+    const held = await fixture.db.taskRun.update({ where: { taskRunId }, data: {
+      startedAt: new Date(Date.now() - (watchdogSeconds + 1) * 1_000),
+    } });
+    const proof = await seedClosure(held);
+    await expectNoAdmission(attempt(held, proof), held, unsupportedCheckpoint);
   });
 
   const proofRefusals = [
