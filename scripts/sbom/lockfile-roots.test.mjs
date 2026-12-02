@@ -53,3 +53,15 @@ test("the platform Dependabot entry owns the platform's coupled dependency polic
   assert.match(platform, /groups:\s*\n\s+minor-and-patch:/, "compatible platform updates must be grouped");
   assert.match(platform, /exclude-paths:\s*\n\s+- "apps\/mobile\/\*\*"/, "root updates must not reach the independent mobile graph");
 });
+
+test("budget-sensitive platform bumps stay out of the routine Dependabot batch", () => {
+  const text = readFileSync(join(ROOT, ".github", "dependabot.yml"), "utf8");
+  const platform = text.split(/^  - package-ecosystem: /m).find((entry) => /^"npm"\s*\n/.test(entry) && /^    directory: "\/"$/m.test(entry));
+  assert.ok(platform, "platform npm entry missing");
+  const group = platform.match(/^      minor-and-patch:\n((?:(?: {8}[^\n]*|)\n)*)/m)?.[1] ?? "";
+  const exclusions = group.match(/^        exclude-patterns:\n((?: {10}- "[^"]+"\n)+)/m)?.[1] ?? "";
+  for (const name of ["inngest", "maplibre-gl", "recharts"]) {
+    assert.ok(exclusions.includes(`- "${name}"\n`), `${name} must receive its own version-update PR`);
+    assert.ok(!platform.includes(`- dependency-name: "${name}"`), `${name} must still receive update proposals`);
+  }
+});
