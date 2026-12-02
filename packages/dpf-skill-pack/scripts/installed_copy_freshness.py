@@ -144,13 +144,42 @@ def _display(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path}"
 
 
-def expected_connector(env: Mapping[str, str]) -> tuple[str, bool]:
-    """The endpoint and bearer-ness the updater would write for this environment."""
+def _saved_connector_endpoint(home: Path) -> Optional[str]:
+    """Read the installer-owned HTTPS preference without sourcing its env file."""
+    prefix = "export DPF_MCP_URL='"
+    found = None
+    try:
+        with (home / ".dpf" / "agent-toolchain.env").open(encoding="utf-8") as saved:
+            for line in saved:
+                line = line.rstrip("\r\n")
+                if not line.startswith(prefix) or not line.endswith("'"):
+                    continue
+                # The POSIX writer escapes an apostrophe by leaving and
+                # re-entering the single-quoted value. Reject other syntax.
+                chunks = line[len(prefix):-1].split("'\\''")
+                if any("'" in chunk for chunk in chunks):
+                    continue
+                try:
+                    endpoint = updater.normalize_mcp_endpoint("'".join(chunks))
+                except ValueError:
+                    continue
+                authority = urlsplit(endpoint).netloc
+                if endpoint.startswith("https://") and "@" not in authority and not authority.startswith("["):
+                    found = endpoint
+    except (OSError, UnicodeError):
+        return None
+    return found
+
+
+def expected_connector(env: Mapping[str, str], home: Path) -> tuple[str, bool]:
+    """The intended endpoint and auth, independent of the descriptor being checked."""
     # Claude's own variable outranks the shared one, which a stale checkout or
     # another client may have set (BI-D6A6462A); the shared one still names an
     # http-only install's endpoint (BI-46B636B0).
     named = env.get(updater.CLAUDE_MCP_URL_ENV_VAR) or env.get("DPF_MCP_URL")
-    url = updater.with_mcp_catalog_tier(named or updater.DEFAULT_MCP_URL, "full")
+    # A GUI hook can lack variables from the launchd user environment, for
+    # example when its parent was already running when bootstrap set them.
+    url = updater.with_mcp_catalog_tier(named or _saved_connector_endpoint(home) or updater.DEFAULT_MCP_URL, "full")
     try:
         bearer = updater.mcp_client_bearer_header_required(url, "claude", env.get("DPF_MCP_AUTH_MODE") or "oauth")
     except ValueError:
@@ -186,7 +215,7 @@ def _assess(
     reference_name: str,
 ) -> tuple[list[dict[str, Any]], int]:
     """Findings for every installed copy, and how many copies were compared."""
-    expected = expected_connector(env)
+    expected = expected_connector(env, home)
     findings: list[dict[str, Any]] = []
     checked = 0
     for copy in updater.installed_plugin_copies(home, project_dir):

@@ -11,19 +11,28 @@ scheduler; nothing reads the real home or registers a real job.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import socket
+import ssl
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Optional
+from urllib.error import HTTPError, URLError
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain_agent as agent  # noqa: E402
+import portal_source  # noqa: E402
 import update_agent_toolchain as updater  # noqa: E402
 
 ORIGIN = "https://localhost"
+LIVE_ORIGIN = "https://localhost:9443"
+LOOPBACK_HTTP = "http://127.0.0.1:3000"
+SIGNED_MANIFEST = Path(__file__).resolve().parents[3] / "apps/web/lib/agent-toolchain/__fixtures__/signed-toolchain-manifest.json"
 DID = "did_" + "a" * 64
 OTHER_DID = "did_" + "b" * 64
 HOUR = 3600.0
@@ -64,7 +73,7 @@ class Fakes:
 
     def manifest(self, origin: str, expected: str, home: Path, env: Any) -> dict[str, Any]:
         if self.offline:
-            raise OSError("connection refused")
+            raise ConnectionRefusedError("connection refused")
         return {"packDigest": self.digest, "packVersion": "0.2.18", "deliveredVersion": f"0.2.18+c.{self.digest[:12]}"}
 
     def runner(self, command: list[str], **kwargs: Any) -> _Completed:
@@ -191,21 +200,17 @@ class RunOnceTest(unittest.TestCase):
             self.assertIsNone(state["failureSince"])
             self.assertEqual(offline.runs, [])
 
-    def test_an_unreachable_portal_is_offline_and_needs_no_person(self) -> None:
-        # BI-590DD63E: portal_source reports a refused connection as a refusal
-        # coded "unreachable". A portal restarting for an upgrade is that, and
-        # it must not tell the session the operator has to act.
-        import portal_source
-
+    def test_a_refused_portal_connection_is_offline_and_needs_no_person(self) -> None:
+        # BI-590DD63E: a restart can refuse connections. Do not ask the operator.
         with tempfile.TemporaryDirectory() as tmp:
             home = _home(Path(tmp))
             Fakes().run(home, now=1000.0)
 
-            def unreachable(*_args: Any) -> dict[str, Any]:
-                raise portal_source.PortalRefusal("unreachable", "cannot reach https://localhost/api/agent-toolchain/manifest")
+            def connection_refused(*_args: Any) -> dict[str, Any]:
+                raise portal_source.PortalRefusal("connection_refused", "cannot reach https://localhost/api/agent-toolchain/manifest")
 
             calls: list[list[str]] = []
-            state = agent.run_once(home, {}, now=1000.0 + 2 * HOUR, fetch_manifest=unreachable,
+            state = agent.run_once(home, {}, now=1000.0 + 2 * HOUR, fetch_manifest=connection_refused,
                                    runner=lambda command, **_: calls.append(command), client_versions=lambda: {})
             self.assertEqual(state["status"], "offline")
             self.assertIsNone(state["code"])
@@ -253,6 +258,146 @@ class RunOnceTest(unittest.TestCase):
             command = fakes.runs[0]
             self.assertEqual(command[command.index("--from-portal") + 1], ORIGIN)
             self.assertEqual(command[command.index("--expect-installation") + 1], DID)
+
+    def test_transport_failure_falls_back_to_a_verified_https_pin_and_records_observation(self) -> None:
+        url = ORIGIN + portal_source.MANIFEST_PATH
+        cases = (
+            (URLError(ConnectionRefusedError()), "connection_refused", None),
+            (socket.timeout(), "timeout", None),
+            (URLError(socket.timeout()), "timeout", None),
+            (URLError(ssl.SSLError("TLS handshake alert")), "tls_alert", None),
+            (URLError(ssl.SSLCertVerificationError("certificate verification failed")), "cert_verify_failed", None),
+            (HTTPError(url, 401, "Unauthorized", None, None), "http_status", 401),
+            (HTTPError(url, 500, "Server error", None, None), "http_status", 500),
+        )
+        manifest_bytes = SIGNED_MANIFEST.read_bytes()
+        did = json.loads(manifest_bytes)["deviceId"]
+        for error, code, http_status in cases:
+            with self.subTest(code=code, http_status=http_status), tempfile.TemporaryDirectory() as tmp:
+                home = _home(Path(tmp), pins={LOOPBACK_HTTP: did, LIVE_ORIGIN: did, ORIGIN: did})
+                fakes = Fakes()
+                with patch.object(portal_source.urllib.request, "build_opener") as build:
+                    open_url = build.return_value.open
+                    open_url.side_effect = [error, io.BytesIO(manifest_bytes)]
+                    state = agent.run_once(home, {}, now=1000.0, runner=fakes.runner, client_versions=lambda: {})
+                    self.assertEqual([call.args[0].full_url for call in open_url.call_args_list],
+                                     [url, LIVE_ORIGIN + portal_source.MANIFEST_PATH])
+                self.assertEqual(state["status"], "ok", state)
+                self.assertEqual(len(fakes.runs), 1)
+                command = fakes.runs[0]
+                self.assertEqual(command[command.index("--from-portal") + 1], LIVE_ORIGIN)
+                self.assertEqual(command[command.index("--expect-installation") + 1], did)
+                observations = []
+                if code in ("tls_alert", "cert_verify_failed", "http_status"):
+                    entry = {"origin": ORIGIN, "code": code, "at": 1000.0}
+                    if http_status is not None:
+                        entry["httpStatus"] = http_status
+                    observations.append(entry)
+                self.assertEqual(agent.load_state(home).get("securityObservations", []), observations)
+
+    def test_unclassified_connection_errors_stop_before_the_second_manifest_fetch(self) -> None:
+        manifest_bytes = SIGNED_MANIFEST.read_bytes()
+        did = json.loads(manifest_bytes)["deviceId"]
+        cases = (
+            (ConnectionResetError("connection reset"), "ConnectionResetError"),
+            (URLError(socket.gaierror("name lookup failed")), "gaierror"),
+            (OSError("network down"), "OSError"),
+        )
+        for error, exception_class in cases:
+            with self.subTest(exception_class=exception_class), tempfile.TemporaryDirectory() as tmp:
+                home = _home(Path(tmp), pins={ORIGIN: did, LIVE_ORIGIN: did})
+                fakes = Fakes()
+                with patch.object(portal_source.urllib.request, "build_opener") as build:
+                    open_url = build.return_value.open
+                    open_url.side_effect = [error, io.BytesIO(manifest_bytes)]
+                    state = agent.run_once(home, {}, now=1000.0, runner=fakes.runner, client_versions=lambda: {})
+                self.assertEqual([call.args[0].full_url for call in open_url.call_args_list],
+                                 [ORIGIN + portal_source.MANIFEST_PATH])
+                self.assertEqual((state["status"], state["code"]), ("needs-operator", "transport_error"))
+                self.assertIn(exception_class, state["detail"])
+                self.assertEqual(fakes.runs, [])
+
+    def test_an_untyped_error_cannot_request_fallback_with_a_code_attribute(self) -> None:
+        class UntypedError(RuntimeError):
+            code = "timeout"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _home(Path(tmp), pins={ORIGIN: DID, LIVE_ORIGIN: DID})
+            fakes = Fakes()
+            with patch.object(fakes, "manifest", side_effect=UntypedError()) as fetch:
+                state = fakes.run(home, now=1000.0)
+            fetch.assert_called_once_with(ORIGIN, DID, home, {})
+            self.assertEqual((state["status"], state["code"]), ("needs-operator", "manifest-refused"))
+            self.assertIn("UntypedError", state["detail"])
+            self.assertEqual(fakes.runs, [])
+
+    def test_an_https_pin_precludes_every_http_pin_even_if_explicit_or_the_https_pins_are_down(self) -> None:
+        for http in (LOOPBACK_HTTP, "http://192.0.2.10:8080"):
+            for config in ({}, {"origin": http}):
+                with self.subTest(http=http, config=config), tempfile.TemporaryDirectory() as tmp:
+                    home = _home(Path(tmp), pins={ORIGIN: DID, LIVE_ORIGIN: DID, http: DID})
+                    updater.write_json(agent.config_path(home), config)
+                    fakes = Fakes()
+                    attempts = []
+                    online_manifest = fakes.manifest
+
+                    def fetch(origin, expected, home, env):
+                        attempts.append(origin)
+                        if origin in (ORIGIN, LIVE_ORIGIN):
+                            raise portal_source.PortalRefusal("connection_refused", "offline")
+                        return online_manifest(origin, expected, home, env)
+
+                    fakes.manifest = fetch
+                    state = fakes.run(home, now=1000.0)
+                    self.assertEqual((state["status"], attempts, fakes.runs),
+                                     ("offline", [ORIGIN, LIVE_ORIGIN], []))
+
+    def test_transport_policy_allows_http_only_on_loopback_for_http_only_installations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            off_loopback = "http://192.0.2.10:8080"
+            home = _home(Path(tmp), pins={LOOPBACK_HTTP: DID, off_loopback: DID})
+            self.assertEqual(agent.target_candidates(home, {}), ([(LOOPBACK_HTTP, DID)], None))
+            updater.write_json(home / ".dpf" / "trusted-installations.json",
+                               {"installations": {off_loopback: {"deviceId": DID}}})
+            self.assertEqual(agent.target_candidates(home, {}), ([], "insecure-origin"))
+
+    def test_explicit_origin_is_tried_first_and_fallback_stays_on_its_device(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            other = "https://aaa.example"
+            home = _home(Path(tmp), pins={other: OTHER_DID, ORIGIN: DID, LIVE_ORIGIN: DID})
+            updater.write_json(agent.config_path(home), {"origin": LIVE_ORIGIN})
+            fakes = Fakes()
+            attempts = []
+            online_manifest = fakes.manifest
+
+            def fetch(origin, expected, home, env):
+                attempts.append((origin, expected))
+                if origin == LIVE_ORIGIN:
+                    raise portal_source.PortalRefusal("connection_refused", "offline")
+                return online_manifest(origin, expected, home, env)
+
+            fakes.manifest = fetch
+            self.assertEqual(fakes.run(home, now=1000.0)["status"], "ok")
+            self.assertEqual(attempts, [(LIVE_ORIGIN, DID), (ORIGIN, DID)])
+
+    def test_signature_and_identity_verification_refusals_never_fall_back(self) -> None:
+        manifest = json.loads(SIGNED_MANIFEST.read_bytes())
+        cases = (
+            ("bad_signature", {**manifest, "packVersion": "0.0.0"}, manifest["deviceId"]),
+            ("identity_mismatch", manifest, OTHER_DID),
+        )
+        for code, received, did in cases:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                home = _home(Path(tmp), pins={ORIGIN: did, LIVE_ORIGIN: did})
+                fakes = Fakes()
+                with patch.object(portal_source.urllib.request, "build_opener") as build:
+                    open_url = build.return_value.open
+                    open_url.return_value = io.BytesIO(json.dumps(received).encode())
+                    state = agent.run_once(home, {}, now=1000.0, runner=fakes.runner, client_versions=lambda: {})
+                    self.assertEqual([call.args[0].full_url for call in open_url.call_args_list],
+                                     [ORIGIN + portal_source.MANIFEST_PATH])
+                self.assertEqual((state["status"], state["code"]), ("needs-operator", code))
+                self.assertEqual(fakes.runs, [])
 
     def test_a_concurrent_run_exits_busy_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

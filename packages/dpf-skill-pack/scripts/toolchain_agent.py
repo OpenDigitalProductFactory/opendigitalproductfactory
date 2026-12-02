@@ -231,8 +231,8 @@ def backoff_seconds(failures: int) -> float:
     return min(DAY, HOUR * (2 ** max(0, failures - 1)))
 
 
-def select_target(home: Path, config: Mapping[str, Any]) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    """(origin, pinned device id, problem code). Only an already-pinned pair is ever used."""
+def target_candidates(home: Path, config: Mapping[str, Any]) -> tuple[list[tuple[str, str]], Optional[str]]:
+    """Order the pinned addresses of exactly one installation."""
     import portal_source
 
     pins = portal_source.read_pins(home)
@@ -241,18 +241,34 @@ def select_target(home: Path, config: Mapping[str, Any]) -> tuple[Optional[str],
         try:
             chosen = portal_source.normalize_origin(chosen)
         except Exception:
-            return None, None, "invalid-origin"
-        return (chosen, pins[chosen], None) if chosen in pins else (None, None, "not-paired")
-    if not pins:
-        return None, None, "not-paired"
+            return [], "invalid-origin"
+        if chosen not in pins:
+            return [], "not-paired"
+        device_id = pins[chosen]
+    else:
+        if not pins:
+            return [], "not-paired"
+        if len(set(pins.values())) > 1:
+            return [], "ambiguous-origin"
+        device_id = next(iter(pins.values()))
     # BI-C20AD3F0: several origins pinned to one device id are one installation
     # reached by more than one address (https://localhost and the plain-http
-    # loopback on a dev host). Prefer https, then the lowest origin, so the
-    # choice is stable. Different device ids are a real choice for the operator.
-    if len(set(pins.values())) > 1:
-        return None, None, "ambiguous-origin"
-    origin = min(pins, key=lambda candidate: (not candidate.startswith("https://"), candidate))
-    return origin, pins[origin], None
+    # loopback on a dev host). Never downgrade a device with HTTPS to HTTP,
+    # even when HTTP was explicitly selected or every HTTPS address fails.
+    origins = []
+    for origin, pinned_id in pins.items():
+        if pinned_id != device_id:
+            continue
+        try:
+            if origin == portal_source.normalize_origin(origin) and portal_source.transport_allowed(origin):
+                origins.append(origin)
+        except portal_source.PortalRefusal:
+            continue
+    if not origins:
+        return [], "insecure-origin"
+    https_origins = [origin for origin in origins if origin.startswith("https://")]
+    origins = sorted(https_origins or origins, key=lambda origin: (origin != chosen, origin))
+    return [(origin, device_id) for origin in origins], None
 
 
 def decide(state: Mapping[str, Any], digest: str, versions: Mapping[str, Any], now: float) -> Optional[str]:
@@ -409,8 +425,10 @@ def run_once(
     is_ancestor: Callable[[str, str, str], Optional[bool]] = _git_is_ancestor,
 ) -> dict[str, Any]:
     """One convergence pass. Returns, and persists, this host's state."""
+    import portal_source
     import update_agent_toolchain as updater
 
+    fixed_time = now is not None
     now = time.time() if now is None else now
     state: dict[str, Any] = {"schemaVersion": 1, **load_state(home)}
     state.setdefault("failureSince", None)
@@ -432,24 +450,47 @@ def run_once(
         # Another run owns the state file; report without writing over it.
         return {**state, "status": "busy"}
     try:
-        origin, device_id, problem = select_target(home, config)
+        observations: list[dict[str, Any]] = []
+        state["securityObservations"] = observations
+        candidates, problem = target_candidates(home, config)
         if problem:
             return finish("needs-operator", problem)
         script = updater.shared_managed_plugin_path(home) / "scripts" / "update_agent_toolchain.py"
         if not script.is_file():
             return finish("needs-operator", "not-bootstrapped")
-        try:
-            manifest = fetch_manifest(origin, device_id, home, env)
-        except OSError as error:
-            return finish("offline", None, str(error)[:200])
-        except Exception as error:  # PortalRefusal and malformed manifests
-            code = getattr(error, "code", "manifest-refused")
-            if code == "unreachable":
-                # portal_source reports a network failure as a refusal coded
-                # "unreachable". A portal restarting for an upgrade is that, and
-                # it needs no person: the next event or the daily run retries.
-                return finish("offline", None, str(getattr(error, "message", error))[:200])
-            return finish("needs-operator", str(code), str(getattr(error, "message", error))[:200])
+        offline_detail = ""
+        for origin, device_id in candidates:
+            try:
+                manifest = fetch_manifest(origin, device_id, home, env)
+            except Exception as error:  # PortalRefusal and malformed manifests
+                if isinstance(error, portal_source.PortalRefusal):
+                    failure = error
+                elif isinstance(error, OSError):
+                    failure = portal_source.transport_refusal(origin, error)
+                else:
+                    failure = portal_source.PortalRefusal(
+                        "manifest-refused", f"{origin} manifest failed ({type(error).__name__})",
+                    )
+                code = failure.code
+                detail = failure.message[:200]
+                if code in ("tls_alert", "cert_verify_failed", "http_status"):
+                    at = now if fixed_time else time.time()
+                    observation = {"origin": origin, "code": code, "at": at}
+                    http_status = failure.http_status
+                    if http_status is not None:
+                        observation["httpStatus"] = http_status
+                    observations.append(observation)
+                    suffix = f" HTTP {http_status}" if http_status is not None else ""
+                    _log(home, at, f"security-observation {code} {origin}{suffix}")
+                if code in ("timeout", "connection_refused", "tls_alert", "cert_verify_failed", "http_status"):
+                    offline_detail = offline_detail or detail
+                    continue
+                # Do not conceal verification or unclassified transport
+                # failures by trying a different address.
+                return finish("needs-operator", code, detail)
+            break
+        else:
+            return finish("offline", None, offline_detail)
         ahead = checkout_precedence(home, manifest, is_ancestor)
         if ahead:
             return finish("ahead-of-portal", None, ahead, "checkout-precedence")
