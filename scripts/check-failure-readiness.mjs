@@ -11,8 +11,11 @@ function safeDiagnostic(value, token, limit) {
   return sanitizeForLog(redacted).slice(0, limit);
 }
 
+const rateLimitMessage = /\brate limit (?:already )?(?:exceeded|reached)\b|\bexceeded (?:a |the |your )?(?:secondary |primary |API )?rate limit\b/i;
+
 async function githubReadDiagnostic(response, token) {
   const details = [];
+  let rateLimited = false;
   for (const name of ["x-github-request-id", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"]) {
     try {
       const value = safeDiagnostic(response.headers?.get(name), token, 120);
@@ -35,7 +38,9 @@ async function githubReadDiagnostic(response, token) {
         }
       };
       const text = await Promise.race([capture(), new Promise(resolve => { timer = setTimeout(() => resolve(""), 1000); })]);
-      const message = safeDiagnostic(JSON.parse(text).message, token, 500);
+      const rawMessage = JSON.parse(text)?.message;
+      rateLimited = typeof rawMessage === "string" && rateLimitMessage.test(rawMessage);
+      const message = safeDiagnostic(rawMessage, token, 500);
       if (message) details.unshift(`message=${message}`);
     }
   } catch { /* Missing, malformed, oversized or unreadable body: keep status and safe headers. */ }
@@ -43,7 +48,7 @@ async function githubReadDiagnostic(response, token) {
     clearTimeout(timer);
     try { reader?.cancel().catch(() => {}); } catch { /* Cancellation cannot erase the refusal. */ }
   }
-  return details.length ? ` ${details.join("; ")}` : "";
+  return { diagnostic: details.length ? ` ${details.join("; ")}` : "", rateLimited };
 }
 
 export function reviewHeads(event, entries = []) {
@@ -93,7 +98,7 @@ export function validateFailureStatus(statuses, publisher, now = Date.now()) {
   // reached).
   if (!current.creator || typeof current.creator.login !== "string") {
     return { valid: false, unidentified: true,
-      reason: "Failure readiness evidence carries no publisher identity; read the per-commit status LIST endpoint (/statuses), which returns creator, not the combined /status endpoint, which omits it." };
+      reason: "Failure readiness evidence carries no publisher identity; use the creator-bearing per-commit status LIST endpoint (/statuses) or GraphQL StatusContext, not the combined /status endpoint." };
   }
   if (current.creator.login !== publisher) return { valid: false, reason: "Status was not issued by the configured platform publisher." };
   if (current.state !== "success") return { valid: false, reason: "Failure readiness has not passed; use internal review recovery." };
@@ -102,39 +107,119 @@ export function validateFailureStatus(statuses, publisher, now = Date.now()) {
   return { valid: true };
 }
 
-export async function checkFailureReadiness({ event, repository, token, publisher, fetchImpl = fetch }) {
-  if (!/^[^/\s]+\/[^/\s]+$/.test(repository ?? "") || !token) throw new Error("GitHub repository and read token are required.");
-  const [owner, name] = repository.split("/");
-  const request = async (path, body) => {
-    const response = await fetchImpl(`https://api.github.com/${path}`, { method: body ? "POST" : "GET",
+class EvidenceUnavailable extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function transportUnavailable(reason) {
+  return new EvidenceUnavailable("github-transport", `${reason}; no approval inferred.`);
+}
+
+async function githubEvidenceRequest(fetchImpl, token, path, body) {
+  let response;
+  try {
+    response = await fetchImpl(`https://api.github.com/${path}`, { method: body ? "POST" : "GET",
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      ...(body ? { body: JSON.stringify(body) } : {}) });
-    if (!response.ok) throw new Error(`GitHub evidence read failed (${response.status}); no approval inferred.${await githubReadDiagnostic(response, token)}`);
-    const value = await response.json();
-    if (value.errors) throw new Error("GitHub queue evidence is unavailable.");
-    return value;
-  };
+      signal: AbortSignal.timeout(6_000), ...(body ? { body: JSON.stringify(body) } : {}) });
+  } catch (error) {
+    if (!(error instanceof TypeError) && !["AbortError", "TimeoutError"].includes(error?.name)) throw error;
+    throw transportUnavailable("GitHub evidence request did not complete");
+  }
+  if (!response.ok) {
+    const { diagnostic, rateLimited } = await githubReadDiagnostic(response, token);
+    const message = `GitHub evidence read failed (${response.status}); no approval inferred.${diagnostic}`;
+    // A zero remaining budget can accompany a permission denial. A 403 needs
+    // GitHub's explicit rate-limit message, not quota headers alone.
+    if (response.status === 429 || (response.status === 403 && rateLimited)) {
+      throw new EvidenceUnavailable("github-rate-limit", message);
+    }
+    if (response.status === 408 || response.status >= 500) throw new EvidenceUnavailable("github-transport", message);
+    throw new Error(message);
+  }
+  let value;
+  try {
+    value = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("GitHub evidence payload is not JSON.");
+    if (!(error instanceof TypeError) && !["AbortError", "TimeoutError"].includes(error?.name)) throw error;
+    throw transportUnavailable("GitHub evidence response did not complete");
+  }
+  if (body && value?.errors) {
+    if (Array.isArray(value.errors) && value.errors.some(error => error?.type === "RATE_LIMITED"
+      || (typeof error?.message === "string" && rateLimitMessage.test(error.message)))) {
+      throw new EvidenceUnavailable("github-rate-limit", "GitHub GraphQL evidence was rate limited; no approval inferred.");
+    }
+    throw new Error("GitHub GraphQL evidence is unavailable.");
+  }
+  return value;
+}
+
+const statusBatchSize = 50;
+const queuePageLimit = 10;
+
+async function statusBatch(request, owner, name, heads) {
+  const variables = { owner, name };
+  const definitions = [], selections = [];
+  for (const [i, sha] of heads.entries()) {
+    variables[`oid${i}`] = sha;
+    definitions.push(`$oid${i}:GitObjectID!`);
+    selections.push(`commit${i}:object(oid:$oid${i}){... on Commit {oid status {context(name:"dpf/failure-readiness"){context creator{login} state createdAt}}}}`);
+  }
+  const value = await request("graphql", { variables, query:
+    `query($owner:String!,$name:String!,${definitions.join(",")}){repository(owner:$owner,name:$name){${selections.join(" ")}}}` });
+  return heads.map((sha, i) => {
+    const commit = value?.data?.repository?.[`commit${i}`];
+    if (commit?.oid !== sha || !Object.hasOwn(commit, "status")) throw new Error("Merge queue source status identity is incomplete.");
+    const row = commit.status?.context;
+    return row ? [{ context: row.context, creator: row.creator, state: row.state?.toLowerCase(), created_at: row.createdAt }] : [];
+  });
+}
+
+function requirePassingEvidence(rows, publisher) {
+  const verdict = validateFailureStatus(rows, publisher);
+  if (!verdict.valid) throw new Error(verdict.reason);
+}
+
+async function verifyEvidence(event, owner, name, request, publisher) {
   const entries = [];
   if (event.merge_group) {
     let cursor = null;
-    for (let page = 0; page < 10; page++) {
+    for (let page = 0; page < queuePageLimit; page++) {
       const result = await request("graphql", { query: `query($owner:String!,$name:String!,$branch:String!,$cursor:String){repository(owner:$owner,name:$name){mergeQueue(branch:$branch){entries(first:100,after:$cursor){nodes{position headCommit{oid} pullRequest{headRefOid}} pageInfo{hasNextPage endCursor}}}}}`,
         variables: { owner, name, branch: event.merge_group.base_ref.replace(/^refs\/heads\//, ""), cursor } });
       const connection = result.data?.repository?.mergeQueue?.entries;
       if (!connection) throw new Error("Merge queue evidence is missing.");
       entries.push(...connection.nodes);
       if (!connection.pageInfo.hasNextPage) break;
-      if (!connection.pageInfo.endCursor || connection.pageInfo.endCursor === cursor || page === 9) throw new Error("Queue pagination did not complete.");
+      if (!connection.pageInfo.endCursor || connection.pageInfo.endCursor === cursor || page === queuePageLimit - 1) throw new Error("Queue pagination did not complete.");
       cursor = connection.pageInfo.endCursor;
     }
   }
-  for (const sha of reviewHeads(event, entries)) {
-    // `/statuses` (LIST), never `/status` (COMBINED): only the list form carries
-    // `creator`, and without it no status can ever be attributed to the trusted
-    // publisher. It returns a bare array, newest first.
-    const result = await request(`repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/commits/${sha}/statuses?per_page=100`);
-    const verdict = validateFailureStatus(Array.isArray(result) ? result : [], publisher);
-    if (!verdict.valid) throw new Error(verdict.reason);
+  const heads = reviewHeads(event, entries);
+  if (event.merge_group) {
+    for (let start = 0; start < heads.length; start += statusBatchSize) {
+      const rows = await statusBatch(request, owner, name, heads.slice(start, start + statusBatchSize));
+      for (const list of rows) requirePassingEvidence(list, publisher);
+    }
+  } else {
+    // The REST LIST endpoint, unlike the combined endpoint, returns creator.
+    const result = await request(`repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/commits/${heads[0]}/statuses?per_page=100`);
+    requirePassingEvidence(Array.isArray(result) ? result : [], publisher);
+  }
+}
+
+export async function checkFailureReadiness({ event, repository, token, publisher, fetchImpl = fetch }) {
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repository ?? "") || !token) throw new Error("GitHub repository and read token are required.");
+  const [owner, name] = repository.split("/");
+  try {
+    await verifyEvidence(event, owner, name, (path, body) => githubEvidenceRequest(fetchImpl, token, path, body), publisher);
+    return { outcome: "pass" };
+  } catch (error) {
+    if (!(error instanceof EvidenceUnavailable)) throw error;
+    return { outcome: "inconclusive", code: error.code, reason: error.message };
   }
 }
 
@@ -148,9 +233,14 @@ if (isEntryModule(import.meta.url)) {
     process.exitCode = 2;
   } else {
     try {
-      await checkFailureReadiness({ event: JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")),
+      const result = await checkFailureReadiness({ event: JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")),
         repository: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, publisher });
-      console.log("Final-change failure analysis and recovery evidence verified.");
+      if (result.outcome === "inconclusive") {
+        console.error(`[failure-readiness] INCONCLUSIVE (${result.code}) - ${result.reason}`);
+        process.exitCode = 3;
+      } else {
+        console.log("Final-change failure analysis and recovery evidence verified.");
+      }
     } catch (error) { console.error(error.message); process.exitCode = 1; }
   }
 }

@@ -80,3 +80,40 @@ Implementation parent BI-9ED0B273 owns this ordered fix scope; there is no
 separate plan artifact. Public API and successful response behavior remain
 compatible. Failure text gains bounded safe metadata. Rollback removes that
 metadata and leaves the existing refusal intact.
+
+
+## Follow-on: distinguish unavailable evidence from a verdict
+
+Backlog: BI-482A5D5E. Extends the evidence-read boundary above and preserves
+its diagnostic budget and redaction.
+
+PR #7321 at `defa0c6d0b4a718dda367a51d784603db8fa74c0` reached the configured
+reader, made its single REST status LIST request, and received a 403 with the
+installation quota already at zero. The workflow mapped that infrastructure
+response to exit 1. The log cannot attribute which other requests used the
+shared budget.
+
+**OBJ-AVAILABLE:** Show whether the check reached a verdict without satisfying a required context on evidence unavailability.
+
+**OBJ-BUDGET:** Reduce queue reads without dropping exact-source or publisher
+proof. Do not change required checks, request permission or token identity.
+
+| Acceptance ID | Objective IDs | Statement |
+| --- | --- | --- |
+| AC-UNAVAILABLE | OBJ-AVAILABLE | Confirmed quota refusals and transient network or upstream failures return typed inconclusive with no retry or pass. The named verdict runs and exits 3. The run summary says no approval was inferred. It never reports skipped or neutral for that outcome. |
+| AC-REJECT | OBJ-AVAILABLE | Permission failures, including a 403 with a permission-denial body and zero remaining quota, stay ordinary rejections. Missing, stale or untrusted evidence cannot pass. Missing publisher configuration retains exit 2. |
+| AC-REQUESTS | OBJ-BUDGET | PRs make one REST LIST read. Merge groups read queue membership and creator-bearing status contexts for exact sources with at most 30 requests. |
+
+Ordered delivery: reproduce the named failure and run healthy and denied
+controls, add failing regressions, type the evidence-read outcomes, batch
+merge-queue status reads and report the typed outcome without making an
+unavailable verdict count as a pass. Run focused tests and exact-tree pregate, then hand off for independent
+review before publication. This is one deliverable. Roll back the reader,
+workflow and their tests together. No server data, producer or protection
+migration is part of the change.
+
+Independent review found that GitHub counts skipped and neutral conclusions
+as satisfying a required check. The canonical policy can require the
+`Failure Readiness` context, so raise the visible typed hold while
+preserving the original named job. Do not consult potentially unavailable
+requiredness data to determine whether a rate-limit refusal is safe to hide.
