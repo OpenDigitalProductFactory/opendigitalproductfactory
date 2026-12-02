@@ -42,7 +42,7 @@ export const UNDO_ROWS = {
 /**
  * The card's "Can it be undone" value as the owner sees it: the rendered text of
  * the first <dd> after a rendered matching <dt>, past an extra term but never
- * past another row's label, so it cannot borrow the next row's value. A term or
+ * past another row's label, hidden or not, so it cannot borrow the next row's value. A term or
  * value that is not rendered (hidden, or inside a closed Details) is absent, and
  * text the value keeps inside a closed Details does not count. It needs layout,
  * so it runs only in the page; self-contained, with no inner functions.
@@ -52,7 +52,8 @@ export function undoRowValue(root: Element, rows: { label: string; otherLabels: 
   for (const term of Array.from(root.querySelectorAll("dt"))) {
     if (!term.checkVisibility(shown) || (term as HTMLElement).innerText.trim() !== rows.label) continue;
     let value = term.nextElementSibling;
-    while (value && value.tagName === "DT" && !rows.otherLabels.includes((value as HTMLElement).innerText.trim())) value = value.nextElementSibling;
+    // Another row's label bounds the row by its markup, so a hidden one still stops the read.
+    while (value && value.tagName === "DT" && !rows.otherLabels.includes((value.textContent ?? "").replace(/\s+/g, " ").trim())) value = value.nextElementSibling;
     if (value && value.tagName === "DD" && value.checkVisibility(shown)) return (value as HTMLElement).innerText.trim();
   }
   return null;
@@ -189,6 +190,8 @@ function initialCardFixtures(): Array<{ name: string; html: string; fails: boole
     { name: "bare undo wording outside the row", html: triageFixture({ visible: `Owner notes: ${PRIMARY_COPY.undo.unverified}` }), fails: false },
     { name: "next row's value is not borrowed",
       html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dt>${PRIMARY_COPY.limitLabel}</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
+    { name: "hidden next-row label still bounds the row",
+      html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dt style="visibility:hidden">${PRIMARY_COPY.whatLabel}</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: false },
     { name: "value after an extra term is read",
       html: triageFixture({ rows: `<div><dt>${PRIMARY_COPY.undoLabel}</dt><dt>Owner note</dt><dd>${PRIMARY_COPY.undo.unverified}</dd></div>` }), fails: true },
     { name: "undo wording inside a closed Details in the value",

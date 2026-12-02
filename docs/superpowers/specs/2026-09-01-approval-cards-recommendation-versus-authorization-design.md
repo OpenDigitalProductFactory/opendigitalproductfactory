@@ -703,15 +703,16 @@ the value keeps inside a closed Details does not count. Visibility is judged on
 the undo term and value elements themselves: either one hidden by `display`,
 `visibility` or `opacity` makes the row absent. Styling on elements inside the
 value is not judged. The read skips extra terms but stops at another
-recognised row label, even a hidden one, so a value is never borrowed from the
-next row.
+recognised row label, matched by its markup text so that a hidden label still
+counts, and a value is never borrowed from the next row.
 
 The per-card checks are one function, `checkInitialCard`, called by the
 scenario loop. Before the scenarios run, `verifyInitialCardChecks` drives that
-same function in headless Chromium against sixteen local card fixtures. A
+same function in headless Chromium against seventeen local card fixtures. A
 known effect must pass, and so must each wording kept only inside a closed
 Details, in a hidden row, under a hidden label, as a hidden or transparent
-value, or inside a closed Details within the undo value. Each wording on view
+value, inside a closed Details within the undo value, or before a hidden
+next-row label. Each wording on view
 must fail, as must an undo value read past an extra term or after a hidden
 row. The served run records the number of fixtures it actually mounted and
 checked as `initialCardSelfTest`.
