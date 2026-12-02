@@ -441,6 +441,7 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       integrationTreeSha: "a".repeat(40),
       evidencePlanDigest: "b".repeat(64),
       toolchainFingerprint: "c".repeat(64),
+      reviewDiffDigest: "d".repeat(64),
       gateKind: "local-integration-ci" as const,
     };
     const gateKey = deriveGateKey(gateIdentity);
@@ -462,12 +463,15 @@ describe("nonprod-lease pack — handler behavior (delegation preserved)", () =>
       expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
     }, "u1");
 
+    expect(lease.claimNonprodEnvironmentLease).toHaveBeenCalledWith(expect.objectContaining({
+      claimKey: `gate:${gateKey}`, reviewDiffDigest: gateIdentity.reviewDiffDigest,
+    }));
     expect(res).toMatchObject({
       success: true,
       entityId: "EXT-DONE",
       data: {
         gateKey,
-        admission: { status: "reused", resultClass: "pass" },
+        admission: { status: "reused", resultClass: "pass", reviewDiffDigest: gateIdentity.reviewDiffDigest },
       },
     });
   });

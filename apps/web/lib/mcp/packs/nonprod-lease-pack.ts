@@ -319,6 +319,7 @@ async function claimNonprodEnvironmentLeaseHandler(
 
   const gateIdentityValue = objectValue(params["gateIdentity"]);
   let gateKey: string | undefined;
+  let reviewDiffDigest: string | undefined;
   if (params["gateIdentity"] !== undefined) {
     if (!gateIdentityValue || environmentKey !== "local-integration-ci") {
       return {
@@ -328,14 +329,19 @@ async function claimNonprodEnvironmentLeaseHandler(
       };
     }
     try {
-      const { deriveGateKey } = await import("@/lib/gates/gate-run-identity");
-      gateKey = deriveGateKey({
+      const { deriveGateKey, normalizeGateRunIdentity } = await import("@/lib/gates/gate-run-identity");
+      const identity = normalizeGateRunIdentity({
         repository: String(gateIdentityValue.repository ?? ""),
         integrationTreeSha: String(gateIdentityValue.integrationTreeSha ?? ""),
         evidencePlanDigest: String(gateIdentityValue.evidencePlanDigest ?? ""),
         toolchainFingerprint: String(gateIdentityValue.toolchainFingerprint ?? ""),
         gateKind: gateIdentityValue.gateKind as "local-integration-ci",
+        ...(gateIdentityValue.reviewDiffDigest === undefined ? {} : {
+          reviewDiffDigest: String(gateIdentityValue.reviewDiffDigest),
+        }),
       });
+      gateKey = deriveGateKey(identity);
+      reviewDiffDigest = identity.reviewDiffDigest;
     } catch (error) {
       return {
         success: false,
@@ -352,6 +358,7 @@ async function claimNonprodEnvironmentLeaseHandler(
     ownerProvider: ownerProvider as (typeof NONPROD_OWNER_PROVIDERS)[number],
     ownerSessionId,
     claimKey: gateKey ? `gate:${gateKey}` : stringValue("claimKey") || undefined,
+    ...(reviewDiffDigest ? { reviewDiffDigest } : {}),
     purpose: qualificationClaim ? `host-resource:qualification:${qualificationClaim.digest}` : purpose,
     url: url || "host://localhost",
     ports,
@@ -398,6 +405,9 @@ async function claimNonprodEnvironmentLeaseHandler(
           // The caller records this verdict in its own state and must stamp it
           // with the evidence's clock, not the lease's (BI-03E1139A).
           evidenceValidity: result.evidenceValidity,
+          // A new client must be able to tell that the server used the digest
+          // in the key, rather than silently addressing the legacy cache.
+          ...(reviewDiffDigest ? { reviewDiffDigest } : {}),
         },
         ...common,
       },

@@ -20,6 +20,8 @@ export type GateRunIdentityInput = {
   evidencePlanDigest: string;
   toolchainFingerprint: string;
   gateKind: GateKind;
+  /** Exact candidate patch expected by semantic review of a local-CI run. */
+  reviewDiffDigest?: string;
 };
 
 export type GateRunIdentity = GateRunIdentityInput & {
@@ -119,6 +121,9 @@ export function normalizeGateRunIdentity(input: GateRunIdentityInput): GateRunId
     evidencePlanDigest: normalizeHex(input.evidencePlanDigest, SHA256, "evidence plan digest"),
     toolchainFingerprint: normalizeHex(input.toolchainFingerprint, SHA256, "toolchain fingerprint"),
     gateKind: input.gateKind,
+    ...(input.reviewDiffDigest === undefined ? {} : {
+      reviewDiffDigest: normalizeHex(input.reviewDiffDigest, SHA256, "review diff digest"),
+    }),
   };
 }
 
@@ -132,6 +137,7 @@ export function isImmutableGateClaimKey(claimKey: string | null | undefined): bo
 
 export function projectLocalCiTerminalEvidence(input: {
   claimKey: string;
+  reviewDiffDigest?: string;
   evidence: {
     id: string;
     operationType: string;
@@ -158,6 +164,15 @@ export function projectLocalCiTerminalEvidence(input: {
     || details?.gateKey !== input.claimKey.slice("gate:".length)
   ) {
     return { status: "blocked", reason: "mismatched-evidence" };
+  }
+  const recorded = details.evidence;
+  if (input.reviewDiffDigest !== undefined && (
+    !recorded || typeof recorded !== "object" || !("diffDigest" in recorded)
+    || recorded.diffDigest !== input.reviewDiffDigest
+  )) {
+    // The old verdict is not a verdict on the requested review patch. Keep its
+    // evidence row, but let the canonical lease run again.
+    return { status: "rerunnable" };
   }
   // BI-0F2E42D5: the right record for the right gate, carrying a status that is
   // not a product verdict — `blocked_control_plane_starvation` and its kin. The
@@ -204,6 +219,7 @@ export function projectLocalCiTerminalEvidence(input: {
 
 export async function resolveLocalCiTerminalEvidence(input: {
   claimKey: string;
+  reviewDiffDigest?: string;
   evidenceRecordId: string | null;
   now: Date;
   loadEvidence: (id: string) => Promise<{
@@ -224,6 +240,7 @@ export async function resolveLocalCiTerminalEvidence(input: {
   return projectLocalCiTerminalEvidence({
     claimKey: input.claimKey,
     evidence: await input.loadEvidence(input.evidenceRecordId),
+    reviewDiffDigest: input.reviewDiffDigest,
     now: input.now,
   });
 }

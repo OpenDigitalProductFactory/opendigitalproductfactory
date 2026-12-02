@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readGitDiffDigest } from "../../../../scripts/lib/semantic-review-gate.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseReviewArtifactSource, readCommitTree, readReviewArtifactFromSource } from "./review-artifact-source";
 
 let repo: string;
+let authorRepo: string;
 let base: string;
 let head: string;
 let baseTree: string;
@@ -29,10 +31,16 @@ beforeAll(() => {
   head = out("rev-parse", "HEAD");
   baseTree = out("rev-parse", `${base}^{tree}`);
   headTree = out("rev-parse", `${head}^{tree}`);
-  // The exact command a client runs to compute its diffDigest.
-  expected = git("diff", "--binary", base, head);
+  git("config", "core.abbrev", "12");
+  expected = git("diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", base, head);
+  authorRepo = mkdtempSync(join(tmpdir(), "review-artifact-author-"));
+  execFileSync("git", ["clone", "-q", "--local", repo, authorRepo]);
+  execFileSync("git", ["-C", authorRepo, "config", "core.abbrev", "9"]);
 });
-afterAll(() => rmSync(repo, { recursive: true, force: true }));
+afterAll(() => {
+  rmSync(authorRepo, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+});
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const request = (overrides: Record<string, unknown> = {}) => ({
@@ -41,7 +49,17 @@ const request = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
-  it("reads the exact git diff --binary a client would paste, binary patches included", async () => {
+  it("accepts the gate's digest from another clone with a different core.abbrev (BI-228253DB)", async () => {
+    const legacyAuthorBytes = execFileSync("git", ["-C", authorRepo, "diff", "--binary", base, head]);
+    expect(digest(legacyAuthorBytes)).not.toBe(digest(git("diff", "--binary", base, head)));
+
+    const diffDigest = readGitDiffDigest(base, undefined, authorRepo);
+    const result = await readReviewArtifactFromSource(request({ diffDigest }));
+    expect(result).toMatchObject({ ok: true, data: { root: repo } });
+    expect(diffDigest).toBe(digest(expected));
+  });
+
+  it("reads the exact full-index diff a client would paste, binary patches included", async () => {
     const result = await readReviewArtifactFromSource(request());
     expect(result).toMatchObject({ ok: true, data: { root: repo } });
     if (!result.ok) throw new Error("expected a read");

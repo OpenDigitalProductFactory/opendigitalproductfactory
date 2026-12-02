@@ -99,7 +99,7 @@ Its mode is the source of truth for receipt enforcement; a skill must not presen
 a shadow observation as an enforced refusal. This procedure applies to external
 Claude, Codex and Grok delivery. Build Studio keeps its own transition contract.
 
-**Name the range instead of pasting the diff (BI-FC2AF393).** `review_semantic_change` accepts `artifactSource: { baseSha, headSha }` in place of `artifact`. Use the merge base with `origin/main` as `baseSha` and the pushed head as `headSha`, and compute `diffDigest` as the sha256 of `git diff --binary <baseSha> <headSha>`. The server reads the same diff from its source checkout (the roots in `mergeSignalRoots`, normally `/host-dpf`). It reviews that diff only when both trees and the digest match and `headSha` is the Workroom's recorded head. Otherwise it refuses before reserving any review work, and a digest mismatch returns the server's digest. A diff over about 1.8 MB is refused with a pointer to BI-8FFEA2AA, which owns larger artifacts. Prefer this for any diff too large to paste reliably, and for republishing someone else's review.
+**Name the range instead of pasting the diff (BI-FC2AF393).** `review_semantic_change` accepts `artifactSource: { baseSha, headSha }` in place of `artifact`. Use the merge base with `origin/main` as `baseSha` and the pushed head as `headSha`. Compute `diffDigest` by hashing the raw bytes from `git diff --binary --full-index --no-color --no-ext-diff --no-textconv <baseSha> <headSha>` with SHA-256, then supply the 64 lowercase hex characters without a `sha256:` prefix. The server reads the same diff from its source checkout (the roots in `mergeSignalRoots`, normally `/host-dpf`). It reviews that diff only when both trees and the digest match and `headSha` is the Workroom's recorded head. Otherwise it refuses before reserving any review work, and a digest mismatch returns the server's digest. A diff over about 1.8 MB is refused with a pointer to BI-8FFEA2AA, which owns larger artifacts. Prefer this for any diff too large to paste reliably, and for republishing someone else's review.
 
 **Keep the review within the Workroom boundary (BI-C54D8FB2).** A pasted code
 diff receives source provenance only if it exactly matches the server-read
@@ -140,7 +140,7 @@ not from the receipt. A receipt for one role cannot authorize another role.
    (`claude-desktop-<id>`), and nothing else (BI-82D15653). Cite the gate's
    `evidenceRecordId` from `dpf-local-ci-gate.json`. For the `headTreeHash` and
    `diffDigest`, use `git rev-parse HEAD^{tree}` and the SHA-256 of
-   `git diff --binary $(git merge-base HEAD origin/main) HEAD`. The PR's
+   `git diff --binary --full-index --no-color --no-ext-diff --no-textconv $(git merge-base HEAD origin/main) HEAD`. The PR's
    **Failure Readiness** check passes once the platform publishes the
    `dpf/failure-readiness` status for the reviewed head.
 2. Repair blocking code findings. Re-review a changed tree; stop after two failed
