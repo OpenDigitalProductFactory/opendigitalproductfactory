@@ -4,8 +4,8 @@
 // the PR the platform itself recorded as delivering the item.
 
 import { execFile } from "node:child_process";
-import { tmpdir } from "node:os";
-import { isAbsolute } from "node:path";
+import { mkdir, rmdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { prisma } from "@dpf/db";
@@ -13,7 +13,7 @@ import { prisma } from "@dpf/db";
 import { extractDeliveredBacklogItemIds, isDocPullRequest, PR_SUBMIT_ACTUATOR } from "@/lib/backlog/pr-submit-awaiting-acceptance";
 import { readImplementationChange, requiresImplementationChange } from "@/lib/backlog/implementation-change";
 import { CANONICAL_UPSTREAM_OWNER, CANONICAL_UPSTREAM_REPO } from "@/lib/build/contribution-egress";
-import { isReachableFromTrunk, refreshTrunkRef, trunkHasMergedPullRequest, trunkRefCommittedAt, trunkRefExists, trustedGitArgs, type TrunkRefreshResult } from "@/lib/work-capsules/git-scanner";
+import { anonymousTrunkGitEnvironment, isReachableFromTrunk, refreshTrunkRef, trunkHasMergedPullRequest, trunkRefCommittedAt, trunkRefExists, trustedGitArgs, type TrunkRefreshResult } from "@/lib/work-capsules/git-scanner";
 
 const execFileAsync = promisify(execFile);
 
@@ -76,26 +76,72 @@ export type MergeSignalConfigDb = {
   };
 };
 
+type MergeSignalReadFailure = "mirror-not-configured" | "mirror-unavailable"
+  | "mirror-repository-mismatch" | "mirror-remote-unsupported";
+
 type MergeSignalMirror =
   | { kind: "mirror"; root: string }
-  | { kind: "signal-unavailable"; reason: "mirror-not-configured" | "mirror-unavailable" | "mirror-repository-mismatch" };
+  | { kind: "signal-unavailable"; reason: MergeSignalReadFailure };
 
 function repositoryIdentity(url: string): string {
   const trimmed = url.trim();
   // The managed-repository writer stores GitHub HTTPS URLs with .git. Treat
   // equivalent GitHub spelling as the same repository, but do not partially
   // parse arbitrary hosts, paths, query strings, or authenticated remotes.
-  const github = /^(?:https:\/\/github\.com\/|git@github\.com:)([a-z0-9_.-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(trimmed);
+  const github = /^https:\/\/github\.com\/([a-z0-9_.-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(trimmed);
   return github ? `github:${github[1]?.toLowerCase()}` : trimmed;
 }
 
-async function readMergeSignalMirror(roots: readonly string[], db: MergeSignalConfigDb): Promise<MergeSignalMirror> {
+function isAnonymousHttpsRemote(value: string): boolean {
+  // Reject embedded user info, tokens in a query/fragment, and alternate Git
+  // transports before writing a URL to disk or passing it to a Git child.
+  if (!/^https:\/\/[^/@?#\s\\]+\/[^?#\s\\]+$/i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+type MirrorGit = (args: string[]) => Promise<{ stdout: string }>;
+
+async function readLocalMirrorOrigin(git: MirrorGit): Promise<string | null> {
+  try {
+    return (await git(["config", "--local", "--get-all", "remote.origin.url"])).stdout.trim();
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return null;
+    throw error;
+  }
+}
+
+async function bindEmptyMirrorOrigin(git: MirrorGit, root: string, url: string): Promise<void> {
+  // Serialize the first writer across portal processes. After an origin is
+  // set it is immutable here, including when a first fetch failed.
+  const lock = join(root, ".dpf-origin-binding");
+  await mkdir(lock);
+  try {
+    if (await readLocalMirrorOrigin(git) !== null) return;
+    const refs = await git(["for-each-ref", "--count=1", "--format=%(refname)"]);
+    if (refs.stdout.trim()) return;
+    await git(["symbolic-ref", "--quiet", "HEAD"]); // Refuse a detached head too.
+    await git(["config", "--local", "remote.origin.promisor", "true"]);
+    await git(["config", "--local", "remote.origin.partialclonefilter", "blob:none"]);
+    await git(["config", "--local", "--add", "remote.origin.url", url]);
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+async function readMergeSignalMirror(
+  roots: readonly string[], db: MergeSignalConfigDb, bindEmpty = false,
+): Promise<MergeSignalMirror> {
   if (roots.length === 0) return { kind: "signal-unavailable", reason: "mirror-not-configured" };
   const root = roots[0];
   // git -C alone would still honor a process-level Git directory override.
   // Refuse those overrides so validation, fetch and subsequent reads agree.
   const redirectsGit = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES"].some((key) => process.env[key] !== undefined);
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"].some((key) => process.env[key] !== undefined);
   if (roots.length === 1 && root && isAbsolute(root) && !redirectsGit) {
     try {
       // Check the directory itself, never a checkout found by upward Git
@@ -110,20 +156,27 @@ async function readMergeSignalMirror(roots: readonly string[], db: MergeSignalCo
       const cfg = await db.platformDevConfig.findUnique({
         where: { id: "singleton" }, select: { upstreamRemoteUrl: true },
       });
-      const expected = repositoryIdentity(cfg?.upstreamRemoteUrl ?? DEFAULT_MERGE_SIGNAL_REMOTE);
-      const git = (args: string[]) => execFileAsync("git", trustedGitArgs(root, ["--git-dir=.", ...args]), {
-        timeout: 5000, windowsHide: true,
-        env: { ...process.env, HOME: tmpdir(), GIT_TERMINAL_PROMPT: "0" },
+      const url = (cfg?.upstreamRemoteUrl ?? DEFAULT_MERGE_SIGNAL_REMOTE).trim();
+      if (!isAnonymousHttpsRemote(url)) return { kind: "signal-unavailable", reason: "mirror-remote-unsupported" };
+      const git: MirrorGit = (args) => execFileAsync("git", trustedGitArgs(root, ["--git-dir=.", ...args]), {
+        timeout: 5000, windowsHide: true, env: anonymousTrunkGitEnvironment(),
       });
-      const [configured, effective] = await Promise.all([
-        git(["config", "--local", "--get-all", "remote.origin.url"]),
-        git(["remote", "get-url", "--all", "origin"]),
-      ]);
+      let configured = await readLocalMirrorOrigin(git);
+      if (configured === null && bindEmpty) {
+        await bindEmptyMirrorOrigin(git, root, url);
+        configured = await readLocalMirrorOrigin(git);
+      }
+      if (configured === null) return { kind: "signal-unavailable", reason: "mirror-unavailable" };
+      const effective = (await git(["remote", "get-url", "--all", "origin"])).stdout.trim();
       // An old ref cannot prove delivery merely because a Git rewrite points
       // its remote at the right repo now. Require both origins to agree.
-      const matches = (output: string) => !!expected && output.trim().split(/\r?\n/).length === 1
-        && repositoryIdentity(output) === expected;
-      return matches(configured.stdout) && matches(effective.stdout)
+      const origins = [configured, effective];
+      if (origins.some((origin) => /[\r\n]/.test(origin))) {
+        return { kind: "signal-unavailable", reason: "mirror-repository-mismatch" };
+      }
+      if (!origins.every(isAnonymousHttpsRemote)) return { kind: "signal-unavailable", reason: "mirror-remote-unsupported" };
+      const expected = repositoryIdentity(url);
+      return origins.every((origin) => repositoryIdentity(origin) === expected)
         ? { kind: "mirror", root }
         : { kind: "signal-unavailable", reason: "mirror-repository-mismatch" };
     } catch { /* Missing mount, invalid repository, or Git unavailable. */ }
@@ -147,10 +200,10 @@ export type MergeSignalRefreshResult =
  */
 export async function refreshMergeSignalTrunk(
   roots: readonly string[] = configuredMergeSignalRoots(),
-  refresh: (root: string) => Promise<TrunkRefreshResult> = (root) => refreshTrunkRef(root, { timeoutMs: 15_000 }),
+  refresh: (root: string) => Promise<TrunkRefreshResult> = (root) => refreshTrunkRef(root, { timeoutMs: 15_000, anonymousHttps: true }),
   db: MergeSignalConfigDb = prisma,
 ): Promise<MergeSignalRefreshResult> {
-  const mirror = await readMergeSignalMirror(roots, db);
+  const mirror = await readMergeSignalMirror(roots, db, true);
   if (mirror.kind !== "mirror") return mirror;
   const result = await refresh(mirror.root);
   return result.status === "refreshed"
@@ -180,15 +233,17 @@ const TRUNK_FRESHNESS_WINDOW_MS = (() => {
 export type MergeSignalRefreshFailure = Extract<MergeSignalRefreshResult, { kind: "signal-unavailable" }>["reason"];
 
 export function mergeSignalUnavailableReason(reason?: MergeSignalRefreshFailure): string {
+  const guide = "See docs/operations/disaster-recovery.md#merge-read-mirror-recovery.";
   const recovery: Record<MergeSignalRefreshFailure, string> = {
     "mirror-not-configured": "The dedicated DPF_MERGE_SIGNAL_ROOT mirror is not configured.",
-    "mirror-unavailable": "Check that DPF_MERGE_SIGNAL_ROOT is a readable, dedicated bare mirror.",
-    "mirror-repository-mismatch": "The mirror does not match the managed repository. Use a separately seeded mirror of the configured trunk with no refs from the old repository.",
-    "refresh-failed": "The mirror could not fetch the configured trunk. Check upstream access and origin/main.",
+    "mirror-unavailable": "Check that DPF_MERGE_SIGNAL_ROOT is a readable, dedicated bare mirror with a current origin/main.",
+    "mirror-repository-mismatch": `The mirror does not match the managed repository. Replace only the merge-read volume and let the next refresh bind it to the configured trunk. ${guide}`,
+    "mirror-remote-unsupported": "The merge-read mirror requires an HTTPS repository URL without embedded credentials, query strings, or fragments.",
+    "refresh-failed": `The mirror could not fetch the configured trunk anonymously. Private repositories cannot refresh through this signal. ${guide}`,
   };
   return "The merge-through-gates signal could not run on this runtime, so whether this work "
     + 'landed on the trunk is UNKNOWN here, not answered "no". '
-    + (reason ? recovery[reason] : "Check that DPF_MERGE_SIGNAL_ROOT is a dedicated mirror of the managed repository with a current origin/main.");
+    + (reason ? `${recovery[reason]} (${reason})` : "Check that DPF_MERGE_SIGNAL_ROOT is a dedicated mirror of the managed repository with a current origin/main.");
 }
 
 /** Pull-request numbers named by an item's evidence links (`.../pull/123`). */
@@ -640,7 +695,7 @@ export type MergedDeliveryCommitResult =
   | { kind: "found"; commit: MergedDeliveryCommit }
   | { kind: "ambiguous"; commits: MergedDeliveryCommit[] }
   | { kind: "not-found" }
-  | { kind: "signal-unavailable" };
+  | { kind: "signal-unavailable"; reason: MergeSignalReadFailure };
 
 type MergedDeliveryCommitDb = MergeSignalConfigDb & {
   backlogItemActivity: MergeDeliveryDb["backlogItemActivity"];
@@ -662,19 +717,21 @@ export async function resolveMergedDeliveryCommitFromDb(
       select: { kind: true, payload: true, recordedAt: true },
       take: 200,
     });
-    for (const root of options.roots ?? await mergeSignalRoots(db)) {
+    const mirror = options.roots ? null : await readMergeSignalMirror(configuredMergeSignalRoots(), db);
+    if (mirror?.kind === "signal-unavailable") return mirror;
+    for (const root of options.roots ?? (mirror ? [mirror.root] : [])) {
       if (!(await trunkRefExists(root))) continue;
       const commits = await findMergedDeliveryCommits(root, { itemId: args.itemId, workType: args.workType }, {
         roomPullRequests: args.roomPullRequests,
         attestedPullRequests: deliveryAttemptPullRequests(transitions),
         after: latestReopenAt(transitions),
       });
-      if (commits === null) return { kind: "signal-unavailable" };
+      if (commits === null) return { kind: "signal-unavailable", reason: "mirror-unavailable" };
       if (commits.length === 1) return { kind: "found", commit: commits[0]! };
       return commits.length === 0 ? { kind: "not-found" } : { kind: "ambiguous", commits };
     }
-    return { kind: "signal-unavailable" };
+    return { kind: "signal-unavailable", reason: "mirror-unavailable" };
   } catch {
-    return { kind: "signal-unavailable" };
+    return { kind: "signal-unavailable", reason: "mirror-unavailable" };
   }
 }

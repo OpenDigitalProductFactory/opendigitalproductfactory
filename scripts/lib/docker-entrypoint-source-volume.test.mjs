@@ -10,6 +10,15 @@ function functionBody(name) {
   return match[1];
 }
 
+test("merge-read startup initializes only a ref-free store and never sets or fetches an origin", () => {
+  const block = entrypoint.match(/prepare_merge_read_mirror\(\) \(([\s\S]*?)\n\)/);
+  assert.ok(block, "startup must initialize the dedicated merge-read mount");
+  assert.match(block[1], /cd \/merge-read/);
+  assert.match(block[1], /if \[ -z "\$\(ls -A \.\)" \]; then\s+git init --quiet --bare/);
+  assert.doesNotMatch(block[1], /\b(?:fetch|remote|config|update-ref)\b/);
+  assert.match(entrypoint, /if \[ -d \/merge-read \] && ! prepare_merge_read_mirror/);
+});
+
 test("source-volume refresh marks /workspace as a Git safe directory before status checks", () => {
   const body = functionBody("ensure_workspace_safe_directory");
   assert.match(body, /safe\.directory/);

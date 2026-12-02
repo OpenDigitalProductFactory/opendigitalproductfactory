@@ -291,6 +291,69 @@ describe("merge-delivery signal against real repositories (BI-043946C5)", () => 
     }
   });
 
+  it("refreshes a new bare mirror for a non-default managed repository", async () => {
+    const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-managed-empty-"));
+    const upstreamRemoteUrl = "https://github.com/fixture/managed.git";
+    const db = { platformDevConfig: { findUnique: async () => ({ upstreamRemoteUrl }) } };
+    try {
+      vi.stubEnv("DPF_MERGE_SIGNAL_ROOT", mirror);
+      await git(mirror, "init", "--bare");
+      await expect(mergeSignalRoots(db)).resolves.toEqual([]);
+      await expect(git(mirror, "config", "--get", "remote.origin.url")).rejects.toMatchObject({ code: 1 });
+      const fetch = vi.fn(async (root: string) => {
+        expect((await git(root, "remote", "get-url", "origin")).stdout.trim()).toBe(upstreamRemoteUrl);
+        await git(root, "fetch", repo.root, "refs/heads/main:refs/remotes/origin/main");
+        return { status: "refreshed" } as const;
+      });
+      await expect(refreshMergeSignalTrunk(undefined, fetch, db)).resolves.toEqual({ kind: "refreshed", root: mirror });
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect(mergeSignalRoots(db)).resolves.toEqual([mirror]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(mirror, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["embedded credentials", "https://user:fixture@github.com/fixture/managed.git"],
+    ["SSH", "ssh://git@github.com/fixture/managed.git"],
+    ["SCP-style SSH", "git@github.com:fixture/managed.git"],
+    ["unencrypted HTTP", "http://github.com/fixture/managed.git"],
+    ["query string", "https://github.com/fixture/managed.git?field=fixture"],
+  ])("refuses %s before binding or fetching", async (_kind, upstreamRemoteUrl) => {
+    const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-remote-rejected-"));
+    const db = { platformDevConfig: { findUnique: async () => ({ upstreamRemoteUrl }) } };
+    const fetch = vi.fn(async () => ({ status: "refreshed" } as const));
+    try {
+      await git(mirror, "init", "--bare");
+      await expect(refreshMergeSignalTrunk([mirror], fetch, db)).resolves.toEqual({
+        kind: "signal-unavailable", reason: "mirror-remote-unsupported",
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(git(mirror, "config", "--get", "remote.origin.url")).rejects.toMatchObject({ code: 1 });
+    } finally {
+      await rm(mirror, { recursive: true, force: true });
+    }
+  });
+
+  it("will not add an origin to a mirror with any existing ref", async () => {
+    const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-populated-unbound-"));
+    const db = { platformDevConfig: { findUnique: async () => ({ upstreamRemoteUrl: "https://github.com/fixture/managed.git" }) } };
+    const fetch = vi.fn(async () => ({ status: "refreshed" } as const));
+    try {
+      await git(mirror, "init", "--bare");
+      await git(mirror, "fetch", repo.root, "refs/heads/main:refs/tags/existing");
+      await expect(refreshMergeSignalTrunk([mirror], fetch, db)).resolves.toEqual({
+        kind: "signal-unavailable", reason: "mirror-unavailable",
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(git(mirror, "config", "--get", "remote.origin.url")).rejects.toMatchObject({ code: 1 });
+      expect((await git(mirror, "rev-parse", "refs/tags/existing")).stdout.trim()).toBe(repo.mergedSha);
+    } finally {
+      await rm(mirror, { recursive: true, force: true });
+    }
+  });
+
   it("does not trust a trunk PR-number match from a different managed repository", async () => {
     const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-repository-mismatch-"));
     let upstreamRemoteUrl: string | null = "https://github.com/fixture/managed.git";
@@ -334,7 +397,7 @@ describe("merge-delivery signal against real repositories (BI-043946C5)", () => 
   it("bootstraps and reads only the dedicated bare mirror", async () => {
     const mirror = await mkdtemp(path.join(tmpdir(), "dpf-merge-read-"));
     const db = {
-      platformDevConfig: { findUnique: async () => ({ upstreamRemoteUrl: repo.root }) },
+      platformDevConfig: { findUnique: async () => ({ upstreamRemoteUrl: "https://github.com/fixture/managed.git" }) },
       workroom: { findMany: async () => [{ headSha: repo.mergedSha, pullRequestNumber: 4242 }] },
       backlogItemActivity: { findMany: async () => [] },
     };
@@ -343,14 +406,18 @@ describe("merge-delivery signal against real repositories (BI-043946C5)", () => 
       vi.stubEnv("DPF_REPO_ROOT", repo.root);
       vi.stubEnv("DPF_MERGE_SIGNAL_ROOT", mirror);
       await git(mirror, "init", "--bare");
-      await git(mirror, "remote", "add", "origin", repo.root);
+      await git(mirror, "remote", "add", "origin", "https://github.com/fixture/managed.git");
+      const fixtureFetch = async (root: string) => {
+        await git(root, "fetch", repo.root, "refs/heads/main:refs/remotes/origin/main");
+        return { status: "refreshed" } as const;
+      };
       vi.stubEnv("GIT_DIR", path.join(repo.root, ".git"));
       await expect(refreshMergeSignalTrunk(undefined, undefined, db)).resolves.toEqual({ kind: "signal-unavailable", reason: "mirror-unavailable" });
       vi.stubEnv("GIT_DIR", undefined);
       // The checkout already has delivery evidence; the product reader must
       // not use it in place of an unprimed mirror.
       await expect(resolveMergeDeliveryFromDb(db, item)).resolves.toBe("signal-unavailable");
-      await expect(refreshMergeSignalTrunk(undefined, undefined, db)).resolves.toEqual({ kind: "refreshed", root: mirror });
+      await expect(refreshMergeSignalTrunk(undefined, fixtureFetch, db)).resolves.toEqual({ kind: "refreshed", root: mirror });
       await expect(resolveMergeDeliveryFromDb(db, item)).resolves.toBe("merged");
 
       const failedFetch = async () => ({ status: "failed", error: "fixture remote unreachable" } as const);

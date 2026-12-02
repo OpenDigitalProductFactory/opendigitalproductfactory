@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const io = vi.hoisted(() => ({ item: vi.fn(), rooms: vi.fn(), merged: vi.fn(), actors: vi.fn() }));
 vi.mock("@dpf/db", () => ({ prisma: { backlogItem: { findUnique: io.item }, workroom: { findMany: io.rooms } } }));
-vi.mock("./merge-delivery-signal", () => ({ resolveMergedDeliveryCommitFromDb: io.merged }));
+vi.mock("./merge-delivery-signal", async (original) => ({
+  ...await original<typeof import("./merge-delivery-signal")>(),
+  resolveMergedDeliveryCommitFromDb: io.merged,
+}));
 vi.mock("@/lib/backlog/acceptance-sweep/delivery-actors", () => ({ loadItemDeliveryActorIds: io.actors }));
 
 import { defaultLoadMergedRepairSource } from "./merged-repair-source";
@@ -42,6 +45,14 @@ describe("merged-repair source (BI-46E344FE)", () => {
     io.merged.mockResolvedValue({ kind: "ambiguous", commits: many });
     await expect(defaultLoadMergedRepairSource({ itemId: "BI-X", refusedWorkroomId: null }))
       .resolves.toMatchObject({ kind: "unavailable", reason: "merged-delivery-ambiguous" });
+  });
+
+  it("returns the typed mirror mismatch and recovery when the merged repair cannot be read", async () => {
+    io.merged.mockResolvedValue({ kind: "signal-unavailable", reason: "mirror-repository-mismatch" });
+    const result = await defaultLoadMergedRepairSource({ itemId: "BI-X", refusedWorkroomId: null });
+    expect(result).toMatchObject({ kind: "unavailable", reason: "merged-delivery-not-found" });
+    expect(result.kind === "unavailable" && result.nextAction).toContain("mirror-repository-mismatch");
+    expect(result.kind === "unavailable" && result.nextAction).toContain("#merge-read-mirror-recovery");
   });
 
   it("anchors a delivery room that never recorded its base or head to the merged head", async () => {

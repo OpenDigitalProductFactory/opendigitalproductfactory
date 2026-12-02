@@ -75,7 +75,7 @@ export async function defaultLoadMergedRepairSource(args: {
     return { kind: "unavailable", reason: "workroom-identity-incomplete",
       nextAction: "The item's newest Workroom lacks repository or branch, or records a malformed base or head, so a post-merge review cannot be anchored to it. Re-sync it with adopt_worktree, then retry." };
   }
-  const { resolveMergedDeliveryCommitFromDb } = await import("./merge-delivery-signal");
+  const { mergeSignalUnavailableReason, resolveMergedDeliveryCommitFromDb } = await import("./merge-delivery-signal");
   const merged = await resolveMergedDeliveryCommitFromDb(prisma as never, {
     itemRowId: item.id, itemId: item.itemId, workType: item.workType ?? null,
     roomPullRequests: room.pullRequestNumber ? [room.pullRequestNumber] : [],
@@ -88,7 +88,7 @@ export async function defaultLoadMergedRepairSource(args: {
     return { kind: "unavailable", reason: "merged-delivery-not-found",
       nextAction: merged.kind === "not-found"
         ? `No Workroom is live and the trunk carries no standing commit that delivered ${item.itemId}. A post-implementation review reviews merged work; merge the repair first.`
-        : "No Workroom is live and the merge-through-gates signal could not read the trunk here, so the merged repair cannot be identified. Check the dedicated mirror configured by DPF_MERGE_SIGNAL_ROOT, then retry." };
+        : `No Workroom is live and the merged repair cannot be identified. ${mergeSignalUnavailableReason(merged.reason)}` };
   }
   const commits = (merged.kind === "found" ? [merged.commit] : merged.commits)
     .map((commit) => ({ sha: commit.sha, parentSha: commit.parentSha }));

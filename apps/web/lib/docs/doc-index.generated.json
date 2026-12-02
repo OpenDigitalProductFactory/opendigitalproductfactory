@@ -6484,6 +6484,7 @@
         "disaster-recovery-runbook",
         "0-stop-breathe-read",
         "1-inventory-whats-recoverable-from-what",
+        "merge-read-mirror-recovery",
         "2-decision-tree-my-portal-wont-start",
         "3-specific-recovery-scenarios",
         "31-volume-wipe-recovery-the-postgres-volume-is-gone",
