@@ -115,9 +115,14 @@ refreshed base (NUL framed) and refuses unless each declared id is in the body o
 a commit in that range and the range adds or modifies a regular test file (a
 deleted test, a symlink or a submodule does not count). The SHA it verified is
 the SHA it pushes (`git push origin <sha>:refs/heads/<branch>`), not a branch name
-resolved again. A commit body containing NUL, U+001E or U+001F is refused when a
-declaration is present, because the server reads the landed body through those
-characters as separators. The flags are for landing on canonical `main`; they are
+resolved again. The base is resolved once, after the refresh, to a literal SHA that
+the merge-base, diff and log all use, and the tool refuses if the tracking ref
+moved before the hand-off to push. Flag and disposition validation (a break-fix
+with no disposition, a malformed id) runs first of all, before any precondition or
+gate, even on a clean branch. NUL, U+001E or U+001F anywhere in the planned
+message, in any committed subject or body, or in a supplied `--title` is refused
+when a declaration is present, because the server reads the landed squash (every
+subject is a `* ` bullet in its body) through those characters as separators. The flags are for landing on canonical `main`; they are
 refused with any other `--base`. That file check is a sanity check, not proof of
 a regression guard: an unrelated, skipped or empty test passes it. You and the
 reviewer tie a meaningful test to each defect.

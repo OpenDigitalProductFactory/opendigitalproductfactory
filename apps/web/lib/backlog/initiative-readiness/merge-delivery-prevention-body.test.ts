@@ -2,13 +2,13 @@
  * BI-D2DFD4B9 — the receiving side of the landing tool's framing rule.
  *
  * `pnpm land` refuses a declared `Prevents BI-x` when a commit body in the PR
- * contains NUL, U+001E or U+001F, because this reader (readTrunkCommits, through
+ * (or a subject, the planned message or the PR title) contains NUL, U+001E or U+001F, because this reader (readTrunkCommits, through
  * readTrunkPullRequestCommit) frames git's output with those characters. These
  * tests run the REAL reader against REAL commits to show the hazard is real: the
  * exact `Prevents` line the completion gate looks for is read whole from a clean
  * body and is lost when the body carries a separator, including one inside a rendered
  * squash-bullet subject ("* subject" lines are part of the body the server reads). If the reader is ever
- * reframed to be NUL-safe, the two "lost" cases will go red and the landing
+ * reframed to be NUL-safe, the three "lost" cases (U+001E, U+001F and a separator in a squash-bullet subject) will go red and the landing
  * tool's refusal (scripts/lib/prevention-declaration.mjs) can be relaxed with them.
  */
 import { execFile } from "node:child_process";
