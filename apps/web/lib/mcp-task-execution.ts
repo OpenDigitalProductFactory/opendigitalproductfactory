@@ -1,6 +1,5 @@
 import { engagementVisualDeliveryRecorder, type EngagementVisualEvidence } from "./coworker-service-catalog/engagement-visual-evidence";
 import { withInferenceAuthorityCheck } from "./routing/governed-inference-deadline";
-import { withNativeReviewLaunchCapture } from "./routing/native-review-closure.server";
 import { EXECUTION_UNCERTAIN_MESSAGE, executionUncertaintyFromError, hasExecutionUncertainty } from "./shared/execution-uncertainty";
 import { reservationIdentity, dispatchIdentity, settleRemoteTask } from "./mcp-task-attempt-state";
 import { captureTaskExecutionFence, sameTaskExecutionFence, taskExecutionEligible } from "./shared/task-execution-fence";
@@ -49,6 +48,8 @@ import {
   terminalWriterEscalationWaitReason,
   terminalWriterRetryIsExhausted,
 } from "./mcp-task-terminal-writer-escalation";
+
+class NativeReviewLaunchCaptureUnavailable extends Error {}
 
 function approvalRequiredEnvelopeId(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -277,10 +278,16 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       }),
     );
 
-    const runWithLaunchCapture = () => parsed.initiativeReviewBinding && dispatchClaim && !reassessmentExecution
-      ? withNativeReviewLaunchCapture({ taskRunId: run.taskRunId, taskRunRecordId: run.id, userId: token.userId,
-        agentId: resolvedAgentId, binding: parsed.initiativeReviewBinding, executionFence: taskExecutionFence ?? null }, runLoop)
-      : runLoop();
+    const runWithLaunchCapture = async () => {
+      const binding = parsed.initiativeReviewBinding;
+      if (!binding || !dispatchClaim || reassessmentExecution) return runLoop();
+      // Source-image probes load the tool registry, not this execution path.
+      const { withNativeReviewLaunchCapture } = await import("./routing/native-review-closure.server").catch(() => {
+        throw new NativeReviewLaunchCaptureUnavailable();
+      });
+      return withNativeReviewLaunchCapture({ taskRunId: run.taskRunId, taskRunRecordId: run.id, userId: token.userId,
+        agentId: resolvedAgentId, binding, executionFence: taskExecutionFence ?? null }, runLoop);
+    };
     const result = await (parsed.engagementBinding ? withInferenceAuthorityCheck(async () => {
       const { validateEngagementTask } = await import("./coworker-service-catalog/engagement-fulfillment");
       await validateEngagementTask({ binding: parsed.engagementBinding!, token, taskRunId: run.taskRunId, authorityScope: parsed.authorityScope ?? [], requireAssociation: true, request: parsed });
@@ -742,7 +749,7 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       ? await loadTaskInitiativeReviewOutcome(run.taskRunId, parsed.initiativeReviewBinding)
         .catch(() => { receiptReadUnavailable = true; return null; }) : null;
     if (committedOutcome) return receiptCompletion(committedOutcome, { idempotentReplay: input.idempotentReplay, ...resumedFlag });
-    if (receiptReadUnavailable || (reassessmentExecution && isReassessmentExecutionError(err)
+    if (receiptReadUnavailable || err instanceof NativeReviewLaunchCaptureUnavailable || (reassessmentExecution && isReassessmentExecutionError(err)
       && ["reassessment-capture-incomplete", "reassessment-effect-outcome-uncertain"].includes(err.code))) {
       const uncertainty = { ...executionUncertaintyFromError(err), observedAt: new Date().toISOString() };
       const summary = receiptReadUnavailable ? `Canonical review receipt readback is unavailable. ${EXECUTION_UNCERTAIN_MESSAGE}` : EXECUTION_UNCERTAIN_MESSAGE;

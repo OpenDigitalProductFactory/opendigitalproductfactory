@@ -21,7 +21,6 @@ import { excerptHeadAndTail } from "@/lib/shared/excerpt-head-and-tail";
 import { randomUUID } from "node:crypto";
 import { renderOwnedCliRunner, NativeCliExecutionUncertainError } from "./cli-owned-runner";
 import { observeCliProcess } from "./cli-process-observation";
-import { captureSharedNativeReviewLaunch } from "./native-review-closure.server";
 import type { NativeCliDiagnostics } from "../shared/execution-uncertainty";
 import type { ToolCallEntry } from "./chat-message-types";
 import type { AdapterRequest, AdapterResult, ExecutionAdapterHandler } from "./adapter-types";
@@ -228,9 +227,11 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
     const nativeReads = Boolean(request.mcpSession?.readOnlyToolNames);
     const poolIdentity = request.plan.providerConnectionId ? { providerId, providerConnectionId: request.plan.providerConnectionId } : undefined;
     const startMs = Date.now();
-    const sandboxContainer = await captureSharedNativeReviewLaunch(request, "codex-cli", SANDBOX_CONTAINER).catch(() => {
-      throw new NativeCliExecutionUncertainError(providerId);
-    });
+    const sandboxContainer = await import("./native-review-closure.server")
+      .then(({ captureSharedNativeReviewLaunch }) => captureSharedNativeReviewLaunch(request, "codex-cli", SANDBOX_CONTAINER))
+      .catch(() => {
+        throw new NativeCliExecutionUncertainError(providerId);
+      });
 
     const authHome = `/tmp/dpf-codex-auth-${randomUUID()}`;
     const imageInput = codexImageInput(messages, authHome);

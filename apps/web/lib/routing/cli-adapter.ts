@@ -33,7 +33,6 @@ import { randomUUID } from "node:crypto";
 import { canonicalWorkroomToolName } from "@/lib/shared/workroom-tool-aliases";
 import { renderOwnedCliRunner, NativeCliExecutionUncertainError } from "./cli-owned-runner";
 import { observeCliProcess } from "./cli-process-observation";
-import { captureSharedNativeReviewLaunch } from "./native-review-closure.server";
 import { claudeCredential, resolveClaudeAuth } from "@/lib/executor-drivers/claude/auth";
 import { claudeOneShotArgs, parseClaudeResult } from "@/lib/executor-drivers/claude/one-shot";
 import { extractMentionedPlatformToolNames } from "@/lib/executor-drivers/tool-trace";
@@ -57,11 +56,13 @@ export const cliAdapter: ExecutionAdapterHandler = {
     const { providerId, modelId, messages, systemPrompt, tools, mcpSession } = request;
     const poolIdentity = request.plan.providerConnectionId ? { providerId, providerConnectionId: request.plan.providerConnectionId } : undefined;
     const startMs = Date.now();
-    const sandboxContainer = await captureSharedNativeReviewLaunch(request, "claude-cli", SANDBOX_CONTAINER).catch(() => {
-      // This turn has not started, but an earlier turn of the original may
-      // have effects. Do not fall back to another provider on capture failure.
-      throw new NativeCliExecutionUncertainError(providerId);
-    });
+    const sandboxContainer = await import("./native-review-closure.server")
+      .then(({ captureSharedNativeReviewLaunch }) => captureSharedNativeReviewLaunch(request, "claude-cli", SANDBOX_CONTAINER))
+      .catch(() => {
+        // An earlier turn of the original may have effects. Do not fall back
+        // when this turn cannot establish its capture boundary.
+        throw new NativeCliExecutionUncertainError(providerId);
+      });
 
     // 1. Resolve auth through the Claude driver (one resolver for every Claude path).
     const connectionId = request.plan.providerConnectionId;

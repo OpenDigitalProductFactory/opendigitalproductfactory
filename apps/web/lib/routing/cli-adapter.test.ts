@@ -779,3 +779,19 @@ describe("CLI parsers keep prompt-cache usage (BI-CCF1ACBB)", () => {
     expect(parseClaudeResult(JSON.stringify({ result: "ok", usage })).usage).toEqual(expected);
   });
 });
+
+it("holds before Claude preparation when the native review capture module cannot be loaded", async () => {
+  vi.clearAllMocks();
+  mockGetProviderBearerToken.mockRejectedValue(new Error("auth must not be resolved"));
+  const loadCapture = vi.fn(() => { throw new Error("fixture capture module unavailable"); });
+  vi.doMock("./native-review-closure.server", loadCapture);
+  try {
+    await expect(cliAdapter.execute(makeRequest())).rejects.toMatchObject({ name: "NativeCliExecutionUncertainError" });
+    expect(loadCapture).toHaveBeenCalledOnce();
+    expect(mockGetProviderBearerToken).not.toHaveBeenCalled();
+    expect(mockExecAsync).not.toHaveBeenCalled();
+    expect(mockSpawn).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock("./native-review-closure.server");
+  }
+});

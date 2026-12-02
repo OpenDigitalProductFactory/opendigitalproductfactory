@@ -409,3 +409,29 @@ describe("BI-2E479619 executor recognises a natively executed terminal writer", 
     expect(progress.executedToolCount).toBe(2);
   });
 });
+
+it("holds the claimed native review before the loop if launch capture cannot be loaded", async () => {
+  const loadCapture = vi.fn(() => { throw new Error("fixture capture module unavailable"); });
+  vi.doMock("./routing/native-review-closure.server", loadCapture);
+  try {
+    db.item = { activities: [] };
+    const claimedAt = "2026-10-18T00:59:00.000Z";
+    db.findTaskRun.mockResolvedValue({ ...reviewTaskIdentity, status: "working", updatedAt: new Date(), progressPayload: {
+      dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed", eventId: "fixture-dispatch", claimedAt, attempt: 1 },
+    } });
+    autonomous.execute.mockResolvedValue(liveCliLoopResult());
+
+    expect(await run()).toMatchObject({ result: {
+      status: "input-required", waitReason: "execution-uncertain", resumable: false,
+      content: [{ type: "text", text: EXECUTION_UNCERTAIN_MESSAGE }],
+    } });
+    expect(loadCapture).toHaveBeenCalledOnce();
+    expect(autonomous.execute).not.toHaveBeenCalled();
+    const progress = settledData()?.progressPayload;
+    expect(progress).toMatchObject({ dispatch: { claimedAt, attempt: 1 }, executionUncertainty: { settlement: "unknown" } });
+    expect(progress).not.toHaveProperty("terminalWriterWait");
+    expect(JSON.stringify(progress)).not.toContain("fixture capture module unavailable");
+  } finally {
+    vi.doUnmock("./routing/native-review-closure.server");
+  }
+});
