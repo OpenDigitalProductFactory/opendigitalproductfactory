@@ -137,6 +137,32 @@ describe("backlog Workroom ownership", () => {
     })).toThrow(BacklogItemAlreadyClaimedError);
   });
 
+  it.each([
+    { status: "working", minutes: 60, liveness: "live" },
+    { status: "ready", minutes: 60, liveness: "leased-idle" },
+    { status: "ready", minutes: -1, liveness: "paused" },
+  ])("does not treat a $liveness source inquiry as an implementation claim", async ({ status, minutes, liveness }) => {
+    const inquiry = room({ capsuleId: "WC-INQUIRY", status,
+      headBranch: null, baseSha: null, headSha: null, worktreePath: null,
+      scopeClaims: [{ workShape: "source-inquiry@1.0.0" }],
+      lastSyncedAt: status === "working" ? now : null,
+      leaseExpiresAt: new Date(now.getTime() + minutes * 60_000) });
+    const rows = [inquiry];
+    const db = { workroom: { findMany: async () => rows }, featureBuild: { findMany: async () => [] } };
+    const assertClaim = async () => assertBacklogWorkroomClaimAvailable({
+      backlogItemId: "BI-ONE", liveWorkrooms: (await loadBacklogWorkroomOwnership(db, "BI-ONE", now)).liveWorkrooms,
+      repositoryFullName: "org/repo", headBranch: "fix/next", force: false, overrideReason: null,
+    });
+    expect((await loadBacklogWorkroomOwnership(db, "BI-ONE", now)).workrooms[0])
+      .toMatchObject({ capsuleId: "WC-INQUIRY", isLive: true, liveness });
+    await expect(assertClaim()).resolves.toEqual({ overrideConflicts: [] });
+
+    rows.push(room({ capsuleId: "WC-PAUSED-WRITER", leaseExpiresAt: new Date(now.getTime() - 60_000) }));
+    await expect(assertClaim()).rejects.toMatchObject({
+      liveWorkrooms: [expect.objectContaining({ capsuleId: "WC-PAUSED-WRITER", liveness: "paused" })],
+    });
+  });
+
   it("allows exact Workroom idempotency and reasoned override only", () => {
     const live = [liveSummary];
 

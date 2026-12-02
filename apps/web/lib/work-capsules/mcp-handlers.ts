@@ -56,6 +56,7 @@ import { listLocalBranches } from "./git-scanner";
 import { refuseUnlessRoomProvisions } from "./worktree-provision-gate";
 import { publicationRefusedToolResult } from "./publication-refusal";
 import { describeStageEvidenceReach } from "@/lib/work-management/stage-evidence-reach";
+import { isBranchlessSourceInquiry } from "@/lib/work-management/workroom-shape-claim";
 import { ensureExternalSessionCapsule } from "./external-session-capture";
 import { invalidScopeResult, scopeClaimRefusal } from "./mcp-result-errors";
 import { claimBacklogItemForWork } from "./claim-backlog-item-handler";
@@ -310,21 +311,20 @@ export async function updateWorkCapsuleStatusTool(
   }
   let renewedCapsule;
   try {
-    renewedCapsule = await runAutoRenewedCapsuleWrite({
+    const currentActor = await actor(userId, context);
+    const updated = await updateWorkCapsuleStatus({
+      db,
       capsuleId,
-      userId,
-      context,
-      write: (currentActor) => updateWorkCapsuleStatus({
-        db,
-        capsuleId,
-        status,
-        reason,
-        routing: routing.disposition
-          ? { disposition: routing.disposition, decisionInteractionId: routing.decisionInteractionId }
-          : undefined,
-        actor: currentActor,
-      }),
+      status,
+      reason,
+      routing: routing.disposition
+        ? { disposition: routing.disposition, decisionInteractionId: routing.decisionInteractionId }
+        : undefined,
+      actor: currentActor,
     });
+    // The terminal write just released this inquiry's lease.
+    renewedCapsule = status === "complete" && updated?.leaseExpiresAt === null && isBranchlessSourceInquiry(updated)
+      ? updated : await renewLeaseAfterCapsuleWrite(capsuleId, currentActor);
   } catch (error) {
     if (error instanceof WorkCapsuleCompletionDeniedError) {
       const recovery = await resolveTerminalInitiativeRecovery({ decision: error.result.decision, currentAgentId: context?.agentId ?? null, refusedWorkroomId: capsuleId });

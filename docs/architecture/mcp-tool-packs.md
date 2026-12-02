@@ -222,6 +222,13 @@ Resolved-scope and legitimate-escalation dispositions also carry the existing
 `DecisionInteraction` id, so durable Workroom state cannot replace WWMD/WWWD/WSID
 with a free-text request for the operator to choose.
 
+Use `update_workroom_status` with `status: "complete"` to close a branchless,
+read-only source-inquiry room after recording its research. This releases the
+room's lease without completing its backlog item or invalidating the research's
+immutable source binding. An open source inquiry does not hold a local or
+paired installation's implementation claim. Delivery rooms still require their
+normal source identity, publication and completion checks.
+
 The pack also owns bounded classification recovery. `review_workroom_sensitivity`
 requires `manage_platform` and `admin_read`, returning only classification state
 and an exact revision digest, never room contents or historical prose.
