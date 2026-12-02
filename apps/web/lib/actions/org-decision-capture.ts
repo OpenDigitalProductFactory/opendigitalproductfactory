@@ -26,7 +26,7 @@ export async function captureOrgDecisionOutcome(
   } catch {
     return { ok: false, error: "You do not have access to answer decisions." };
   }
-  const result = await captureOrgDecisionOutcomeAs(userId, input);
+  const result = await captureOrgDecisionOutcomeAs(userId, input, "user-session");
   if (result.ok && result.status === "captured") {
     revalidatePath("/coworker-decisions/review");
     revalidatePath("/coworker-decisions");

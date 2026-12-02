@@ -113,6 +113,7 @@ export async function completeBacklogItemTransition(args: {
         currentDesign: await currentDesign.admissionGuard(tx as never),
         db: tx,
         item: lockedItem,
+        closingActor: args.actor,
         ...(args.additionalData ? { pendingEdits: args.additionalData } : {}),
         rawManifest: args.completionEvidence,
         transitionObject: { kind: "backlog-item", id: lockedItem.id, expectedVersion: args.expectedStatus, targetState: "done" },
@@ -129,6 +130,7 @@ export async function completeBacklogItemTransition(args: {
           effectiveShape: evaluated.decision.shapeDecision.effective,
           actor: args.actor, authority: args.authority });
         evaluated = await evaluateBacklogItemCompletion({ db: tx, item: lockedItem,
+          closingActor: args.actor,
           ...(args.additionalData ? { pendingEdits: args.additionalData } : {}),
           currentDesign: await currentDesign.admissionGuard(tx as never),
           rawManifest: args.completionEvidence,

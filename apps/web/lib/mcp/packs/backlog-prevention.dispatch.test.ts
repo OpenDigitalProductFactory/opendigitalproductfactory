@@ -63,6 +63,74 @@ describe("governed backlog defect prevention", () => {
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
+  it("returns the prior recurrence without writing again, including when the item is already being repaired", async () => {
+    mockPrisma.backlogItem.findUnique.mockResolvedValue({
+      id: "defect-row", itemId: "BI-DEFECT", status: "in-progress", workType: "bug",
+    });
+    mockPrisma.backlogItemActivity.findFirst.mockResolvedValue({
+      payload: { basis: "defect-recurrence", recurrenceEvidenceId: "prior", preventionItemId: "BI-HARDEN" },
+    });
+    const result = await executeTool("update_backlog_item_status", {
+      itemId: "BI-DEFECT", status: "open", recurrenceEvidenceId: "prior",
+    }, "user-1");
+    expect(result).toMatchObject({ success: true, data: { replayed: true, status: "in-progress", preventionItemId: "BI-HARDEN" } });
+    expect(mockPrisma.backlogItemActivity.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ AND: [
+        { payload: { path: ["basis"], equals: "defect-recurrence" } },
+        { payload: { path: ["recurrenceEvidenceId"], equals: "prior" } },
+      ] }),
+    }));
+    expect(mockPrisma.backlogItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does not mutate either item if the recorded prevention is now owned by a different organization", async () => {
+    const original = { id: "defect-row", itemId: "BI-DEFECT", status: "done", workType: "bug",
+      completedAt: new Date("2026-09-23T12:00:00Z"), organizationId: "org", scopeKind: "common" };
+    const prevention = { ...original, id: "prevention-row", itemId: "BI-HARDEN",
+      workType: "feature", organizationId: "different-org", body: "Prevents BI-DEFECT" };
+    mockPrisma.backlogItem.findUnique.mockResolvedValueOnce(original).mockResolvedValueOnce(original).mockResolvedValueOnce(prevention);
+    mockPrisma.backlogItemActivity.findFirst
+      .mockResolvedValueOnce({ payload: { evidenceKind: "test_fail" } })
+      .mockResolvedValueOnce({ payload: { to: "done", prevention: { kind: "backlog", itemId: "BI-HARDEN" } } });
+    mockPrisma.backlogItem.updateMany.mockResolvedValue({ count: 1 });
+    const result = await executeTool("update_backlog_item_status", {
+      itemId: "BI-DEFECT", status: "open", recurrenceEvidenceId: "failure-activity",
+    }, "user-1", { agentId: "AGT-1" });
+    expect(result).toMatchObject({ success: false, error: "recurrence_prevention_unavailable" });
+    expect(mockPrisma.backlogItem.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.backlogItemActivity.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses recurrence on a completed item that was never a defect", async () => {
+    mockPrisma.backlogItem.findUnique.mockResolvedValue({
+      id: "feature-row", itemId: "BI-FEATURE", status: "done", workType: "feature", completedAt: new Date(),
+    });
+    mockPrisma.backlogItemActivity.findFirst
+      .mockResolvedValueOnce({ payload: { evidenceKind: "test_fail" } })
+      .mockResolvedValueOnce({ payload: { to: "done" } }).mockResolvedValue(null);
+    const result = await executeTool("update_backlog_item_status", {
+      itemId: "BI-FEATURE", status: "open", recurrenceEvidenceId: "fresh",
+    }, "user-1");
+    expect(result).toMatchObject({ success: false, error: "recurrence_not_defect" });
+    expect(mockPrisma.backlogItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("confirms a concurrent identical writer using the committed recurrence receipt without retrying the write", async () => {
+    mockPrisma.backlogItem.findUnique
+      .mockResolvedValueOnce({ id: "defect-row", itemId: "BI-DEFECT", status: "done" })
+      .mockResolvedValueOnce({ id: "defect-row", itemId: "BI-DEFECT", status: "open" });
+    mockPrisma.$transaction.mockRejectedValueOnce(Object.assign(new Error("serialized"), { code: "P2034" }));
+    mockPrisma.backlogItemActivity.findFirst.mockResolvedValue({
+      payload: { basis: "defect-recurrence", recurrenceEvidenceId: "same", preventionItemId: "BI-HARDEN" },
+    });
+    const result = await executeTool("update_backlog_item_status", {
+      itemId: "BI-DEFECT", status: "open", recurrenceEvidenceId: "same",
+    }, "user-1");
+    expect(result).toMatchObject({ success: true, data: { replayed: true, status: "open" } });
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.backlogItem.updateMany).not.toHaveBeenCalled();
+  });
+
   it("does not let the generic edit command bypass governed closure", async () => {
     mockPrisma.backlogItem.findUnique.mockResolvedValue({
       id: "defect-row", itemId: "BI-DEFECT", status: "open", workType: "bug",

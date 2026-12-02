@@ -9,6 +9,7 @@ const { mockPrisma, txCreate } = vi.hoisted(() => {
   return {
     txCreate,
     mockPrisma: {
+      backlogItem: { findUnique: vi.fn() },
       $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) =>
         work({ backlogItem: { create: txCreate }, backlogItemActivity: { create: vi.fn() } })),
     },
@@ -21,6 +22,9 @@ vi.mock("@/lib/actions/shared/guards", () => ({ requireCapability: vi.fn(async (
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { createBacklogItem } from "./backlog";
+import { updateBacklogItem, updateBacklogItemFields } from "./backlog";
+import { completeBacklogItemTransition } from "@/lib/backlog/initiative-readiness/backlog-terminal-transition";
+vi.mock("@/lib/backlog/initiative-readiness/backlog-terminal-transition", () => ({ completeBacklogItemTransition: vi.fn() }));
 
 beforeEach(() => txCreate.mockClear());
 
@@ -42,4 +46,20 @@ describe("portal backlog intake captures the outcome (BI-B1B44777)", () => {
       outcomeSource: "derived",
     });
   });
+});
+
+it("routes both editor surfaces from retired to done through prevention readiness", async () => {
+  mockPrisma.backlogItem.findUnique.mockResolvedValue({
+    itemId: "BI-RETIRED", status: "retired", organizationId: null, body: null, scopeKind: "platform",
+  });
+  vi.mocked(completeBacklogItemTransition).mockResolvedValue({
+    ok: false, code: "PREVENTION_EVIDENCE_REQUIRED",
+    decision: { blockers: [], unmet: [{ code: "PREVENTION_EVIDENCE_REQUIRED" }] },
+  } as never);
+  mockPrisma.$transaction.mockClear();
+  await expect(updateBacklogItem("row-1", { ...base, status: "done" })).rejects.toThrow("PREVENTION_EVIDENCE_REQUIRED");
+  await expect(updateBacklogItemFields("row-1", { status: "done" })).rejects.toThrow("PREVENTION_EVIDENCE_REQUIRED");
+  expect(completeBacklogItemTransition).toHaveBeenCalledTimes(2);
+  expect(completeBacklogItemTransition).toHaveBeenCalledWith(expect.objectContaining({ expectedStatus: "retired" }));
+  expect(mockPrisma.$transaction).not.toHaveBeenCalled();
 });

@@ -20,8 +20,12 @@ import { getErrorMessage } from "@/lib/shared/get-error-message";
 
 import {
   buildRecordedResolution,
+  DEFECT_PREVENTION_REVIEW,
+  isDefectPreventionQuestion,
+  NO_DEFECT_PREVENTION,
   planResolution,
   type DecisionResolver,
+  type DecisionOutcomeRecorder,
   type ResolutionOutcome,
   type ResolvableDecisionRow,
 } from "./decision-outcome";
@@ -38,7 +42,7 @@ export type DecisionOutcomeDb = {
       select: Record<string, boolean>;
     }): Promise<Record<string, unknown> | null>;
     update(args: {
-      where: { interactionId: string };
+      where: { interactionId: string; chosenOptionId?: null };
       data: Record<string, unknown>;
     }): Promise<unknown>;
   };
@@ -51,6 +55,7 @@ export type RecordDecisionOutcomeInput = {
   chosenOptionId: string | null;
   resolvedBy: DecisionResolver;
   rationale: string;
+  recorder?: DecisionOutcomeRecorder;
   now?: Date;
 };
 
@@ -65,10 +70,11 @@ export type RecordDecisionOutcomeResult =
        * outcome. A refusal (no coworker, unmapped class) or a failed write is
        * reported here; it never un-records the outcome itself.
        */
-      shadowLedger: ShadowLedgerSyncOutcome;
+      shadowLedger: ShadowLedgerSyncOutcome | { written: false; reason: "not-an-agreement-sample"; detail: string };
     }
   | { recorded: false; reason: "not-found"; detail: string }
   | { recorded: false; reason: "write-failed"; detail: string }
+  | { recorded: false; reason: "independent-recorder-required"; detail: string }
   | (Extract<ResolutionOutcome, { accepted: false }> extends infer R
       ? R extends { reason: infer Reason; detail: string }
         ? { recorded: false; reason: Reason; detail: string }
@@ -92,6 +98,10 @@ const ROW_SELECT = {
   taskRunId: true,
   subjectKind: true,
   subjectRef: true,
+  question: true,
+  gateKey: true,
+  escalationRoute: true,
+  triggeredByUserId: true,
 } as const;
 
 function stringOrNull(value: unknown): string | null {
@@ -132,6 +142,32 @@ export async function recordDecisionOutcome(
     autonomous: existing.autonomous === true,
   };
 
+  // A silent owning scope has no kernel pick to compare. The existing
+  // independent-review route can still record a scoped exception explicitly,
+  // without manufacturing an agreement/override sample or a human ruling.
+  if (existing.gateKey === "org-business" && existing.escalationRoute === "independent_review"
+    && isDefectPreventionQuestion(existing.question) && input.chosenOptionId === NO_DEFECT_PREVENTION
+    && row.options.includes(NO_DEFECT_PREVENTION) && row.humanOutcome === null && row.chosenOptionId === null) {
+    const proposer = typeof existing.agentId === "string" ? { kind: "agent", id: existing.agentId }
+      : typeof existing.triggeredByUserId === "string" ? { kind: "human", id: existing.triggeredByUserId } : null;
+    if (!input.recorder || !proposer || (input.recorder.kind === proposer.kind && input.recorder.id === proposer.id)) {
+      return { recorded: false, reason: "independent-recorder-required", detail: "A different authenticated principal must record this independent review." };
+    }
+    try {
+      await input.db.decisionInteraction.update({
+        where: { interactionId: row.interactionId, chosenOptionId: null },
+        data: { chosenOptionId: NO_DEFECT_PREVENTION, humanOutcome: {
+          type: DEFECT_PREVENTION_REVIEW, chosenOptionId: NO_DEFECT_PREVENTION, recorder: input.recorder,
+          rationale: input.rationale, resolvedAt: (input.now ?? new Date()).toISOString(),
+        } },
+      });
+      return { recorded: true, disposition: "independent-review", agreement: null, interactionId: row.interactionId,
+        shadowLedger: { written: false, reason: "not-an-agreement-sample", detail: "No advisory agreement sample is created." } };
+    } catch {
+      return { recorded: false, reason: "write-failed", detail: "The independent review could not be recorded." };
+    }
+  }
+
   const plan = planResolution(row, {
     chosenOptionId: input.chosenOptionId,
     resolvedBy: input.resolvedBy,
@@ -147,6 +183,7 @@ export async function recordDecisionOutcome(
     recommendedOptionId: row.recommendedOptionId as string,
     rationale: input.rationale,
     now: input.now ?? new Date(),
+    ...(input.recorder ? { recorder: input.recorder } : {}),
   });
 
   try {

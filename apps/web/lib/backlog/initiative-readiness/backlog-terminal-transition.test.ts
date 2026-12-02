@@ -46,11 +46,12 @@ function fakeDb(casCount = 1, workType = "feature", itemOverrides: Record<string
       findFirst: vi.fn(async () => item),
       findUnique: vi.fn(async (query?: { where: { itemId?: string } }) =>
         query?.where.itemId === "BI-HARDEN"
-          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", body: null }
+          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", workType: "feature", body: "Prevents BI-1" }
           : item),
       updateMany,
     },
     backlogItemActivity: {
+      findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
       create: vi.fn(async (args: unknown) => { creates.push(args); return args; }),
     },

@@ -92,9 +92,13 @@ do not reset attempts, replay exhausted tasks or invent a caller key.
 
 **Defect prevention is part of completion.** Before closing a classified
 defect or declared break-fix, add a `## Prevention` heading to the item body
-with exactly one of the following entries:
+with exactly one of the following entries. A defect stays subject to this rule
+after its planning classification, repair build, or Workroom shape changes.
 
 - `Backlog: BI-HARDENING` links to owned, non-retired work in the same scope.
+  The linked item declares `Prevents BI-EXAMPLE` on its own line. It must
+  describe the actual preventive work, not a defect, an item already done
+  before this fault was tracked, or another link in a prevention chain.
 - `Merged PR: #123` cites an implementation change on the canonical trunk.
   The squash commit must record `Prevents BI-EXAMPLE` on its own line and must
   not have been reverted. Use this form only where the reference may be
@@ -102,9 +106,14 @@ with exactly one of the following entries:
 - `No prevention: DI-1234567890AB — Reason prevention is not possible` cites
   the owning decision gate. Use the question
   `Prevention exception for BI-EXAMPLE: Reason prevention is not possible` and
-  the option ID `no-prevention-possible`. The decided recommendation and
-  recorded choice must both be that option. A recommendation on its own does
-  not permit closure.
+  the option ID `no-prevention-possible`. A decided recommendation for that
+  option needs an authenticated recorder other than the proposer and closer.
+  For a non-damaging organizational decision routed to independent review,
+  that recorder can resolve missing doctrine through the same decision ledger.
+  An owner ruling recorded through the existing escalation path can choose
+  the exception even if the kernel disagreed or the organization had no
+  stance. An advisory fallback, unresolved choice, or self-recorded outcome
+  cannot authorize closure.
 
 This adds no new approval or review to routine repairs. It does not waive
 delivery evidence, independent acceptance where owed, or the break-fix
@@ -115,9 +124,10 @@ On a confirmed recurrence, record attributed failure evidence on the
 original item after its last completion. Call `update_backlog_item_status`
 with `status: "open"` and that activity's `recurrenceEvidenceId`. The original
 and its recorded linked prevention return to active work together. An
-already-active follow-up keeps its current state. If prevention was a merged
-PR or a decision, that record stays immutable, and the next closure cannot
-reuse it. A distinct failure still gets its own item.
+already-active follow-up keeps its current state. The next closure needs a
+new prevention item or newly delivered work on the linked item. If prevention
+was a merged PR or a decision, that record stays immutable and cannot be
+reused for the recurrence. A distinct failure still gets its own item.
 
 - **Backlog lives in PostgreSQL** (`Epic`, `BacklogItem`) — always query live state before planning or changing backlog work. Use the DPF MCP backlog tools first; a direct-DB fallback must be explicit and stated in the response. → [kernel principle](../professions/portfolio-management/wiki/backlog-lives-in-postgresql.md)
 - **Work enters as a backlog item; plan before you build.** Specs and plans live under `docs/superpowers/`; check for an existing design before writing a new one, and give a plan live backlog coverage before implementing it. Epic overlap is the §1 check applied to the backlog.

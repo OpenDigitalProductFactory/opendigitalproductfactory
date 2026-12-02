@@ -38,11 +38,12 @@ function fixture(args: { shape?: string; item?: Record<string, unknown>; activit
       findFirst: vi.fn(async () => item),
       findUnique: vi.fn(async (query?: { where: { itemId?: string } }) =>
         query?.where.itemId === "BI-HARDEN"
-          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", body: null }
+          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", workType: "feature", body: "Prevents BI-1" }
           : item),
       updateMany,
     },
     backlogItemActivity: {
+      findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => stored),
       create: vi.fn(async (input: never) => { creates.push(input); return input; }),
     },
