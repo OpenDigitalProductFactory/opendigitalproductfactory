@@ -446,3 +446,48 @@ export async function markEnvelopeFailed(envelopeId: string): Promise<EnvelopeAc
   });
   return { ok: true, envelope: updated as EnvelopeRow };
 }
+
+/** Screen person-wait is domain dispatch, not another MCP tool. Its local
+ * effects allow the envelope, anchor and receipt to commit together. */
+export async function dispatchWorkroomPersonWaitEnvelope(input: {
+  envelopeId: string; action: import("@/lib/work-management/person-wait").PersonWaitAction;
+  capsuleId: string; userId: string; agentId: string; threadId: string;
+}): Promise<import("@/lib/mcp-tool-types").ToolResult> {
+  const { parsePersonWaitRequest, PersonWaitError } = await import("@/lib/work-management/person-wait");
+  const { writePersonWait } = await import("@/lib/work-management/person-wait.server");
+  try {
+    const data = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "CoworkerActionEnvelope" WHERE id = ${input.envelopeId} FOR UPDATE`;
+      const envelope = await tx.coworkerActionEnvelope.findUnique({ where: { id: input.envelopeId } });
+      if (!envelope || envelope.status !== "approved" || envelope.resolvedAt
+          || !envelope.expiresAt || envelope.expiresAt.getTime() <= Date.now()
+          || !transitionOnExecutionSuccess(envelope.status).ok) {
+        throw new PersonWaitError("envelope-not-approved", "The Workroom envelope is not currently approved.");
+      }
+      if (envelope.manifestActionId !== input.action || envelope.delegatingUserId !== input.userId
+          || envelope.coworkerAgentId !== input.agentId || envelope.threadId !== input.threadId
+          || !isRecord(envelope.argsJson) || envelope.argsJson.capsuleId !== input.capsuleId) {
+        throw new PersonWaitError("envelope-context-mismatch", "The approved Workroom, user, coworker and thread must match.");
+      }
+      const { capsuleId: _, ...args } = envelope.argsJson;
+      const result = await writePersonWait(tx, {
+        capsuleId: input.capsuleId, envelopeId: envelope.id, reason: envelope.rationale,
+        actor: { userId: input.userId, agentId: input.agentId },
+        request: parsePersonWaitRequest(input.action, args),
+      });
+      // Recheck expiry at the final write in case the anchor lock held us.
+      if (envelope.expiresAt.getTime() <= Date.now()) {
+        throw new PersonWaitError("envelope-not-approved", "The Workroom approval expired before dispatch completed.");
+      }
+      await tx.coworkerActionEnvelope.update({
+        where: { id: envelope.id }, data: { status: "executed", resolvedAt: new Date() },
+      });
+      return result;
+    }, { isolationLevel: "ReadCommitted" });
+    return { success: true, entityId: input.envelopeId, message: "Workroom person wait updated.", data };
+  } catch (error) {
+    if (error instanceof PersonWaitError) return { success: false, error: error.code, message: error.message };
+    console.warn("[workroom-person-wait] Transaction failed.");
+    return { success: false, error: "person-wait-write-failed", message: "The Workroom update did not commit." };
+  }
+}
