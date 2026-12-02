@@ -77,7 +77,7 @@ describe("Build Studio design revision binding (BI-926A7E90)", () => {
         readinessRequirement({ code: "SPEC_APPROVAL_REQUIRED", state: "missing", accountableRole: "design-checklist-reviewer" }),
       ] },
       currentAgentId: "AGT-AUTHOR",
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows("initiative_design_review", "AGT-REVIEW", "Reviewer")) } },
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(boundGrantRows("initiative_design_review", "AGT-REVIEW", "Reviewer")) } },
       dispatchContext, canonicalArtifact, expectedCurrentBaselineId: null,
     });
     const route = recovery.reviewerRoutes.find((entry) => entry.gate === "spec-approval")!.requestCoworker;

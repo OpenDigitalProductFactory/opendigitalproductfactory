@@ -237,7 +237,7 @@ describe("consent-bound independent review request", () => {
       decision, currentAgentId: "AGT-AUTHOR", expectedCurrentBaselineId: null,
       dispatchContext: { workroomId: "WC-TEST", repositoryFullName: "org/repo", branchName: "fix/test", headSha: "a".repeat(40) },
       canonicalArtifact: { resolved: true, path: "docs/superpowers/specs/recovery.md", providerBlobId: "b".repeat(40) },
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(["initiative_design_review", "file_read"].map((grantKey) => ({
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(["initiative_design_review", "file_read"].map((grantKey) => ({
         grantKey, agent: { agentId: "AGT-REVIEWER", displayName: "Independent Reviewer", status: "active", archived: false, lifecycleStage: "production" },
       }))) } },
     });
@@ -279,7 +279,7 @@ describe("consent-bound independent review request", () => {
       decision, currentAgentId: "AGT-AUTHOR", expectedCurrentBaselineId: approvedScope.baselineId,
       dispatchContext: { workroomId: "WC-TEST", repositoryFullName: "org/repo", branchName: "fix/test", headSha: "a".repeat(40) },
       canonicalArtifact: { resolved: true, path: scope.artifactRef.path, providerBlobId: "b".repeat(40) },
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(["initiative_design_review", "file_read"].map(grantKey => ({
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(["initiative_design_review", "file_read"].map(grantKey => ({
         grantKey, agent: { agentId: "AGT-REVIEWER", displayName: "Independent Reviewer", status: "active", archived: false, lifecycleStage: "production" },
       }))) } },
     });

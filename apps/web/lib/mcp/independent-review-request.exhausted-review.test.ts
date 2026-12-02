@@ -82,7 +82,7 @@ describe("owned exhausted independent review authorization", () => {
       dispatchContext: { workroomId: "WC-TEST", repositoryFullName: "org/repo", branchName: "fix/test", headSha: "a".repeat(40) },
       canonicalArtifact: { resolved: true as const, path: "docs/superpowers/specs/recovery.md", providerBlobId: "c".repeat(40) },
       planArtifact: { resolved: true as const, path: "docs/superpowers/plans/recovery.md", commitSha: "b".repeat(40), providerBlobId: "c".repeat(40) },
-      db: { agentToolGrant: { findMany: vi.fn().mockResolvedValue(["AGT-FIRST", "AGT-NEXT"].flatMap(agentId => [grant, "file_read"].map(grantKey => ({
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: vi.fn().mockResolvedValue(["AGT-FIRST", "AGT-NEXT"].flatMap(agentId => [grant, "file_read"].map(grantKey => ({
         grantKey, agent: { agentId, displayName: agentId, status: "active", archived: false, lifecycleStage: "production" },
       })))) } },
     };

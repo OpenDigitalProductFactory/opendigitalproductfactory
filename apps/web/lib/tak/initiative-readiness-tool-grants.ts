@@ -231,7 +231,6 @@ export type ReviewerRouteDb = SpecApprovalSeparationDb & {
   agentToolGrant?: { findMany(args: unknown): Promise<GrantHolderRow[]> };
   backlogItem?: { findUnique?(args: { where: { itemId: string }; select: { claimedByAgentId: true } })
     : Promise<{ claimedByAgentId: string | null } | null> };
-
 };
 
 /**

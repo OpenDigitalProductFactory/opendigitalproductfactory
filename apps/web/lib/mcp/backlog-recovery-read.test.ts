@@ -25,7 +25,7 @@ describe("bounded existing backlog recovery projection", () => {
     const issue = () => resolveInitiativeReviewerRecovery({ decision, currentAgentId: "AGT-AUTHOR", expectedCurrentBaselineId: null,
       dispatchContext: { workroomId: "WC-BOUND", repositoryFullName: "org/repo", branchName: "fix/bounded", headSha: "a".repeat(40) },
       canonicalArtifact: { resolved: true, path: "docs/superpowers/specs/bounded.md", providerBlobId: "b".repeat(40) },
-      db: { agentToolGrant: { findMany: async () => ["initiative_design_review", "initiative_architecture_review", "initiative_data_review", "initiative_ux_review", "initiative_security_review", "file_read"].map(grantKey => ({
+      db: { backlogItemActivity: { findMany: async () => [] }, agentToolGrant: { findMany: async () => ["initiative_design_review", "initiative_architecture_review", "initiative_data_review", "initiative_ux_review", "initiative_security_review", "file_read"].map(grantKey => ({
         grantKey, agent: { agentId: "AGT-REVIEW", displayName: "Independent reviewer", status: "active", archived: false, lifecycleStage: "production" },
       })) } },
     });

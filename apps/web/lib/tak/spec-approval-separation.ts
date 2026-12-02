@@ -9,7 +9,10 @@ export type SpecApprovalSeparationDb = {
     select: { id: true; gateKey: true; payload: true };
   }): Promise<Array<{ id: string; gateKey: string | null; payload: unknown }>> };
   principalAlias?: { findMany(args: {
-    where: { aliasType: "agent"; issuer: ""; principal: { principalId: { in: string[] } }; aliasValue: { in: string[] } };
+    where: {
+      aliasType: "agent"; issuer: ""; aliasValue: { in: string[] };
+      OR: [{ principalId: { in: string[] } }, { principal: { principalId: { in: string[] } } }];
+    };
     select: { aliasValue: true };
   }): Promise<Array<{ aliasValue: string }>> };
 };
@@ -30,7 +33,7 @@ export async function specApprovalSeparation(
   artifact: { path: string; providerBlobId: string },
   candidateAgentIds: string[],
 ): Promise<SpecApprovalSeparation> {
-  if (!db.backlogItemActivity) return { state: "not-applicable" };
+  if (!db.backlogItemActivity) return { state: "unavailable" };
   try {
     const rows = await db.backlogItemActivity.findMany({
       where: { backlogItem: { itemId: itemId }, kind: "initiative_gate_receipt", gateKey: "design_spec" },
@@ -58,8 +61,12 @@ export async function specApprovalSeparation(
     if (authorAgentId !== "null") excludedAgentIds.add(authorAgentId);
     const principalIds = [...new Set([authorPrincipalId, receipt.reviewerPrincipalId as string])];
     const aliases = candidateAgentIds.length === 0 ? [] : await db.principalAlias.findMany({
-      where: { aliasType: "agent", issuer: "", principal: { principalId: { in: principalIds } },
-        aliasValue: { in: candidateAgentIds } },
+      where: {
+        aliasType: "agent", issuer: "", aliasValue: { in: candidateAgentIds },
+        // Repository authors are recorded by Principal row id; reviewer
+        // identities are recorded by the canonical principal key.
+        OR: [{ principalId: { in: principalIds } }, { principal: { principalId: { in: principalIds } } }],
+      },
       select: { aliasValue: true },
     });
     for (const alias of aliases) excludedAgentIds.add(alias.aliasValue);
