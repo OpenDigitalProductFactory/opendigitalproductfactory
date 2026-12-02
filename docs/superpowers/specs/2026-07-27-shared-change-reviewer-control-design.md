@@ -984,3 +984,28 @@ Verification references:
 AC-5 also requires both typechecks, the exact-tree pregate, independent
 review and served acceptance. These references describe planned evidence,
 not a claim that the gates have run.
+
+### Returned responses and proof limits
+
+- The synchronous call's return records completion against the attempt ID
+  already assigned to adapter telemetry. A truncated or empty response, or a
+  response whose producer does not match, is completed but unusable as a
+  verdict. An upstream response ID is retained when provided. Otherwise the
+  bound local attempt ID is the stable completion reference, not a claim
+  about an upstream identifier. An unexpected asynchronous start is not a
+  terminal response and remains UNKNOWN.
+- The review path deliberately does not use ordinary fallback, rate-limit
+  retry or auto-disable after an unresolved dispatched request. This includes
+  a returned 401 or 429 error unless the adapter can prove a local pre-dispatch
+  refusal. The tradeoff is reduced availability in exchange for not sending
+  an unverified second request. The receiving routing owner can restore
+  those behaviors only for qualified non-effect receipts.
+- The store accepts only semantic review nodes with no deliberation run.
+  Deliberation route writers require their own run ID in each update. The
+  two writers cannot overwrite each other's `TaskNode.routeDecision`.
+- No authenticated provider-cancellation acknowledgement source was found
+  on the inspected synchronous adapters. An abort therefore cannot create
+  a cancellation receipt. The positive cancellation case exercises the
+  internal writer with a synthetic trusted observation. The compare-and-swap
+  race is covered against a mock store. Real database concurrency and served
+  acceptance remain owed under AC-5.

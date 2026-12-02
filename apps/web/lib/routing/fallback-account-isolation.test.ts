@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createResponseProducer } from "./response-producer";
+import { GovernedInferenceDeadlineError } from "./governed-inference-deadline";
 import type { RouteDecision } from "./types";
-const mocks = vi.hoisted(() => ({ call: vi.fn(), disable: vi.fn(), updateAccount: vi.fn(), updateProfile: vi.fn(), refresh: vi.fn(), bearer: vi.fn(), markUnavailable: vi.fn(), learn: vi.fn().mockResolvedValue({ changed: true }), readAccount: vi.fn(), disableAccount: vi.fn(async () => ({ disabled: true })) }));
+const mocks = vi.hoisted(() => ({ call: vi.fn(), disable: vi.fn(), updateAccount: vi.fn(), updateProfile: vi.fn(), refresh: vi.fn(), bearer: vi.fn(), markUnavailable: vi.fn(), learn: vi.fn().mockResolvedValue({ changed: true }), readAccount: vi.fn(), health: vi.fn(() => ({ unavailable: false })), disableAccount: vi.fn(async () => ({ disabled: true })) }));
 vi.mock("./model-auth-eligibility", async (importOriginal) => ({ ...await importOriginal<typeof import("./model-auth-eligibility")>(), recordAuthEligibility: mocks.learn }));
 vi.mock("@dpf/db", () => ({ prisma: {
   modelProvider: { findUnique: vi.fn(async () => ({ providerId: "openai", name: "OpenAI", authMethod: "api_key" })) },
@@ -13,7 +15,7 @@ vi.mock("@/lib/ai-inference", () => {
 });
 vi.mock("./provider-auto-disable", () => ({ autoDisableProvider: mocks.disable }));
 vi.mock("./provider-account-auto-disable", () => ({ autoDisableProviderAccount: mocks.disableAccount }));
-vi.mock("./rate-tracker", () => ({ recordRequest: vi.fn(), learnFromRateLimitResponse: vi.fn(), extractRetryAfterMs: vi.fn(), markEndpointUnavailable: mocks.markUnavailable, clearEndpointUnavailable: vi.fn() }));
+vi.mock("./rate-tracker", () => ({ recordRequest: vi.fn(), learnFromRateLimitResponse: vi.fn(), extractRetryAfterMs: vi.fn(), markEndpointUnavailable: mocks.markUnavailable, clearEndpointUnavailable: vi.fn(), getEndpointRuntimeState: mocks.health }));
 vi.mock("./rate-recovery", () => ({ scheduleRecovery: vi.fn() }));
 vi.mock("./loader", () => ({ invalidateRoutingLoaderCache: vi.fn() }));
 vi.mock("./route-outcome", () => ({ recordRouteOutcome: vi.fn(async () => {}) }));
@@ -125,5 +127,134 @@ describe("fallback account isolation", () => {
     await callWithFallbackChain(decision(), [], "");
     expect(mocks.learn).not.toHaveBeenCalled();
     expect(mocks.call).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("BI-346EF529 request-bound review dispatch", () => {
+  const review = { taskRunId: "TR-REVIEW", taskNodeId: "TN-REVIEW",
+    requestDigest: "a".repeat(64), generation: "generation-1" };
+  const route = () => ({ ...decision(), fallbackChain: [] });
+  it("awaits the exact durable binding before the first provider effect", async () => {
+    let binding: unknown;
+    const bindAttempt = vi.fn(async (attempt: unknown) => {
+      await Promise.resolve();
+      binding = attempt;
+    });
+    let bindingAtEffect: unknown;
+    mocks.call.mockImplementationOnce(async (...args) => {
+      bindingAtEffect = binding;
+      const responseProducer = createResponseProducer({ attemptId: args[8].boundReviewAttemptId,
+        providerId: "openai", modelId: "model", content: "completed" });
+      return { content: "completed", responseProducer, responseId: "upstream-response-1", inputTokens: 1, outputTokens: 1, inferenceMs: 1 };
+    });
+    const observeAttempt = vi.fn(async () => {});
+    await callWithFallbackChain(route(), [], "system", undefined, undefined, undefined, undefined,
+      { traceId: "review-trace", semanticReviewSettlement: { review, bindAttempt, observeAttempt } });
+    expect(mocks.call).toHaveBeenCalledTimes(1);
+    expect(bindingAtEffect).toMatchObject({ ...review, traceId: "review-trace", providerId: "openai",
+      providerConnectionId: "account-a", modelId: "model" });
+    expect(observeAttempt).toHaveBeenCalledWith(bindingAtEffect, { state: "completed", responseId: "upstream-response-1" });
+  });
+
+  it("makes no provider call when critical binding fails", async () => {
+    const bindAttempt = vi.fn().mockRejectedValue(new Error("binding-store-unavailable"));
+    await expect(callWithFallbackChain(route(), [], "system", undefined, undefined, undefined, undefined,
+      { traceId: "review-trace", semanticReviewSettlement: { review, bindAttempt } })).rejects.toThrow("binding-store-unavailable");
+    expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it("records a known unavailable route as not-dispatched", async () => {
+    mocks.health.mockReturnValueOnce({ unavailable: true });
+    const bindAttempt = vi.fn(async () => {});
+    await expect(callWithFallbackChain(route(), [], "system", undefined, undefined, undefined, undefined,
+      { traceId: "review-trace", semanticReviewSettlement: { review, bindAttempt } })).rejects.toThrow();
+    expect(bindAttempt).toHaveBeenCalledWith(expect.objectContaining({ providerConnectionId: "account-a" }),
+      { state: "not-dispatched", reason: "route-unavailable" });
+    expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it("does not enter fallback when a socket closes without proof", async () => {
+    mocks.call.mockRejectedValueOnce(new Error("closed socket"));
+    const bindAttempt = vi.fn(async () => {});
+    const observeAttempt = vi.fn(async () => {});
+    await expect(callWithFallbackChain(decision(), [], "system", undefined, undefined, undefined, undefined,
+      { traceId: "review-trace", semanticReviewSettlement: { review, bindAttempt, observeAttempt } })).rejects.toThrow("closed socket");
+    expect(bindAttempt).toHaveBeenCalledWith(expect.objectContaining({ providerConnectionId: "account-a" }),
+      { state: "unknown", reason: "provider-observation-unavailable" });
+    expect(mocks.call).toHaveBeenCalledTimes(1);
+    expect(observeAttempt).not.toHaveBeenCalled();
+  });
+});
+
+describe("bound review completion and interrupted delivery", () => {
+  function sink() {
+    const review = { taskRunId: "task", taskNodeId: "node", requestDigest: "a".repeat(64), generation: "g" };
+    const bindAttempt = vi.fn(async () => {});
+    const observeAttempt = vi.fn(async () => {});
+    const dispatch = (signal?: AbortSignal) => callWithFallbackChain(decision(), [], "system",
+      undefined, undefined, undefined, undefined,
+      { traceId: "trace", semanticReviewSettlement: { review, bindAttempt, observeAttempt } }, undefined, signal);
+    return { bindAttempt, observeAttempt, dispatch };
+  }
+
+  it.each([
+    ["truncated", { content: "partial", truncated: true }],
+    ["empty", { content: "" }],
+    ["producer-unverified", { content: "unverified" }],
+  ])("settles returned %s output without making it usable as a verdict", async (kind, output) => {
+    const { observeAttempt, dispatch } = sink();
+    mocks.call.mockResolvedValueOnce(output);
+    const response = await dispatch();
+    const id = mocks.call.mock.calls[0]![8].boundReviewAttemptId;
+    expect(response.truncated).toBe(true);
+    expect(observeAttempt).toHaveBeenCalledWith(expect.objectContaining({ attemptId: id }),
+      { state: "completed", responseId: id, kind });
+  });
+
+  it("records early caller abort as not-dispatched", async () => {
+    const controller = new AbortController();
+    const { bindAttempt, observeAttempt, dispatch } = sink();
+    bindAttempt.mockImplementationOnce(async () => controller.abort(new Error("early abort")));
+    await expect(dispatch(controller.signal)).rejects.toThrow("early abort");
+    expect(observeAttempt).toHaveBeenCalledWith(expect.anything(), { state: "not-dispatched", reason: "pre-dispatch-refusal" });
+    expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["timeout", new GovernedInferenceDeadlineError("deadline-exhausted")],
+    ["client-only-abort", new Error("client aborted")],
+  ])("records %s after dispatch without inferring cancellation", async (reason, error) => {
+    const controller = new AbortController();
+    const { observeAttempt, dispatch } = sink();
+    mocks.call.mockImplementationOnce(async () => { controller.abort(error); throw error; });
+    await expect(dispatch(controller.signal)).rejects.toThrow(error.message);
+    expect(observeAttempt).toHaveBeenCalledWith(expect.anything(), { state: "unknown", reason });
+    expect(mocks.call).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes a late response once without starting a fallback after caller abort", async () => {
+    const controller = new AbortController();
+    const { bindAttempt, observeAttempt, dispatch } = sink();
+    mocks.call.mockImplementationOnce(async (...args) => {
+      controller.abort();
+      await Promise.resolve();
+      return { content: "late", responseId: "late-id",
+        responseProducer: createResponseProducer({ attemptId: args[8].boundReviewAttemptId, providerId: "openai", modelId: "model", content: "late" }) };
+    });
+    await dispatch(controller.signal);
+    expect(mocks.call).toHaveBeenCalledTimes(1);
+    expect(bindAttempt).toHaveBeenCalledTimes(1);
+    expect(observeAttempt).toHaveBeenCalledExactlyOnceWith(expect.anything(), { state: "completed", responseId: "late-id" });
+  });
+
+  it("already has durable UNKNOWN evidence at the dispatch boundary before a lost executor can report", async () => {
+    const { bindAttempt, observeAttempt, dispatch } = sink();
+    mocks.call.mockImplementationOnce(async () => {
+      expect(bindAttempt).toHaveBeenCalledWith(expect.anything(), { state: "unknown", reason: "provider-observation-unavailable" });
+      throw new Error("simulated process lost after send");
+    });
+    await expect(dispatch()).rejects.toThrow("process lost");
+    expect(observeAttempt).not.toHaveBeenCalled();
+    expect(mocks.call).toHaveBeenCalledTimes(1);
   });
 });

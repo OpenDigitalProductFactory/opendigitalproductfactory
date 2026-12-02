@@ -68,6 +68,31 @@ describe("owned semantic review recovery readback", () => {
         { result: { path: ["semanticReviewRecovery", "requestDigest"], equals: digest } },
       ] }) }));
   });
+  it("routes ambiguous execution to an accountable settler without granting a retry", async () => {
+    const result = await readSemanticReviewRecovery(task, "owner");
+    expect(result).toMatchObject({ classification: "execution-uncertain", pollUseful: false,
+      details: { nodes: [{ taskNodeId: "TN-OWN", providerOutcome: "unknown", settlement: "unverified" }],
+        remediation: { executionSettled: false, retryAuthorized: false } } });
+    expect(result.details).toMatchObject({ settlementHandoff: {
+      accountableRole: "ai-ops", taskRunId: "TR-OWN", requestDigest: digest,
+      taskNodeIds: ["TN-OWN"], state: "missing-attempt-binding",
+    } });
+  });
+  it("does not let recovered health mask a bound UNKNOWN attempt", async () => {
+    db.runtimeVerification.findFirst.mockResolvedValue(verification());
+    db.taskNode.findMany.mockResolvedValue([{ ...node, requestContract: { requestDigest: digest, generation: "g" },
+      routeDecision: { semanticReviewSettlement: { schemaVersion: 1, attempts: [{
+        taskRunId: "TR-OWN", taskNodeId: "TN-OWN", requestDigest: digest, generation: "g", attemptId: "attempt",
+        traceId: "trace", providerId: "provider", providerConnectionId: "connection", modelId: "model",
+        evidence: { state: "unknown", reason: "timeout" }, executorRef: "executor",
+      }] } } }]);
+    const result = await readSemanticReviewRecovery(task, "owner");
+    expect(result.details).toMatchObject({
+      nodes: [{ settlement: "unverified" }],
+      remediation: { executionSettled: false, retryAuthorized: false },
+      settlementHandoff: { attempts: [{ taskNodeId: "TN-OWN", attemptId: "attempt", executorRef: "executor" }] },
+    });
+  });
   it("refuses a foreign caller before all detail queries", async () => {
     await expect(readSemanticReviewRecovery(task, "foreign")).rejects.toThrow("not-owned");
     expect(db.taskNode.findMany).not.toHaveBeenCalled();
