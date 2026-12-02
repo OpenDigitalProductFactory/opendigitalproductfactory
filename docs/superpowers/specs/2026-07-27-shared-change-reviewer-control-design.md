@@ -842,3 +842,68 @@ infrastructure-ended reviews (AC-3).
 - Creating a new finding table.
 - Making the authoring Software Engineer its own independent reviewer.
 - Treating a vendor reviewer as the canonical DPF evidence contract.
+
+## Synchronous provider settlement — BI-346EF529
+
+This section is the ordered implementation plan for the atomic fix owned by
+BI-346EF529 (EP-D38F463C). It does not change or authorize the recovery of D62
+or the original reviews on PRs #7324 and #7330. Missing historical proof
+stays UNKNOWN and cannot produce a verdict or a publication receipt.
+
+**Current-source evidence.** On main at
+`e5d13a17d6f43d79f731ae029360ff61ea17293d`,
+`apps/web/lib/change-review/semantic-review-background.ts:175–215` checkpoints
+a running node but calls an opaque execute callback and records ambiguous
+failures as UNKNOWN. `apps/web/lib/routing/fallback.ts:345–361` passes trace
+attribution to the provider without awaiting an exact node-to-attempt join.
+`apps/web/lib/change-review/semantic-review-recovery-policy.ts:125–132`
+preserves uncertainty but offers no actionable settlement owner. Both
+December 2 task readbacks confirmed unknown and unverified outcomes, no
+useful poll and no retry authority. They do not establish a provider outcome.
+
+### Ordered implementation
+
+1. **Reproduce the gap (AC-1, AC-4, AC-5).** Use source-local mocked provider
+   effects to show dispatch without the durable binding, and an ambiguous
+   response that remains UNKNOWN without a scoped settlement handoff. Capture
+   the first failing assertions against the named baseline before modifying
+   the implementation.
+2. **Bind and guard each selected attempt (AC-1, AC-2).** Carry the original
+   TaskRun, TaskNode, request digest, generation and exact source identity
+   into the existing route/adapter attempt boundary. Before each provider
+   effect, check current scoped route health for the selected endpoint,
+   account and model. A known-unavailable route is not dispatched. Await a
+   fenced durable write through the existing TaskNode and routing evidence
+   owners that binds the exact route attempt, including pre-adapter attempts.
+   Separate proven local refusal from partial membership. A failed write or
+   a stale generation prevents the effect. Retain all fallback attempts, not
+   just the selected result. Never use account credentials as correlation data.
+3. **Persist only authenticated terminal facts (AC-2, AC-3, AC-4).** Extend
+   existing AdapterRunTelemetry and route evidence correlation and consolidate
+   the common settlement predicate and writer. Reserve at least 20% of the
+   implementation effort for consolidation. Accept a terminal response or
+   acknowledged cancellation only from a trusted adapter/provider path with
+   exact binding. Timeout, lost transport, restart and missing logs remain
+   UNKNOWN. An authenticated late observation can settle the original attempt
+   without granting a late verdict write, a second dispatch or a successor.
+4. **Route and consume the proof (AC-3, AC-4).** Expose the unresolved exact
+   identity and accountable executor through existing scoped recovery records.
+   If the provider has no supported settlement operation, show the accountable
+   hold rather than suggesting a poll or pretending proof exists. Reject
+   mismatched task, node, digest, source, account, generation, stale proof or
+   incomplete attempt membership. Reuse current authority, health, budget and
+   fenced successor admission from BI-342E1F44 and BI-AB28E80D. Coordinate
+   the BI-AB28E80D interface with its separate writer, without changing their
+   files. No new scheduler, table, retry controller or authority store.
+5. **Verify the joined behavior (AC-5).** Run the original red tests green and
+   cover authenticated completion and cancellation, missing acknowledgement,
+   ambiguous dispatch, lost process, early refusal, failed persistence,
+   fallback membership, mismatched proof, late completion and concurrent
+   settlement without a duplicate effect. Run targeted suites, both
+   typechecks and the canonical exact-tree pregate. Obtain independent
+   exact-SHA review and served acceptance before claiming the repair.
+
+The atomic boundary is the joined prevention path. A write without a
+consumer, or a recovery consumer without authentic evidence, cannot
+independently satisfy the fix. WWMD decision DI-317AE8EC9E53 records the choice
+to extend existing owners.
