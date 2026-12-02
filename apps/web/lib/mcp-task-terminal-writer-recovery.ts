@@ -220,15 +220,15 @@ export async function reserveClosedOriginalReview(input: {
       userId: row.userId, agentId: row.currentAgentId, ...proof });
     const consumption = closure.ok ? {
       namespace: NATIVE_REVIEW_CAPTURE_NAMESPACE, taskRunId, manifestDigest: proof.proofDigest,
-      kind: consumedProofKind, key: closure.proof.prior,
+      kind: consumedProofKind, key: closure.data.prior,
     } : null;
     const consumedData = closure.ok ? {
-      schemaVersion: 1, kind: consumedProofKind, taskRunId, requestDigest: closure.proof.requestDigest,
-      sourceDigest: closure.proof.sourceDigest, proofArtifactId: proof.proofArtifactId, proofDigest: proof.proofDigest,
-      prior: closure.proof.prior,
+      schemaVersion: 1, kind: consumedProofKind, taskRunId, requestDigest: closure.data.requestDigest,
+      sourceDigest: closure.data.sourceDigest, proofArtifactId: proof.proofArtifactId, proofDigest: proof.proofDigest,
+      prior: closure.data.prior,
     } : null;
     const consumptionArtifactId = consumption ? capturedTaskArtifactId(consumption) : null;
-    if (closure.ok && consumptionArtifactId && closure.proof.requestDigest === requestDigest && closure.proof.sourceDigest === sourceDigest) {
+    if (closure.ok && consumptionArtifactId && closure.data.requestDigest === requestDigest && closure.data.sourceDigest === sourceDigest) {
       const consumed = await tx.taskArtifact.findUnique({ where: { artifactId: consumptionArtifactId }, select: closedArtifactFields });
       if (consumed) {
         const part = Array.isArray(consumed.parts) && consumed.parts.length === 1 ? consumed.parts[0] : null;
@@ -265,13 +265,13 @@ export async function reserveClosedOriginalReview(input: {
 
     try { validateReassessmentRuntimeCompatibility(compatibility); }
     catch { return refusal("original-review-deployment-fence-closed"); }
-    if (!closure.ok) return refusal(closure.reason);
-    if (closure.proof.requestDigest !== requestDigest || closure.proof.sourceDigest !== sourceDigest) {
+    if (!closure.ok) return refusal(closure.error);
+    if (closure.data.requestDigest !== requestDigest || closure.data.sourceDigest !== sourceDigest) {
       return refusal("original-review-proof-binding-mismatch");
     }
     const dispatch = isRecord(progress.dispatch) ? progress.dispatch : {};
-    if (dispatch.state !== "claimed" || dispatch.attempt !== closure.proof.prior.dispatchAttempt
-      || !sameTaskExecutionFence(closure.proof.executionFence, captureTaskExecutionFence(progress, requestDigest))) {
+    if (dispatch.state !== "claimed" || dispatch.attempt !== closure.data.prior.dispatchAttempt
+      || !sameTaskExecutionFence(closure.data.executionFence, captureTaskExecutionFence(progress, requestDigest))) {
       return refusal("original-review-proof-stale");
     }
     if (!consumption || !consumptionArtifactId || !consumedData) return refusal("original-review-proof-incomplete");
@@ -287,7 +287,7 @@ export async function reserveClosedOriginalReview(input: {
       }
     }
     const reservedProgress = capturedJsonValue({ ...limits, requiresApproval: false, resumeReservedAt: now.toISOString(),
-      closedOriginalRecovery: { ...proof, consumptionArtifactId, prior: closure.proof.prior, priorProgress: progress },
+      closedOriginalRecovery: { ...proof, consumptionArtifactId, prior: closure.data.prior, priorProgress: progress },
     });
     const executionFence = captureTaskExecutionFence(reservedProgress, requestDigest);
     if (!executionFence) return refusal("original-review-reservation-invalid");
