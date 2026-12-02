@@ -41,7 +41,7 @@ const TERMINAL_ROOM_STATUSES: ReadonlySet<string> = new Set(["complete", "abando
 /** A hold only counts while the drive is waiting on someone; a dispatch or a stood-down room is not held. */
 const HELD_ACTIONS: ReadonlySet<string> = new Set(["attention", "pause", "escalate"]);
 
-export type OverseerRule = "R1" | "R2" | "R3" | "R4" | "R5";
+export type OverseerRule = "R1" | "R2" | "R3" | "R4" | "R5" | "R6";
 
 export type OverseerAttention = {
   /** The rule and the fact it fired on; an unchanged key is never raised twice. */
@@ -73,9 +73,12 @@ export type OverseerState = {
 
 export const EMPTY_OVERSEER_STATE: OverseerState = { version: 1, attention: null, needsResume: null, holdConclusion: null };
 
-export type BuildStudioCloseout = {
+export type MergedPrSettlement = {
   itemRowId: string | null;
-  merge: { repository: string; prNumber: number; headSha: string } | null;
+  proof: import("@/lib/work-capsules/exact-merged-pr-scope").ExactMergedPrObservation;
+  hasEditsToRelease: boolean;
+  canClose: boolean;
+  alreadySettled: boolean;
 };
 
 export type OverseerRoom = {
@@ -105,12 +108,16 @@ export type OverseerRoom = {
   overseer: OverseerState;
   /** False for a sibling loaded only to count rooms per item (R5); it is never acted on. */
   inScan: boolean;
-  /** Build Studio owns stage execution. Only a positively verified R1 closeout is in scope here. */
-  buildStudioCloseout?: BuildStudioCloseout;
+  /** The separate settlement scan never opts a room into ordinary drive rules. */
+  settlementOnly?: boolean;
+  hasBoundPr?: boolean;
+  exactPrObserved?: boolean;
+  mergedPrSettlement?: MergedPrSettlement;
 };
 
 export type OverseerAction =
   | { kind: "close"; rule: "R1" | "R2" | "R5"; room: OverseerRoom; summary: string; facts: Record<string, unknown> }
+  | { kind: "release"; rule: "R6"; room: OverseerRoom; summary: string; facts: Record<string, unknown> }
   | { kind: "route"; rule: "R3" | "R4"; room: OverseerRoom; summary: string; next: OverseerState; facts: Record<string, unknown> }
   | { kind: "clear"; rule: "R3" | "R4"; room: OverseerRoom; summary: string; next: OverseerState; facts: Record<string, unknown> };
 
@@ -172,15 +179,37 @@ function closeFacts(room: OverseerRoom) {
 
 function terminalItemClose(room: OverseerRoom): OverseerAction | null {
   if (!room.itemStatus || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(room.itemStatus)) return null;
-  const custody = room.buildStudioCloseout;
-  if (custody ? !custody.merge || !custody.itemRowId : room.merged !== true && room.openPullRequest) return null;
+  if (room.merged !== true && room.openPullRequest) return null;
   const because = room.merged === true ? `${prLabel(room)} merged` : "no pull request is open";
   return { kind: "close", rule: "R1", room,
-    facts: { ...closeFacts(room), ...(custody ? { buildStudioMerge: custody.merge } : {}) },
+    facts: closeFacts(room),
     summary: `Overseer R1: ${room.itemKey ?? "the item"} is ${room.itemStatus} and ${because}; the room is closed and its scope released.` };
 }
 
+function mergedPrRule(room: OverseerRoom, now: Date, liveRoomsByItem: ReadonlyMap<string, number>): OverseerAction | null {
+  const settlement = room.mergedPrSettlement;
+  if (!settlement) return null;
+  const facts = { ...closeFacts(room), mergeProof: settlement.proof };
+  if (settlement.canClose && room.itemStatus && OVERSEER_TERMINAL_ITEM_STATUSES.includes(room.itemStatus)) {
+    return { kind: "close", rule: "R1", room, facts,
+      summary: `Overseer R1: ${prLabel(room)} merged at the recorded head and the item is ${room.itemStatus}; close the room and settle its edit scope.` };
+  }
+  // An unbound ordinary branch still owns R2/R5. Use exact provider proof to
+  // reach those rules in source-free/squash cases, with the same epoch fence.
+  if (settlement.canClose && !room.hasBoundPr && !room.settlementOnly && isDeliveryShapeKey(room.shapeKey)) {
+    const ordinary = closeRule(room, now, liveRoomsByItem);
+    if (ordinary?.kind === "close" && ordinary.rule !== "R1") return { ...ordinary, facts: { ...ordinary.facts, ...facts } };
+  }
+  if (settlement.hasEditsToRelease || (settlement.canClose && !settlement.alreadySettled)) {
+    return { kind: "release", rule: "R6", room, facts,
+      summary: `Overseer R6: ${prLabel(room)} merged at the recorded head; settle its exact edit scope without closing the room.` };
+  }
+  return null;
+}
+
 function closeRule(room: OverseerRoom, now: Date, liveRoomsByItem: ReadonlyMap<string, number>): OverseerAction | null {
+  // A bound PR belongs to the exact provider-proof rule, never to branch hints.
+  if (room.hasBoundPr) return null;
   const terminalClose = terminalItemClose(room);
   if (terminalClose) return terminalClose;
   const facts = closeFacts(room);
@@ -277,10 +306,8 @@ export function planOverseerDuty(rooms: readonly OverseerRoom[], now: Date): Ove
   const actions: OverseerAction[] = [];
   for (const room of rooms) {
     if (!room.inScan || TERMINAL_ROOM_STATUSES.has(room.status) || isStandingRoom(room)) continue;
-    // Custody can be handed over without a delivery shape. It does not
-    // transfer lease, hold, or duplicate-room decisions to the generic drive.
-    const action = room.buildStudioCloseout ? terminalItemClose(room)
-      : isDeliveryShapeKey(room.shapeKey) ? closeRule(room, now, perItem) ?? routeRule(room, now) ?? clearRule(room, now) : null;
+    const action = mergedPrRule(room, now, perItem) ?? (!room.settlementOnly && isDeliveryShapeKey(room.shapeKey)
+      ? (room.exactPrObserved ? null : closeRule(room, now, perItem)) ?? routeRule(room, now) ?? clearRule(room, now) : null);
     if (!action) continue;
     actions.push(action);
     // A closed room no longer counts as a live duplicate for the rooms after it.
@@ -299,7 +326,7 @@ export type OverseerCycleSummary = {
 };
 
 export function emptyOverseerSummary(dryRun: boolean, considered: number): OverseerCycleSummary {
-  return { dryRun, considered, fired: { R1: 0, R2: 0, R3: 0, R4: 0, R5: 0 }, cleared: 0, refused: 0, closedRoomIds: [] };
+  return { dryRun, considered, fired: { R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, R6: 0 }, cleared: 0, refused: 0, closedRoomIds: [] };
 }
 
 export function formatOverseerSummary(summary: OverseerCycleSummary): string {

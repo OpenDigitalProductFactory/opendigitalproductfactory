@@ -2,6 +2,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
+import { createPullRequestObservation } from "@/lib/contributor-change-lanes/pull-request-observation";
+import { detectScopeConflicts } from "@/lib/work-capsules/scope-claim-store";
 import { releaseWorkCapsuleScope } from "@/lib/work-capsules/scope-release-store";
 
 const store = vi.hoisted(() => ({
@@ -51,7 +53,7 @@ function estate(rooms: OverseerRoom[]) {
 describe("runOverseerDuty", () => {
   it("acts once per room, names the rule on the trail, and does nothing on the second cycle", async () => {
     const world = estate([
-      overseerRoom({ id: "done", capsuleId: "WC-DONE", itemKey: "BI-DONE", itemStatus: "done", merged: true, pullRequestNumber: 6532 }),
+      overseerRoom({ id: "done", capsuleId: "WC-DONE", itemKey: "BI-DONE", itemStatus: "done", merged: true }),
       overseerRoom({ id: "stale", capsuleId: "WC-STALE", itemKey: "BI-STALE", merged: false, leaseExpiresAt: DAYS_AGO(6) }),
       overseerRoom({ id: "quiet", capsuleId: "WC-QUIET", itemKey: "BI-QUIET" }),
     ]);
@@ -62,7 +64,7 @@ describe("runOverseerDuty", () => {
     expect(world.trail.every((row) => row.summary.startsWith(`Overseer ${row.rule}`))).toBe(true);
 
     const second = await runOverseerDuty({ now: NOW, dryRun: false, loadRooms: world.loadRooms, effects: world.effects, log: () => {} });
-    expect(second.fired).toEqual({ R1: 0, R2: 0, R3: 0, R4: 0, R5: 0 });
+    expect(second.fired).toEqual({ R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, R6: 0 });
     expect(second.cleared).toBe(0);
     expect(world.trail).toHaveLength(2);
   });
@@ -224,7 +226,7 @@ describe("the drive cycle runs the duty first", () => {
   it("does not drive a room the overseer closed, and reports the summary", async () => {
     const fx = effects();
     const overseer = vi.fn(async (ids: readonly string[]) => ({
-      dryRun: false, considered: ids.length, fired: { R1: 1, R2: 0, R3: 0, R4: 0, R5: 0 }, cleared: 0, refused: 0, closedRoomIds: ["closed"],
+      dryRun: false, considered: ids.length, fired: { R1: 1, R2: 0, R3: 0, R4: 0, R5: 0, R6: 0 }, cleared: 0, refused: 0, closedRoomIds: ["closed"],
     }));
     const result = await runWorkroomDriveJob(NOW, { listRooms: async () => [driveRoom("closed"), driveRoom("open")], effects: fx, overseer });
     expect(overseer).toHaveBeenCalledWith(["closed", "open"], NOW);
@@ -243,16 +245,19 @@ describe("the drive cycle runs the duty first", () => {
   describe("Build Studio custody", () => {
     type Delivery = ReturnType<typeof createBuildPrDeliveryState>;
     function custodyEstate(options: { observed?: "open" | "stale"; itemStatus?: string; itemReopens?: boolean;
-      shaped?: boolean; delivery?: Partial<Delivery>; changedOnLock?: Partial<Delivery>; reboundOnLock?: string;
-      custodyLost?: boolean; selectorFails?: boolean } = {}) {
-      const claim = { kind: "path", value: "apps/web/example.ts", intent: "edit", recordedAt: NOW.toISOString(),
+      shaped?: boolean; delivery?: Partial<Delivery>; changedOnLock?: boolean; reboundOnLock?: string;
+      newerClaim?: boolean; replacedOnLock?: boolean; readClaim?: boolean; unbound?: boolean;
+      custodyLost?: boolean; selectorFails?: boolean; providerMerge?: boolean; noDelivery?: boolean } = {}) {
+      const claim = { kind: "path", value: "apps/web/example.ts", intent: "edit", recordedAt: new Date(+NOW + (options.newerClaim ? 1 : -120_000)).toISOString(),
         recordedByPrincipalId: "principal-example", releaseEpoch: "00000000-0000-4000-8000-000000000001" };
+      const readClaim = { ...claim, value: "apps/web/notes.ts", intent: "read",
+        releaseEpoch: "00000000-0000-4000-8000-000000000003" };
       const room = {
         id: "build-room", capsuleId: "WC-BUILD", title: "Build delivery", status: "working", source: "external-adoption",
         executorKind: options.custodyLost ? "codex-desktop" : "build-studio", idempotencyKey: null,
-        scopeClaims: [claim, ...(options.shaped ? [buildWorkShapeClaim({ key: "delivery-medium", version: "1.0.0" })] : [])],
+        scopeClaims: [claim, ...(options.readClaim ? [readClaim] : []), ...(options.shaped ? [buildWorkShapeClaim({ key: "delivery-medium", version: "1.0.0" })] : [])],
         backlogItemId: "BI-BUILD",
-        leaseExpiresAt: DAYS_AGO(6), lastSyncedAt: null, updatedAt: NOW, repositoryFullName: "example/repo",
+        leaseExpiresAt: options.providerMerge ? null : DAYS_AGO(6), lastSyncedAt: null, updatedAt: NOW, repositoryFullName: "example/repo",
         headBranch: "fix/example", baseSha: "a".repeat(40), headSha: "b".repeat(40), pullRequestNumber: 8,
         pullRequestUrl: "https://github.com/example/repo/pull/8", worktreePath: null, featureBuildId: null,
         workspaceState: {
@@ -265,13 +270,25 @@ describe("the drive cycle runs the duty first", () => {
           } satisfies Delivery,
         },
       };
+      if (options.noDelivery) Reflect.deleteProperty(room.workspaceState, "prDelivery");
+      const mergedAt = new Date(+NOW - 60_000).toISOString();
+      const observation = createPullRequestObservation({
+        repositoryFullName: options.delivery?.repository ?? room.repositoryFullName,
+        number: options.delivery?.prNumber ?? room.pullRequestNumber, url: options.delivery?.prUrl ?? room.pullRequestUrl, title: "First slice",
+        headBranch: room.headBranch, headSha: options.observed === "stale" ? "c".repeat(40) : room.headSha,
+        state: options.observed === "open" ? "open" : "merged", isDraft: false, mergeStateStatus: null,
+        mergeCommitSha: options.observed === "open" ? null : "d".repeat(40), mergedAt: options.observed === "open" ? null : mergedAt,
+        providerUpdatedAt: mergedAt, observedAt: NOW.toISOString(),
+      });
+      if (options.unbound) Object.assign(room, { pullRequestNumber: null, pullRequestUrl: null });
       const item = { id: "item-row", itemId: "BI-BUILD", status: options.itemStatus ?? "done", effortSize: "medium" };
       const trail: Array<Record<string, unknown>> = [];
       const raw = vi.fn(async (query: TemplateStringsArray) => {
         const sql = query.join("?");
         if (sql.includes("FOR SHARE")) return [{ ...item }];
         if (sql.includes("FOR UPDATE")) {
-          if (options.changedOnLock) Object.assign(room.workspaceState.prDelivery, options.changedOnLock);
+          if (options.changedOnLock) room.headSha = "f".repeat(40);
+          if (options.replacedOnLock) room.scopeClaims = [{ ...claim, releaseEpoch: "00000000-0000-4000-8000-000000000002" }];
           if (options.reboundOnLock) room.backlogItemId = options.reboundOnLock;
           return [{ id: room.id }];
         }
@@ -283,11 +300,13 @@ describe("the drive cycle runs the duty first", () => {
       const tx = {
         $queryRaw: raw,
         workroom: {
-          findMany: vi.fn(async ({ where }: { where: { id: { in?: string[] } } }) => where.id.in?.includes(room.id) ? [{ ...room }] : []),
+          findMany: vi.fn(async ({ where }: { where: { id?: { in?: string[] }; capsuleId?: unknown } }) =>
+            (where.id?.in?.includes(room.id) || (where.capsuleId && room.status === "working")) ? [{ ...room }] : []),
           findUnique: vi.fn(async () => ({ ...room })),
           update: vi.fn(async ({ data }: { data: Partial<typeof room> }) => Object.assign(room, data)),
         },
         backlogItem: { findMany: vi.fn(async () => [{ ...item }]) },
+        contributorInventorySyncRun: { findFirst: vi.fn(async () => options.providerMerge !== false ? { snapshots: [{ payload: observation }] } : null) },
         workroomActivity: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
           trail.push(data);
           return { id: "example-activity" };
@@ -308,8 +327,55 @@ describe("the drive cycle runs the duty first", () => {
         overseer: () => runOverseerDuty({ now, dryRun: false, loadRooms: () => loadOverseerRooms(db as never, scan, now),
           effects: createOverseerEffects(async () => db as never), log: () => {} }),
       });
-      return { room, claim, trail, raw, fx, tick };
+      const conflicts = () => detectScopeConflicts({ db: db as never, capsuleId: "WC-NEXT", now: NOW,
+        claims: [{ kind: "path", value: claim.value, intent: "edit" }] });
+      return { room, item, claim, readClaim, trail, raw, fx, tick, conflicts };
     }
+
+    it("releases exact merged custody for a nonterminal multi-slice item and unblocks the next edit", async () => {
+      const world = custodyEstate({ itemStatus: "awaiting-acceptance", providerMerge: true, readClaim: true, shaped: true });
+      expect(await world.conflicts()).toHaveLength(1);
+      const tick = await world.tick();
+      expect(await world.conflicts()).toEqual([]);
+      expect(world.room.status).toBe("working");
+      expect(world.item.status).toBe("awaiting-acceptance");
+      expect(world.room.scopeClaims).toEqual([world.readClaim, expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
+      expect(world.room.workspaceState).toHaveProperty("exactMergedPrScope.headSha", world.room.headSha);
+      await world.tick();
+      expect(store.releaseWorkCapsuleScope).toHaveBeenCalledOnce();
+      expect(tick.overseer?.closedRoomIds).toEqual([]);
+      expect(world.trail).toContainEqual(expect.objectContaining({ kind: WORKROOM_OVERSEER_ACTIVITY_KIND,
+        payload: expect.objectContaining({ action: "release" }) }));
+      expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
+    });
+
+    it("archives a done custody room from verified provider facts without a delivery projection", async () => {
+      const world = custodyEstate({ providerMerge: true, noDelivery: true });
+      const tick = await world.tick();
+      expect(tick.overseer?.closedRoomIds).toEqual([world.room.id]);
+      expect(world.room.status).toBe("archived");
+      expect(world.room.scopeClaims).toEqual([]);
+      expect(world.trail).toContainEqual(expect.objectContaining({ kind: WORKROOM_OVERSEER_ACTIVITY_KIND,
+        payload: expect.objectContaining({ action: "close", rule: "R1" }) }));
+      expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
+    });
+
+    it("settles fully unbound custody against verified repository/branch and exact authored head", async () => {
+      const world = custodyEstate({ unbound: true, itemStatus: "awaiting-acceptance", providerMerge: true, noDelivery: true });
+      const result = await world.tick();
+      expect(result.overseer?.fired.R6).toBe(1);
+      expect(world.room.scopeClaims).toEqual([]);
+      expect(world.room.status).toBe("working");
+      expect(world.room.workspaceState).toHaveProperty("exactMergedPrScope.headSha", world.room.headSha);
+    });
+
+    it("keeps unbound generic R2 closeout when exact provider head proves a squash merge", async () => {
+      const world = custodyEstate({ unbound: true, custodyLost: true, shaped: true, itemStatus: "in-progress" });
+      const result = await world.tick([world.room.id]);
+      expect(result.overseer?.fired).toMatchObject({ R2: 1, R3: 0 });
+      expect(world.room.scopeClaims).toEqual([expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
+      expect(world.room.status).toBe("archived");
+    });
 
     it("discovers and closes exact merged/done custody outside the generic drive, releasing its original claim once", async () => {
       const world = custodyEstate();
@@ -335,21 +401,37 @@ describe("the drive cycle runs the duty first", () => {
     it.each([
       { observed: "open" as const },
       { observed: "stale" as const },
-      { itemStatus: "open" },
+      { providerMerge: false },
+      { newerClaim: true },
+      { replacedOnLock: true },
       { delivery: { repository: "different/repo" } },
       { delivery: { prNumber: 9 } },
       { delivery: { prUrl: "https://github.com/example/repo/pull/9" } },
-    ])("keeps custody unchanged without exact merged + terminal proof (%j)", async (options) => {
+    ])("keeps custody unchanged without exact safe merge scope (%j)", async (options) => {
       const world = custodyEstate({ ...options, shaped: true });
       // A previously selected room may have just changed custodians. That
       // cannot turn an ordinary R1, R2 or R3 rule into a Build Studio writer.
       const result = await world.tick([world.room.id]);
-      expect(result.overseer?.fired.R1).toBe(0);
+      if (!options.replacedOnLock) expect(result.overseer?.fired.R1).toBe(0);
       expect(result.overseer?.closedRoomIds).toEqual([]);
       expect(world.room.status).toBe("working");
-      expect(world.room.scopeClaims).toEqual([world.claim, expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
+      expect(world.room.scopeClaims[0]).toMatchObject({ value: world.claim.value,
+        releaseEpoch: options.replacedOnLock ? "00000000-0000-4000-8000-000000000002" : world.claim.releaseEpoch });
       expect(world.trail).toEqual([]);
       expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
+    });
+
+    it("releases the pre-merge edit but does not archive or settle admission while a newer edit remains", async () => {
+      const world = custodyEstate();
+      const newer = { ...world.claim, value: "apps/web/next.ts", recordedAt: NOW.toISOString(),
+        releaseEpoch: "00000000-0000-4000-8000-000000000004" };
+      world.room.scopeClaims.push(newer);
+      const result = await world.tick();
+      expect(result.overseer?.fired.R6).toBe(1);
+      expect(result.overseer?.closedRoomIds).toEqual([]);
+      expect(world.room.scopeClaims).toEqual([newer]);
+      expect(world.room.workspaceState).not.toHaveProperty("exactMergedPrScope");
+      expect(world.room.status).toBe("working");
     });
 
     it("does not close custody when the item reopens between the scan and the writers", async () => {
@@ -369,7 +451,7 @@ describe("the drive cycle runs the duty first", () => {
     });
 
     it("rechecks the merge after locking the room, even if updatedAt did not move", async () => {
-      const world = custodyEstate({ changedOnLock: { lastReadiness: "checking" } });
+      const world = custodyEstate({ changedOnLock: true });
       const result = await world.tick();
       expect(result.overseer).toMatchObject({ refused: 1, closedRoomIds: [], fired: { R1: 1 } });
       expect(world.room.updatedAt).toEqual(NOW);
@@ -386,14 +468,14 @@ describe("the drive cycle runs the duty first", () => {
     });
 
     it("never admits a room to the ordinary duty just because the custody selector read it", async () => {
-      const world = custodyEstate({ custodyLost: true, shaped: true });
+      const world = custodyEstate({ custodyLost: true, shaped: true, observed: "stale" });
       const result = await world.tick();
       expect(result.overseer).toMatchObject({ considered: 0, closedRoomIds: [] });
       expect(world.trail).toEqual([]);
     });
 
     it("still runs the ordinary duty when the separate custody query fails", async () => {
-      const world = custodyEstate({ custodyLost: true, shaped: true, selectorFails: true });
+      const world = custodyEstate({ custodyLost: true, shaped: true, selectorFails: true, unbound: true });
       const result = await world.tick([world.room.id]);
       expect(result.overseer).toMatchObject({ considered: 1, closedRoomIds: [world.room.id], fired: { R1: 1 } });
     });

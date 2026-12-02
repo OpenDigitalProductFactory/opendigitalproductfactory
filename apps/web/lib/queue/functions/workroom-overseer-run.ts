@@ -7,12 +7,15 @@
 //     the delivered close-out the reaper and the publication refusal name;
 //   - route/clear: a compare-and-set of workspaceState.workroomOverseer, read
 //     by the workroom-stall attention source, plus a trail row.
-// Merge state is read the way the reaper reads it: the latest verified GitHub
-// observation, then positive local trunk reachability. Unknown never closes.
+// A bound PR requires an exact verified provider observation. Ordinary
+// non-PR branch rules still use positive local trunk reachability.
 
 import { isRecord } from "@/lib/shared/coerce";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
-import { BUILD_PR_DELIVERY_STATUSES, readBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
+import {
+  EXACT_MERGED_PR_SCOPE_KEY, exactMergeScope, matchesExactMergedPr, readSettledMergedPr, verifiedMergeObservations,
+  type ExactMergedPrObservation,
+} from "@/lib/work-capsules/exact-merged-pr-scope";
 import { SCOPE_KIND_SET } from "@/lib/work-capsules";
 import { parseOriginalScopeReleaseTargets, SCOPE_RELEASE_EPOCH_PATTERN } from "@/lib/work-capsules/scope-release-targets";
 import { authoredHeadSha } from "@/lib/work-capsules/authored-head";
@@ -27,7 +30,6 @@ import {
   readOverseerState,
   OVERSEER_TERMINAL_ITEM_STATUSES,
   WORKROOM_OVERSEER_ACTIVITY_KIND,
-  type BuildStudioCloseout,
   type OverseerAction,
   type OverseerCycleSummary,
   type OverseerRoom,
@@ -41,9 +43,9 @@ const TERMINAL_ROOM_STATUSES = ["complete", "abandoned", "archived"];
 
 export type OverseerEffects = {
   /** Close a room through the governed writers. False when a writer refused; the next cycle retries. */
-  close: (action: Extract<OverseerAction, { kind: "close" }>, now: Date) => Promise<boolean>;
+  close: (action: Extract<OverseerAction, { kind: "close" | "release" }>, now: Date) => Promise<boolean>;
   /** Compare-and-set the room's overseer state and add its trail row. False on a lost race. */
-  record: (action: Exclude<OverseerAction, { kind: "close" }>, now: Date) => Promise<boolean>;
+  record: (action: Exclude<OverseerAction, { kind: "close" | "release" }>, now: Date) => Promise<boolean>;
 };
 
 /**
@@ -65,7 +67,7 @@ export async function runOverseerDuty(input: {
     else summary.fired[action.rule] += 1;
     if (input.dryRun) continue;
     try {
-      const applied = action.kind === "close" ? await input.effects.close(action, input.now) : await input.effects.record(action, input.now);
+      const applied = action.kind === "close" || action.kind === "release" ? await input.effects.close(action, input.now) : await input.effects.record(action, input.now);
       if (!applied) summary.refused += 1;
       else if (action.kind === "close") summary.closedRoomIds.push(action.room.id);
     } catch (error) {
@@ -108,29 +110,22 @@ export function overseerAssigneeOf(row: Pick<RoomRow, "workspaceState" | "partic
 
 type ItemRow = { id: string; itemId: string; status: string; effortSize: string | null };
 
-/** The PR delivery reconciler recorded a merge of this room's current PR and authored head. */
-function buildStudioMerge(row: Pick<RoomRow, "executorKind" | "repositoryFullName" | "pullRequestNumber" | "pullRequestUrl" | "headSha" | "baseSha" | "workspaceState">): BuildStudioCloseout["merge"] {
-  if (row.executorKind !== "build-studio") return null;
-  const delivery = readBuildPrDeliveryState(row.workspaceState);
-  const repository = row.repositoryFullName?.toLowerCase();
-  const headSha = authoredHeadSha(row)?.toLowerCase();
-  if (!repository || !headSha || delivery?.lastReadiness !== "merged" || delivery.repository.toLowerCase() !== repository
-    || delivery.prNumber !== row.pullRequestNumber || delivery.prUrl !== row.pullRequestUrl
-    || delivery.lastObservedHeadSha?.toLowerCase() !== headSha) return null;
-  return { repository, prNumber: delivery.prNumber, headSha };
-}
-
 /** Pure: one loaded row, its item and its merge annotation, as the planner reads it. */
-export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<ReaperCapsuleRow, "deliveredSignal" | "pullRequestObservation">, inScan: boolean): OverseerRoom {
+export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<ReaperCapsuleRow, "deliveredSignal" | "pullRequestObservation">,
+  inScan: boolean, proof?: ExactMergedPrObservation, settlementOnly = row.executorKind === "build-studio"): OverseerRoom {
   const drive = isRecord(row.workspaceState) && isRecord(row.workspaceState.workroomDrive) ? row.workspaceState.workroomDrive : null;
-  const custody = row.executorKind === "build-studio" ? { itemRowId: item?.id ?? null, merge: buildStudioMerge(row) } : null;
+  const exactPrObserved = !!proof && matchesExactMergedPr(row, proof);
+  const scope = proof && (item || !row.backlogItemId) ? exactMergeScope(row, proof) : null;
+  const hasBoundPr = row.pullRequestNumber != null || row.pullRequestUrl != null;
   return {
     id: row.id, capsuleId: row.capsuleId, status: row.status, idempotencyKey: row.idempotencyKey,
     scopeSnapshot: { scopeClaims: row.scopeClaims, updatedAt: row.updatedAt },
     shapeKey: readDeclaredWorkShapeKey(row.scopeClaims),
     itemKey: item?.itemId ?? row.backlogItemId, itemStatus: item?.status ?? null, itemEffortSize: item?.effortSize ?? null,
     leaseExpiresAt: row.leaseExpiresAt,
-    merged: custody ? (custody.merge ? true : null) : merge.deliveredSignal?.merged ?? null,
+    // A loose branch hint cannot be upgraded to a positive bound-PR result.
+    merged: exactPrObserved ? true
+      : hasBoundPr && merge.deliveredSignal?.merged ? null : merge.deliveredSignal?.merged ?? null,
     openPullRequest: merge.pullRequestObservation?.state === "open",
     pullRequestNumber: row.pullRequestNumber,
     authoredHead: authoredHeadSha(row) !== null,
@@ -139,8 +134,11 @@ export function toOverseerRoom(row: RoomRow, item: ItemRow | null, merge: Pick<R
     driveReason: typeof drive?.reason === "string" ? drive.reason : null,
     assigneePrincipalRef: overseerAssigneeOf(row),
     overseer: readOverseerState(row.workspaceState),
-    inScan,
-    ...(custody ? { buildStudioCloseout: custody } : {}),
+    inScan, settlementOnly, hasBoundPr, exactPrObserved,
+    ...(scope && proof ? { mergedPrSettlement: {
+      itemRowId: item?.id ?? null, proof, hasEditsToRelease: scope.claims.length > 0,
+      canClose: scope.canClose, alreadySettled: !!readSettledMergedPr(row),
+    } } : {}),
   };
 }
 
@@ -150,37 +148,54 @@ type OverseerDb = CapsuleDb & {
   $transaction<T>(fn: (tx: OverseerDb) => Promise<T>): Promise<T>;
 };
 
-const BUILD_STUDIO_CLOSEOUT_LIMIT = 200;
+const MERGED_PR_SETTLEMENT_LIMIT = 200;
 
-/** Separate budget from stage dispatch. Rows the writer cannot use must not consume the cap. */
-async function loadBuildStudioCloseoutIds(db: OverseerDb): Promise<string[]> {
+/** Separate budget from dispatch. Only rows with exact proof and a possible effect enter it. */
+async function loadMergedPrSettlementIds(db: OverseerDb, proofs: ExactMergedPrObservation[]): Promise<string[]> {
   if (!db.$queryRaw) return [];
+  const bindings = proofs.map(pr => ({
+    repository: pr.repositoryFullName.toLowerCase(), pr_number: pr.number, url: pr.url.toLowerCase(),
+    branch: pr.headBranch,
+    head: pr.headSha.toLowerCase(), cutoff: pr.mergedAt, fingerprint: pr.observationFingerprint,
+  }));
   const rows = await db.$queryRaw`
     SELECT room."id"
     FROM "WorkCapsule" room
-    CROSS JOIN LATERAL (SELECT COALESCE(room."workspaceState"->'prDelivery',
-      room."workspaceState"#>'{buildStudio,delivery}') AS value) snapshot
-    WHERE room."executorKind" = 'build-studio' AND room."archivedAt" IS NULL
-      AND room."status" <> ALL(${TERMINAL_ROOM_STATUSES}::text[])
+    JOIN "BacklogItem" item ON item."id" = room."backlogItemId" OR item."itemId" = room."backlogItemId"
+    CROSS JOIN LATERAL (SELECT room."workspaceState"->${EXACT_MERGED_PR_SCOPE_KEY}::text AS value) receipt
+    LEFT JOIN LATERAL (
+      SELECT candidate.* FROM jsonb_to_recordset(${JSON.stringify(bindings)}::jsonb)
+        AS candidate(repository text, pr_number int, url text, branch text, head text, cutoff timestamptz, fingerprint text)
+      WHERE lower(room."repositoryFullName") = candidate.repository
+        AND lower(btrim(room."headSha")) = candidate.head
+        AND ((room."pullRequestNumber" = candidate.pr_number AND lower(room."pullRequestUrl") = candidate.url)
+          OR (room."pullRequestNumber" IS NULL AND room."pullRequestUrl" IS NULL
+            AND room."headBranch" = candidate.branch))
+      ORDER BY candidate.cutoff ASC, candidate.pr_number ASC LIMIT 1
+    ) proof ON true
+    WHERE room."archivedAt" IS NULL AND room."status" <> ALL(${TERMINAL_ROOM_STATUSES}::text[])
       AND (room."idempotencyKey" IS NULL OR room."idempotencyKey" NOT LIKE 'standing-room:%')
-      AND snapshot.value->'schemaVersion' = '1'::jsonb
-      AND snapshot.value->>'status' = ANY(${[...BUILD_PR_DELIVERY_STATUSES]}::text[])
-      AND snapshot.value->>'lastReadiness' = 'merged'
-      AND jsonb_typeof(snapshot.value->'repository') = 'string' AND room."repositoryFullName" <> ''
-      AND lower(snapshot.value->>'repository') = lower(room."repositoryFullName")
-      AND jsonb_typeof(snapshot.value->'prNumber') = 'number' AND room."pullRequestNumber" > 0
-      AND snapshot.value->>'prNumber' = room."pullRequestNumber"::text
-      AND jsonb_typeof(snapshot.value->'prUrl') = 'string' AND room."pullRequestUrl" <> ''
-      AND snapshot.value->>'prUrl' = room."pullRequestUrl"
-      AND jsonb_typeof(snapshot.value->'lastObservedHeadSha') = 'string' AND btrim(room."headSha") <> ''
-      AND lower(snapshot.value->>'lastObservedHeadSha') = lower(btrim(room."headSha"))
       AND lower(btrim(room."headSha")) IS DISTINCT FROM lower(btrim(room."baseSha"))
-      AND EXISTS (
-        SELECT 1 FROM "BacklogItem" item
-        WHERE (item."id" = room."backlogItemId" OR item."itemId" = room."backlogItemId")
-          AND item."status" = ANY(${OVERSEER_TERMINAL_ITEM_STATUSES}::text[])
-      )
       AND jsonb_typeof(room."scopeClaims") = 'array'
+      AND ((proof.head IS NOT NULL AND (
+          (receipt.value->>'observationFingerprint') IS DISTINCT FROM proof.fingerprint
+          OR item."status" = ANY(${OVERSEER_TERMINAL_ITEM_STATUSES}::text[])
+          OR room."scopeClaims" @> '[{"intent":"edit"}]'::jsonb))
+        OR (item."status" = ANY(${OVERSEER_TERMINAL_ITEM_STATUSES}::text[])
+          AND receipt.value->>'state' = 'merged'
+          AND lower(receipt.value->>'repositoryFullName') = lower(room."repositoryFullName")
+          AND ((receipt.value->>'number' = room."pullRequestNumber"::text
+              AND lower(receipt.value->>'url') = lower(room."pullRequestUrl"))
+            OR (room."pullRequestNumber" IS NULL AND room."pullRequestUrl" IS NULL
+              AND receipt.value->>'headBranch' = room."headBranch"))
+          AND lower(receipt.value->>'headSha') = lower(btrim(room."headSha"))))
+      AND (NOT room."scopeClaims" @> '[{"intent":"edit"}]'::jsonb OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(room."scopeClaims") = 'array'
+          THEN room."scopeClaims" ELSE '[]'::jsonb END) AS owned(claim)
+        WHERE claim->>'intent' = 'edit'
+          AND CASE WHEN pg_input_is_valid(claim->>'recordedAt', 'timestamp with time zone')
+            THEN (claim->>'recordedAt')::timestamptz < proof.cutoff ELSE false END
+      ))
       AND NOT EXISTS (
         SELECT 1
         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(room."scopeClaims") = 'array'
@@ -199,23 +214,34 @@ async function loadBuildStudioCloseoutIds(db: OverseerDb): Promise<string[]> {
         ))
       )
     ORDER BY room."updatedAt" ASC, room."id" ASC
-    LIMIT ${BUILD_STUDIO_CLOSEOUT_LIMIT}
+    LIMIT ${MERGED_PR_SETTLEMENT_LIMIT}
   `;
   return Array.isArray(rows) ? rows.map((row: { id: string }) => row.id) : [];
 }
 
-/** Stage-drive rooms and their R5 siblings, plus a closeout-only Build Studio batch. */
+/** Stage-drive rooms and their R5 siblings, plus an independent exact-PR settlement batch. */
 export async function loadOverseerRooms(db: OverseerDb, roomIds: readonly string[], now: Date): Promise<OverseerRoom[]> {
   const driveIds = new Set(roomIds);
-  const closeoutIds = new Set(await loadBuildStudioCloseoutIds(db).catch((error: unknown) => {
-    console.warn("[workroom-overseer] Build Studio closeout lookup failed; ordinary duty continues:", error);
+  const { annotateDeliveredSignals, annotateProviderDeliverySignals, loadLatestSuccessfulProviderPayloads } = await import("@/lib/work-capsules/work-capsule-reaper");
+  const provider = await loadLatestSuccessfulProviderPayloads(db as never);
+  const proofs = verifiedMergeObservations(provider.payloads);
+  const settlementIds = await loadMergedPrSettlementIds(db, proofs).catch((error: unknown) => {
+    console.warn("[workroom-overseer] merged PR settlement lookup failed; ordinary duty continues:", error);
     return [];
-  }));
-  const selectedIds = [...new Set([...driveIds, ...closeoutIds])];
+  });
+  const selectedIds = [...new Set([...driveIds, ...settlementIds])];
   if (selectedIds.length === 0) return [];
   const selected = (await db.workroom.findMany({ where: { id: { in: selectedIds } }, select: ROOM_SELECT })) as RoomRow[];
-  // A custody change between selection and read cannot add a room to the generic duty.
-  const scanned = selected.filter((row) => driveIds.has(row.id) || (closeoutIds.has(row.id) && row.executorKind === "build-studio"));
+  const proofByRoom = new Map(selected.map(row => {
+    const observed = row.pullRequestNumber != null
+      ? proofs.find(pr => pr.number === row.pullRequestNumber
+        && pr.repositoryFullName.toLowerCase() === row.repositoryFullName?.toLowerCase())
+      : proofs.find(pr => matchesExactMergedPr(row, pr));
+    return [row.id, observed
+      ? (matchesExactMergedPr(row, observed) ? observed : undefined)
+      : readSettledMergedPr(row) ?? undefined] as const;
+  }));
+  const scanned = selected.filter(row => driveIds.has(row.id) || proofByRoom.get(row.id));
   const keys = [...new Set(scanned.map((row) => row.backlogItemId).filter((key): key is string => Boolean(key)))];
   const items = keys.length === 0 ? [] : await db.backlogItem.findMany({
     where: { OR: [{ id: { in: keys } }, { itemId: { in: keys } }] }, select: { id: true, itemId: true, status: true, effortSize: true },
@@ -233,16 +259,20 @@ export async function loadOverseerRooms(db: OverseerDb, roomIds: readonly string
   })) as RoomRow[];
 
   const rows = [...scanned.map((row) => ({ row, inScan: true })), ...siblings.map((row) => ({ row, inScan: false }))];
-  const annotated: ReaperCapsuleRow[] = rows.map(({ row }) => ({ ...row, deliveredSignal: null, pullRequestObservation: null }));
-  const generic = annotated.filter((row) => row.executorKind !== "build-studio");
+  const annotated: Array<ReaperCapsuleRow & Pick<RoomRow, "id">> = rows.map(({ row }) => ({ ...row, deliveredSignal: null, pullRequestObservation: null }));
+  const generic = annotated.filter((row) => driveIds.has(row.id) && row.executorKind !== "build-studio");
   if (generic.length > 0) {
-    const { annotateDeliveredSignals, annotateProviderDeliverySignals, loadLatestSuccessfulProviderPayloads } = await import("@/lib/work-capsules/work-capsule-reaper");
-    const provider = await loadLatestSuccessfulProviderPayloads(db as never);
+    // The reaper's branch/time signal is not authority here. The independent
+    // exact proof is retained for both bound and unbound rooms. Local git
+    // remains a fallback for unbound branches.
     await annotateProviderDeliverySignals(generic, provider.payloads, now, provider.confirmedAt);
-    await annotateDeliveredSignals(generic);
+    for (const row of generic) if (row.deliveredSignal?.merged) row.deliveredSignal = null;
+    await annotateDeliveredSignals(generic.filter((row) => row.pullRequestNumber == null && row.pullRequestUrl == null));
   }
-  return rows.map(({ row, inScan }, index) =>
-    toOverseerRoom(row, row.backlogItemId ? itemByKey.get(row.backlogItemId) ?? null : null, annotated[index]!, inScan));
+  return rows.map(({ row, inScan }, index) => toOverseerRoom(
+    row, row.backlogItemId ? itemByKey.get(row.backlogItemId) ?? null : null, annotated[index]!, inScan,
+    proofByRoom.get(row.id), !driveIds.has(row.id) || row.executorKind === "build-studio",
+  ));
 }
 
 export function createOverseerEffects(loadDb: () => Promise<OverseerDb>): OverseerEffects {
@@ -251,42 +281,64 @@ export function createOverseerEffects(loadDb: () => Promise<OverseerDb>): Overse
       const db = await loadDb();
       const snapshot = action.room.scopeSnapshot;
       if (!snapshot || !(snapshot.updatedAt instanceof Date) || !Array.isArray(snapshot.scopeClaims)) return false;
-      const ownership = snapshot.scopeClaims.filter(entry => isRecord(entry) && ("kind" in entry || "value" in entry));
-      const claims = ownership.length ? parseOriginalScopeReleaseTargets(ownership) : [];
-      if (!claims) return false;
+      const originalClaims = snapshot.scopeClaims;
+      const settlement = action.room.mergedPrSettlement;
       const written = await db.$transaction(async raw => {
         const tx = raw as OverseerDb;
-        const custody = action.room.buildStudioCloseout;
         let lockedItem: Pick<ItemRow, "id" | "itemId" | "status"> | undefined;
-        if (custody) {
-          if (!tx.$queryRaw || !custody.itemRowId || !custody.merge) return null;
-          // Acceptance and governed claims lock the item before the room.
-          // Keep its terminal status stable through the closeout writes.
-          const items = await tx.$queryRaw`
-            SELECT "id", "itemId", "status" FROM "BacklogItem"
-            WHERE "id" = ${custody.itemRowId}
-            FOR SHARE
-          `;
-          lockedItem = Array.isArray(items) ? items[0] : undefined;
-          if (!lockedItem || lockedItem.id !== custody.itemRowId || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(lockedItem.status)) return null;
-        }
+        if (settlement) {
+          if (!tx.$queryRaw) return null;
+          // Same lock order as acceptance and governed claims.
+          if (settlement.itemRowId) {
+            const items = await tx.$queryRaw`
+              SELECT "id", "itemId", "status" FROM "BacklogItem"
+              WHERE "id" = ${settlement.itemRowId}
+              FOR SHARE
+            `;
+            lockedItem = Array.isArray(items) ? items[0] : undefined;
+            if (!lockedItem || lockedItem.id !== settlement.itemRowId) return null;
+          }
+          if (action.rule === "R1" && (!lockedItem || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(lockedItem.status))) return null;
+        } else if (action.kind === "release") return null;
         if (tx.$queryRaw) await tx.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${action.room.id} FOR UPDATE`;
         const current = await tx.workroom.findUnique({ where: { id: action.room.id } });
-        if (!current || current.id !== action.room.id || TERMINAL_ROOM_STATUSES.includes(current.status)
+        if (!current || current.id !== action.room.id || current.archivedAt || TERMINAL_ROOM_STATUSES.includes(current.status)
           || !(current.updatedAt instanceof Date) || current.updatedAt.getTime() !== snapshot.updatedAt.getTime()
           || canonicalJson(current.scopeClaims) !== canonicalJson(snapshot.scopeClaims)) return null;
-        if (custody || current.executorKind === "build-studio") {
-          if (!lockedItem || (current.backlogItemId !== lockedItem.id && current.backlogItemId !== lockedItem.itemId)
-            || !custody?.merge
-            || canonicalJson(buildStudioMerge(current)) !== canonicalJson(custody.merge)) return null;
+
+        let claims;
+        let recordSettlement = false;
+        if (settlement) {
+          if (lockedItem
+            ? current.backlogItemId !== lockedItem.id && current.backlogItemId !== lockedItem.itemId
+            : current.backlogItemId != null) return null;
+          if (action.kind === "close" && action.rule !== "R1"
+            && (current.executorKind === "build-studio" || current.pullRequestNumber != null || current.pullRequestUrl != null)) return null;
+          const scope = exactMergeScope(current, settlement.proof);
+          if (!scope || (action.kind === "close" && !scope.canClose)) return null;
+          claims = scope.claims;
+          recordSettlement = action.kind === "release" && scope.canClose && !readSettledMergedPr(current);
+          if (action.kind === "release" && claims.length === 0 && !recordSettlement) return null;
+        } else {
+          if (current.executorKind === "build-studio" || current.pullRequestNumber != null || current.pullRequestUrl != null) return null;
+          const ownership = originalClaims.filter(entry => isRecord(entry) && ("kind" in entry || "value" in entry));
+          claims = ownership.length ? parseOriginalScopeReleaseTargets(ownership) : [];
+          if (!claims) return null;
         }
+
         const { releaseWorkCapsuleScope, updateWorkCapsuleStatus } = await import("@/lib/work-capsules/work-capsule-store");
-        if (claims.length > 0) {
-          await releaseWorkCapsuleScope({ db: tx, capsuleId: action.room.capsuleId, expectedRoomId: action.room.id,
-            claims, actor: OVERSEER_ACTOR, now });
+        if (claims.length > 0) await releaseWorkCapsuleScope({ db: tx, capsuleId: action.room.capsuleId, expectedRoomId: action.room.id,
+          claims, actor: OVERSEER_ACTOR, now });
+        if (action.kind === "close") {
+          await updateWorkCapsuleStatus({ db: tx, capsuleId: action.room.capsuleId, status: "archived", reason: action.summary, actor: OVERSEER_ACTOR, now });
+        } else if (recordSettlement && settlement) {
+          const state = isRecord(current.workspaceState) ? current.workspaceState : {};
+          await tx.workroom.update({ where: { id: current.id }, data: {
+            workspaceState: { ...state, [EXACT_MERGED_PR_SCOPE_KEY]: settlement.proof },
+          } });
         }
-        await updateWorkCapsuleStatus({ db: tx, capsuleId: action.room.capsuleId, status: "archived", reason: action.summary, actor: OVERSEER_ACTOR, now });
-        return { activityId: await writeTrailRow(tx, action, { ...action.facts, releasedClaims: claims.length, status: "archived" }) };
+        return { activityId: await writeTrailRow(tx, action, { ...action.facts, releasedClaims: claims.length,
+          status: action.kind === "close" ? "archived" : current.status }) };
       });
       if (!written) return false;
       publish(action.room.id, written.activityId);

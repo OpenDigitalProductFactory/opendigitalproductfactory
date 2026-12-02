@@ -214,6 +214,6 @@ describe("stored state", () => {
   it("formats a one-line cycle summary", () => {
     const summary = emptyOverseerSummary(true, 3);
     summary.fired.R1 = 1;
-    expect(formatOverseerSummary(summary)).toBe("[workroom-overseer] dry-run considered=3 R1=1 R2=0 R3=0 R4=0 R5=0 cleared=0 refused=0");
+    expect(formatOverseerSummary(summary)).toBe("[workroom-overseer] dry-run considered=3 R1=1 R2=0 R3=0 R4=0 R5=0 R6=0 cleared=0 refused=0");
   });
 });

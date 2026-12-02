@@ -728,24 +728,37 @@ activity naming the rule for every change it makes. Standing rooms
 branch, no lease and no single item, and their stalls already reach the
 workroom-stall source.
 
-Build Studio keeps exclusive stage dispatch for rooms in its custody. A
-separately bounded overseer read admits those rooms only for R1: the linked
-item is terminal and PR delivery recorded a merge for the room's exact
-repository, pull request and current authored head. A missing, unmerged or
-stale observation never authorizes this close-out. Malformed delivery records
-and unreleasable claims do not use up the scan window. Within one transaction
-the overseer locks the terminal item before the room, as acceptance does,
-then rechecks the binding and room snapshot. It releases only the original
-claim generations and records the existing delivered close-out.
+Build Studio keeps exclusive stage dispatch for rooms in its custody. An
+independent bounded settlement read requires a verified provider merge with
+the same repository and authored head. A bound room also needs its PR number
+and URL to match. A fully unbound room needs the same branch as well as the
+exact head. A partial binding is withheld. This includes custody rooms, even
+when the item remains open for later slices. The PR delivery summary and a
+branch/time match are not proof. No trusted
+patch-equivalence record is currently read by this rule, so a head mismatch
+leaves the room held.
+
+In one transaction the overseer locks the linked item before the room, rechecks
+the source and exact scope snapshot, settles only EDIT generations recorded
+before the merge, and records the rule. An edit issued or refreshed at or
+after the merge is newer or uncertain and is not released. R1 archives only
+when the item is terminal and no newer edit would be displaced. Ordinary
+unbound rooms can still close under R2/R5 with a proven delivered branch and
+no newer edit displaced by exact-PR closeout. Otherwise R6 settles scope
+without archiving. A fully settled exact PR no longer blocks the
+next item's source attempt through its old lease or 24-hour resume grace. The
+stored observation applies only while the room still names the same authored
+head and has no edit claims. It is not authority to reap the room.
 
 Rules, first match wins. Rules that resolve a room run before rules that only
 route it, so a merged duplicate is closed rather than reported:
 
 | Rule | Fires when | Effect |
 | --- | --- | --- |
-| R1 | item `done` or `retired`, and the PR merged or no PR is open | close the room, release its scope claims |
-| R2 | lease expired past the 24-hour resume grace, and the branch merged | close the room, release its scope claims |
-| R5 | another live delivery room exists for the same item, and this room's branch merged | close this room, release its scope claims |
+| R1 | item `done` or `retired`, exact verified merged PR and no newer edit, or the ordinary rule for rooms without a bound PR | close the room and settle its scope |
+| R6 | exact verified merged PR with unsettled safe edit scope or missing settlement receipt, and no R1 closeout | release the exact eligible edit claims and record settlement without closing the room |
+| R2 | no bound PR, lease expired past the 24-hour resume grace, and the branch merged | close the room, release its scope claims |
+| R5 | no bound PR, another live delivery room exists for the same item, and this room's branch merged | close this room, release its scope claims |
 | R3 | lease expired past the grace, and the branch carries authored commits that are not merged | mark the room `needs resume`; raise one overseer Attention item |
 | R4 | the same drive hold has lasted 48 ticks (12 hours) or more | conclude the hold with a recorded outcome; raise one overseer Attention item |
 
@@ -756,16 +769,12 @@ completion-readiness transition, which needs evidence the overseer does not own.
 Scope is released through `releaseWorkCapsuleScope`. Both writers record their
 own activity rows; the overseer row adds the rule and the facts it read.
 
-For the ordinary drive scan, the overseer shares the reaper's existing
-merge predicate. A room is merged when the verified GitHub
-observation for its exact head is merged; or, because a squash or rebase merge
-leaves the recorded head off main and many rooms never had their PR bound
-(WC-A2D58814, WC-B9703CBC, WC-EC0E4382), when its bound PR, or with none bound
-the newest PR observed for its repository and branch, merged after the room
-last recorded its head; or when its head is reachable from main in a runtime
-with a checkout. A newest PR that is open keeps the room open. A head recorded
-after the merge, or no observation at all, leaves the state unknown, and an
-unknown merge state never closes a room.
+Ordinary unbound rooms may prove delivery through an exact provider merge or
+positive local trunk reachability. The exact provider proof preserves R2/R5
+for squash merges and runtimes without a checkout. An open provider
+observation still informs routing. The reaper's broader branch/time fallback
+is never proof for the overseer's scope writes. Missing or mismatched bound-PR
+proof cannot free edit scope or close the room.
 
 R4 derives what it can. When the item has no size and the room declares a
 delivery shape, the size the shape implies (`DELIVERY_SHAPE_SIZE`) is recorded

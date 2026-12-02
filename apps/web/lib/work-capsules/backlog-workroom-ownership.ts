@@ -48,7 +48,7 @@ export async function loadBacklogWorkroomOwnership(
   const ids = Array.isArray(backlogItemIds) ? backlogItemIds : [backlogItemIds];
   const inventory = await loadCapsuleLivenessInventory(
     db,
-    { where: { backlogItemId: { in: [...new Set(ids)] }, archivedAt: null }, take: 1000 },
+    { where: { backlogItemId: { in: [...new Set(ids)] }, archivedAt: null }, take: 1000, backlogOwnership: true },
     now,
   );
   if (inventory.capsulesAll.length === 1000) {

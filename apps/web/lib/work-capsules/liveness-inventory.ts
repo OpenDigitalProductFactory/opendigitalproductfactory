@@ -12,6 +12,7 @@ import { classifyWorkCapsuleLiveness,
   type WorkCapsuleLiveness,
 } from "./liveness";
 import { loadWorkroomRecoveryItems, projectWorkroomRecovery } from "./workroom-recovery-projection";
+import { readSettledMergedPr } from "./exact-merged-pr-scope";
 import { readBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import { projectPrFollowThroughStatus } from "@/lib/build/pr-follow-through";
 import { projectInvocationAttribution, recordedDriveTask } from "./invocation-attribution";
@@ -92,6 +93,8 @@ export type CapsuleLivenessSummary = {
 };
 
 type InventoryInput = { where: Record<string, unknown>; take: number; compact?: boolean; portalSummary?: boolean;
+  /** Settled source does not hold backlog admission. This is not authority to reap the room. */
+  backlogOwnership?: boolean;
   /** Atlas only: admitted holds need a list row, not another evidence read. */
   parkedCapsuleIds?: readonly string[];
 };
@@ -196,8 +199,10 @@ export async function loadCapsuleLivenessInventory(
     const drive = args.portalSummary ? readStoredWorkroomDriveState(row.workspaceState) : null;
     const featureBuild = row.featureBuildId ? buildsById.get(row.featureBuildId) ?? null : null;
     const lease = leaseFor(row);
+    const settledMerge = args.backlogOwnership ? readSettledMergedPr(row) : null;
     const verdict = classifyWorkCapsuleLiveness({
       ...row,
+      ...(settledMerge ? { deliveredSignal: { merged: true } } : {}),
       featureBuild,
       prFollowThrough: prFollowThroughOf(row.workspaceState),
       capacityWait,
@@ -220,7 +225,8 @@ export async function loadCapsuleLivenessInventory(
       isLive: verdict.isLive,
       isReapable: verdict.isReapable,
       disposition: verdict.disposition,
-      livenessReason: verdict.reason,
+      livenessReason: settledMerge && verdict.liveness === "delivered"
+        ? `PR #${settledMerge.number} merged at the recorded head and its edit scope is settled.` : verdict.reason,
       ...(capacityWait ? { capacityWait: { executorKind: capacityWait.executorKind, provider: capacityWait.provider,
         resetAt: capacityWait.resetAt.toISOString(), source: capacityWait.source, alternatives: capacityWait.alternatives } } : {}),
       trueLivenessAt: verdict.trueLivenessAt ? verdict.trueLivenessAt.toISOString() : null,
