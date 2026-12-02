@@ -1,4 +1,4 @@
-import { APPROVAL_COMPLETION, admissionParamRefusal, checkRecoveredReviewAuthority, defaultGovernedToolPreflight } from "./mcp-governed-execute-preflight";
+import { admissionParamRefusal, checkRecoveredReviewAuthority, defaultGovernedToolPreflight } from "./mcp-governed-execute-preflight";
 import { assertReassessmentToolCall, runReassessmentEffect } from "./routing/reassessment-execution-scope";
 // Shared governed entry for user capability, agent grants and durable audit.
 

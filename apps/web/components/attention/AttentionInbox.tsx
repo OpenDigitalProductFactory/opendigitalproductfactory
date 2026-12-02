@@ -4,7 +4,7 @@
 import { namedCustodianHeadlines, type OwnerAttentionProjection } from "@/lib/attention/owner-projection";
 import type { AttentionSource } from "@/lib/attention/types";
 import type { WeeklyDigestDisposition } from "@/lib/attention/weekly-digest-preferences";
-import { OWNER_DECISION_PREVIEW, OwnerDecisionCards } from "./OwnerDecisionCards";
+import { OwnerDecisionCards } from "./OwnerDecisionCards";
 import {
   DigitalTeamHandlingStrip,
   OwnerAllCaughtUp,
@@ -71,7 +71,7 @@ export function AttentionInbox({
         <OwnerDecisionCards
           entries={others}
           focusItemId={lead ? undefined : focusItemId}
-          previewCount={lead ? OWNER_DECISION_PREVIEW - 1 : OWNER_DECISION_PREVIEW}
+          leadShownAbove={lead !== undefined}
         />
       ) : null}
 

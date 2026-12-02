@@ -36,11 +36,21 @@ vi.mock("@/lib/coworker/approval-outcome-store", () => ({ loadApprovalOutcomes: 
   : [] }));
 vi.mock("@/lib/attention/weekly-digest-preferences", () => ({ loadWeeklyDigestDisposition: async () => null }));
 vi.mock("@/lib/i18n/locale-context.server", () => ({ getLocaleContext: async () => ({ language: "en-US" }) }));
+// The inbox is a server component and OwnerDecisionCards is a "use client"
+// module. In the production build every export of a client module reaches a
+// server importer as a client reference, so only components can cross; a
+// plain value (a number, say) arrives as a reference object, not the value.
+// Reproduce that boundary here so arithmetic on such an import fails locally
+// as it does in the served page (BI-713DF34D).
+vi.mock("@/components/attention/OwnerDecisionCards", async (importOriginal) =>
+  Object.fromEntries(Object.entries(await importOriginal<Record<string, unknown>>()).map(([name, value]) =>
+    [name, typeof value === "function" ? value : { $$typeof: Symbol.for("react.client.reference"), $$id: name }])));
 
 import Inbox from "./page";
 import { coworkerEnvelopeToAttentionItem } from "@/lib/attention/sources/coworker-envelope";
 import { PLATFORM_TOOLS } from "@/lib/mcp-tools";
 import { measureArrival } from "@/lib/ux-budget/arrival-measure";
+import { measureUxBudget } from "@/lib/ux-budget/measure";
 
 const ANSWER = "Go ahead: restart the log collector once with the corrected config.";
 
@@ -100,21 +110,30 @@ describe("approval deep link arrival", () => {
     expect(arrival.textBefore).not.toContain("Business choices only");
   });
 
-  // Leading with the linked request must not lengthen the page: on arrival the
-  // owner sees as many cards as the inbox shows without a link, the linked one
-  // first, and the rest stay one "Show more" away.
-  it("shows no more cards on arrival than the inbox does without a link", async () => {
+  // Leading with the linked request must not lengthen the page. Measured with
+  // the counter the served approval scenarios use (measureUxBudget over the
+  // page HTML; rows in [hidden] are not on screen): the linked page shows no
+  // more cards, and no more words, than the same inbox without a link.
+  it("measures no more cards or words on arrival than the inbox without a link", async () => {
     const now = Date.now();
     const rows = ["env-a", "env-b", "env-c", "env-d", "env-linked-0000000000001"].map((id, index) => envelope(id, index + 1));
     mocks.page.mockResolvedValue({ items: rows.map((row) => coworkerEnvelopeToAttentionItem(row, now)), total: 5, nextCursor: null });
-    const visibleCards = async (searchParams: Record<string, string>) => {
-      document.body.innerHTML = renderToStaticMarkup(await Inbox({ searchParams: Promise.resolve(searchParams) }));
-      return [...document.body.querySelectorAll("article")].filter((article) => !article.closest("[hidden]"));
+    const arrive = async (searchParams: Record<string, string>) => {
+      const html = renderToStaticMarkup(await Inbox({ searchParams: Promise.resolve(searchParams) }));
+      document.body.innerHTML = html;
+      const cards = [...document.body.querySelectorAll("article")].filter((article) => !article.closest("[hidden]"));
+      return { cards, words: measureUxBudget(html).defaultVisibleWords, text: document.body.textContent ?? "" };
     };
-    const unlinked = await visibleCards({});
-    const linked = await visibleCards({ approval: "env-linked-0000000000001" });
-    expect(linked[0]!.id).toBe("owner-decision-coworker-envelope-env-linked-0000000000001");
-    expect(linked).toHaveLength(unlinked.length);
-    expect(document.body.textContent).toContain("Show 2 more");
+    const unlinked = await arrive({});
+    const linked = await arrive({ approval: "env-linked-0000000000001" });
+    console.info("[BI-713DF34D arrival budget]", JSON.stringify({
+      unlinked: { cards: unlinked.cards.length, words: unlinked.words },
+      linked: { cards: linked.cards.length, words: linked.words },
+    }));
+    expect(unlinked.cards).toHaveLength(3);
+    expect(linked.cards[0]!.id).toBe("owner-decision-coworker-envelope-env-linked-0000000000001");
+    expect(linked.cards).toHaveLength(unlinked.cards.length);
+    expect(linked.words).toBeLessThanOrEqual(unlinked.words);
+    expect(linked.text).toContain("Show 2 more");
   });
 });

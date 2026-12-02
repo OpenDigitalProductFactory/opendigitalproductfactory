@@ -16,18 +16,23 @@ import { LEAVE_DECISION_ROUTE } from "@/lib/workforce/leave/leave-decision-propo
 import { ComplianceEvidenceReviewActions } from "./ComplianceEvidenceReviewActions";
 
 /** Cards the inbox shows on arrival before "Show N more". */
-export const OWNER_DECISION_PREVIEW = 3;
+const OWNER_DECISION_PREVIEW = 3;
 
 export function OwnerDecisionCards({
   entries,
   limit,
-  previewCount: previewBase = OWNER_DECISION_PREVIEW,
+  leadShownAbove = false,
   focusItemId,
 }: {
   entries: OwnerAttentionEntry[];
   limit?: number;
-  /** Cards shown before "Show N more"; a page that leads with one card passes the remainder. */
-  previewCount?: number;
+  /**
+   * The page already shows one card above this list (an approval link's
+   * request), so this list shows one fewer on arrival. A boolean, because a
+   * server page cannot import a plain value from this client module: it
+   * would arrive as a client reference, not a number.
+   */
+  leadShownAbove?: boolean;
   /**
    * The card a deep link asked for (BI-0012E6CA): it renders open and is
    * scrolled into view. Without it, a URL fragment naming a card's DOM id
@@ -41,6 +46,7 @@ export function OwnerDecisionCards({
   );
   const [arrivalTarget, setArrivalTarget] = useState(openId);
   // Preserve priority order while making a linked decision reachable on arrival.
+  const previewBase = leadShownAbove ? OWNER_DECISION_PREVIEW - 1 : OWNER_DECISION_PREVIEW;
   const previewCount = Math.max(previewBase, shown.findIndex((entry) => entry.item.id === arrivalTarget) + 1);
 
   useEffect(() => {
