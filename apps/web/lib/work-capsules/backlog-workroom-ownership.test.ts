@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createPullRequestObservation } from "@/lib/contributor-change-lanes/pull-request-observation";
 
 import {
   BacklogItemAlreadyClaimedError,
@@ -65,6 +66,41 @@ describe("backlog Workroom ownership", () => {
       backlogItemId: "BI-ONE",
     });
     expect(ownership.workrooms[1]).toMatchObject({ capsuleId: "WC-DEAD", isLive: false, liveness: "lease-expired" });
+  });
+
+  it.each([
+    { liveLease: false, changed: "none", held: false },
+    { liveLease: true, changed: "none", held: false },
+    { liveLease: false, changed: "head", held: true },
+    { liveLease: true, changed: "new-edit", held: true },
+    { liveLease: false, changed: "fingerprint", held: true },
+  ])("admits successors only for an unchanged settled source (%j)", async ({ liveLease, changed, held }) => {
+    const headSha = "b".repeat(40);
+    const url = "https://github.com/org/repo/pull/8";
+    const mergedAt = "2026-08-31T16:00:00.000Z";
+    const observation = createPullRequestObservation({
+      repositoryFullName: "org/repo", number: 8, url, title: "First slice", headBranch: "fix/one", headSha,
+      state: "merged", isDraft: false, mergeStateStatus: null, mergeCommitSha: "c".repeat(40), mergedAt,
+      providerUpdatedAt: mergedAt, observedAt: mergedAt,
+    });
+    const baseline = room({
+      headSha: changed === "head" ? "f".repeat(40) : headSha, baseSha: "a".repeat(40), pullRequestUrl: url, pullRequestNumber: 8,
+      scopeClaims: changed === "new-edit" ? [{ kind: "path", value: "new.ts", intent: "edit", recordedAt: now.toISOString(),
+        recordedByPrincipalId: "fixture-principal", releaseEpoch: "00000000-0000-4000-8000-000000000001" }] : [],
+      workspaceState: { exactMergedPrScope: changed === "fingerprint"
+        ? { ...observation, observationFingerprint: "f".repeat(64) } : observation },
+      leaseExpiresAt: new Date(+now + (liveLease ? 60_000 : -60_000)),
+    });
+    const db = { workroom: { findMany: async () => [baseline] }, featureBuild: { findMany: async () => [] } };
+    const ownership = await loadBacklogWorkroomOwnership(db, "BI-ONE", now);
+    expect(ownership.workrooms[0]).toMatchObject({ status: "working", isLive: held,
+      liveness: held ? (liveLease ? "leased-idle" : "paused") : "delivered" });
+    const admit = () => assertBacklogWorkroomClaimAvailable({
+      backlogItemId: "BI-ONE", liveWorkrooms: ownership.liveWorkrooms, repositoryFullName: "org/repo",
+      headBranch: "fix/next", force: false, overrideReason: null,
+    });
+    if (held) expect(admit).toThrow(BacklogItemAlreadyClaimedError);
+    else expect(admit()).toEqual({ overrideConflicts: [] });
   });
 
   it("groups active ownership by both semantic and row BacklogItem identity", () => {
