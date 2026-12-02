@@ -28,7 +28,6 @@ import { SOURCE_CATALOG } from "@dpf/i18n";
 import {
   APPROVAL_DRAWER_LABEL,
   UNDO_ROWS,
-  undoRowValue,
   unestablishedEffectWording,
 } from "../../scripts/approval-disclosure-verification";
 
@@ -342,8 +341,16 @@ describe("OwnerDecisionCards header carries the ask and leaves provenance below 
 // Each case forces the card to an unverified effect and the check must flag it.
 describe("served discovery-triage check catches an unestablished effect", () => {
   const primary = SOURCE_CATALOG.approvals.card.primary;
+  // jsdom has no layout, so this reads the undo row's markup; the served
+  // undoRowValue reads what Chromium renders (verifyInitialCardChecks).
+  const undoValue = (container: HTMLElement) => {
+    const term = [...container.querySelectorAll("dt")]
+      .find((element) => !element.closest("details") && element.textContent?.trim() === UNDO_ROWS.label);
+    const value = term?.nextElementSibling;
+    return value?.tagName === "DD" ? value.textContent?.trim() ?? null : null;
+  };
   const served = (container: HTMLElement) =>
-    unestablishedEffectWording({ text: outsideDetails(container), undoValue: undoRowValue(container, UNDO_ROWS) });
+    unestablishedEffectWording({ text: outsideDetails(container), undoValue: undoValue(container) });
 
   it("passes today's discovery-triage card", () => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-known" }))} />);
@@ -357,21 +364,14 @@ describe("served discovery-triage check catches an unestablished effect", () => 
   ];
   it.each(mutations)("flags the card when its effect is forced unverified by %s", (_name, mutation) => {
     const { container } = render(<CoworkerEnvelopeApproval approval={approvalOf(row({ id: "env-triage-mutant", ...mutation }))} />);
-    expect(undoRowValue(container, UNDO_ROWS)).toBe(primary.undo.unverified);
+    expect(undoValue(container)).toBe(primary.undo.unverified);
     expect(served(container)).toContain(`${primary.undoLabel} ${primary.undo.unverified}`);
   });
 
-  // The served check itself runs in Chromium against local cards:
-  // verifyInitialCardChecks in scripts/approval-disclosure-verification.ts,
-  // at the start of every served run and with --self-test locally.
-  it("reads the row's value past an extra term, never another row's label", () => {
-    const root = document.createElement("dl");
-    root.innerHTML = `<dt>${primary.undoLabel}</dt><dt>${primary.undo.unverified}</dt><dd>Known</dd>`;
-    expect(undoRowValue(root, UNDO_ROWS)).toBe("Known");
-    root.innerHTML = `<dt>${primary.undoLabel}</dt><dt>${primary.limitLabel}</dt><dd>${primary.undo.unverified}</dd>`;
-    expect(undoRowValue(root, UNDO_ROWS)).toBeNull();
-  });
-
+  // The served check itself, row scope and visibility included, runs in
+  // Chromium against local cards and through the runner: verifyInitialCardChecks
+  // and verifyScenarioRunner in scripts/approval-disclosure-verification.ts, at
+  // the start of every served run and with --self-test locally.
   it("matches the bare undo wording only in the undo row", () => {
     expect(unestablishedEffectWording({ text: `Owner notes: ${primary.undo.unverified}`, undoValue: "Yes. It can be changed back later." })).toEqual([]);
     expect(unestablishedEffectWording({ text: "Run inventory discovery triage?", undoValue: primary.undo.unverified }))
