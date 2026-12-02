@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ $transaction: vi.fn(), $executeRaw: vi.fn(), workroom: { findUnique: vi.fn() },
+const db = vi.hoisted(() => ({ $transaction: vi.fn(), $executeRaw: vi.fn(), $queryRaw: vi.fn(), workroom: { findUnique: vi.fn() },
   scheduledAgentTask: { findUnique: vi.fn() }, workroomActivity: { findMany: vi.fn() }, backlogItem: { findFirst: vi.fn() } }));
 const access = vi.hoisted(() => ({ agent: vi.fn(), human: vi.fn() }));
 const resolveShape = vi.hoisted(() => vi.fn());
@@ -56,6 +56,12 @@ describe("bounded Workroom continuation", () => {
     db.scheduledAgentTask.findUnique.mockResolvedValue(task());
     db.workroomActivity.findMany.mockResolvedValue([]);
     db.backlogItem.findFirst.mockResolvedValue({ itemId: "BI-1" });
+    // The single-statement snapshot sees whatever the room and its item hold at that moment.
+    db.$queryRaw.mockImplementation(async () => {
+      const bound = room.backlogItemId ? await db.backlogItem.findFirst() as Record<string, unknown> | null : null;
+      return [{ capsuleId: room.capsuleId, drive: room.workspaceState.workroomDrive, itemId: bound?.itemId ?? null,
+        organizationId: bound?.organizationId ?? null, outcome: bound?.outcome ?? null, outcomeSource: bound?.outcomeSource ?? null }];
+    });
     access.agent.mockResolvedValue(grant()); access.human.mockResolvedValue(grant());
   });
 
@@ -385,8 +391,8 @@ describe("bounded Workroom continuation", () => {
   describe("outcome binding (BI-650E3B9A)", () => {
     const item = (overrides: Record<string, unknown> = {}) => ({ itemId: "BI-1", organizationId: "ORG-A",
       outcome: "Advisories are read and triaged.", outcomeSource: "stated", ...overrides });
-    const bindingOf = async () => {
-      const result = await readWorkroomContinuation(parameters, "reader", context);
+    const bindingOf = async (request: Record<string, unknown> = parameters) => {
+      const result = await readWorkroomContinuation(request, "reader", context);
       expect(result.success).toBe(true);
       return result.data as { outcomeBinding: Record<string, unknown>; outcomeBindingVersion: string };
     };
@@ -394,11 +400,11 @@ describe("bounded Workroom continuation", () => {
       readWorkroomContinuation({ ...parameters, outcomeBindingVersion }, "reader", context);
     beforeEach(() => { db.backlogItem.findFirst.mockResolvedValue(item()); });
 
-    it("returns the owner-read tuple of organization, exact occurrence and outcome revision with a digest", async () => {
+    it("returns the owner-read tuple of organization, exact occurrence and outcome content digest", async () => {
       const first = await bindingOf();
       expect(first.outcomeBinding).toEqual({ organizationId: "ORG-A",
         occurrence: { workroomId: "WC-1", runKey: "run-1", cycleKey: "cycle-1" },
-        outcome: { itemId: "BI-1", revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+        outcome: { itemId: "BI-1", contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/) } });
       expect(first.outcomeBindingVersion).toMatch(/^[a-f0-9]{64}$/);
       expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: true,
         data: { outcomeBindingVersion: first.outcomeBindingVersion } });
@@ -410,11 +416,15 @@ describe("bounded Workroom continuation", () => {
       expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: true });
     });
 
-    it("shows a crossed organization as a mismatch, never a re-attribution", async () => {
+    it("returns an unclassified item as a null organization, never an inferred company", async () => {
+      db.backlogItem.findFirst.mockResolvedValue(item({ organizationId: null }));
+      expect((await bindingOf()).outcomeBinding).toMatchObject({ organizationId: null, outcome: { itemId: "BI-1" } });
+    });
+
+    it("shows a changed classification on the bound item as a mismatch (attribution, not tenant isolation)", async () => {
       const first = await bindingOf();
       db.backlogItem.findFirst.mockResolvedValue(item({ organizationId: "ORG-B" }));
       expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "outcome_binding_mismatch" });
-      expect((await bindingOf()).outcomeBinding).toMatchObject({ organizationId: "ORG-B" });
     });
 
     it.each([
@@ -440,6 +450,80 @@ describe("bounded Workroom continuation", () => {
       expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "outcome_binding_mismatch" });
     });
 
+    it("pins content equivalence: a stated A -> B -> A outcome restores the same digest", async () => {
+      const first = await bindingOf();
+      db.backlogItem.findFirst.mockResolvedValue(item({ outcome: "Something else." }));
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "outcome_binding_mismatch" });
+      db.backlogItem.findFirst.mockResolvedValue(item());
+      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: true });
+    });
+
+    describe("one snapshot for the tuple under READ COMMITTED", () => {
+      // Each case: the earlier statements saw one moment, the single-statement snapshot a later one.
+      const later = (change: (row: Record<string, unknown>) => void) => db.$queryRaw.mockImplementationOnce(async () => {
+        const row: Record<string, unknown> = { capsuleId: room.capsuleId, drive: room.workspaceState.workroomDrive, ...item() };
+        change(row);
+        return [row];
+      });
+
+      it.each([
+        ["the drive advanced and the outcome was edited", (row: Record<string, unknown>) => {
+          row.drive = { ...room.workspaceState.workroomDrive, runKey: "run-2", lastCycleKey: "cycle-2" };
+          row.outcome = "Advisories are read, triaged and patched.";
+        }],
+        ["only the bound item's outcome changed", (row: Record<string, unknown>) => { row.outcome = "Edited mid-read."; }],
+        ["only the bound item's classification changed", (row: Record<string, unknown>) => { row.organizationId = "ORG-B"; }],
+        ["the room was rebound mid-read", (row: Record<string, unknown>) => { row.itemId = "BI-2"; }],
+      ])("refuses a binding assembled from two moments when %s", async (_label, change) => {
+        later(change);
+        const result = await readWorkroomContinuation(parameters, "reader", context);
+        expect(result).toMatchObject({ success: false, error: "continuation_stale" });
+        expect(JSON.stringify(result)).not.toContain("outcomeBinding");
+      });
+
+      it("refuses when the room is gone or ambiguous at snapshot time", async () => {
+        db.$queryRaw.mockResolvedValueOnce([]);
+        expect(await readWorkroomContinuation(parameters, "reader", context)).toMatchObject({ success: false, error: "continuation_stale" });
+      });
+
+      it("still sees a revocation committed after the snapshot: final admission stays fresh", async () => {
+        access.agent.mockResolvedValueOnce(grant()).mockResolvedValueOnce({ decision: { level: "none", reason: "revoked" } });
+        const result = await readWorkroomContinuation(parameters, "reader", context);
+        expect(result).toMatchObject({ success: false, error: "workroom_content_access_required" });
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(result)).not.toContain("ORG-A");
+      });
+    });
+
+    describe("refusal precedence", () => {
+      it("refuses on the second admission before comparing a genuinely mismatched digest", async () => {
+        const first = await bindingOf();
+        room.workspaceState.workroomDrive.lastCycleKey = "cycle-2";
+        access.agent.mockResolvedValueOnce(grant()).mockResolvedValueOnce({ decision: { level: "none", reason: "revoked" } });
+        const result = await present(first.outcomeBindingVersion);
+        expect(result).toMatchObject({ success: false, error: "workroom_content_access_required" });
+        expect(JSON.stringify(result)).not.toContain("cycle-2");
+        expect(access.agent).toHaveBeenCalledTimes(4);
+      });
+
+      it("returns continuation_binding_stale for an exact task before the binding comparison", async () => {
+        const request = { ...parameters, continuationTaskId: "task-1" };
+        const first = await bindingOf(request);
+        room.workspaceState.workroomDrive.runKey = "run-2";
+        expect(await readWorkroomContinuation({ ...request, outcomeBindingVersion: first.outcomeBindingVersion }, "reader", context))
+          .toMatchObject({ success: false, error: "continuation_binding_stale" });
+      });
+
+      it("returns outcome_binding_mismatch before a stale continuationVersion", async () => {
+        const first = await readWorkroomContinuation(parameters, "reader", context);
+        const data = first.data as { continuationVersion: string; outcomeBindingVersion: string };
+        db.backlogItem.findFirst.mockResolvedValue(item({ outcome: "Changed." }));
+        expect(await readWorkroomContinuation({ ...parameters, continuationVersion: data.continuationVersion,
+          outcomeBindingVersion: data.outcomeBindingVersion }, "reader", context))
+          .toMatchObject({ success: false, error: "outcome_binding_mismatch" });
+      });
+    });
+
     it.each([{ organizationId: "ORG-A" }, { outcomeId: "BI-1" }, { outcomeRevision: "a".repeat(64) },
       { occurrenceId: "WC-1" }, { cycleKey: "cycle-1" }, { runKey: "run-1" }, { outcomeBinding: { organizationId: "ORG-A" } }])(
       "refuses a request-asserted tuple %j before reading", async asserted => {
@@ -451,12 +535,6 @@ describe("bounded Workroom continuation", () => {
     it("refuses a malformed presented binding version before reading", async () => {
       expect(await present("not-a-digest")).toMatchObject({ success: false, error: "invalid_continuation_read" });
       expect(db.$transaction).not.toHaveBeenCalled();
-    });
-
-    it("checks the presented binding only after current admission", async () => {
-      const first = await bindingOf();
-      access.agent.mockResolvedValue({ decision: { level: "none", reason: "not-admitted" } });
-      expect(await present(first.outcomeBindingVersion)).toMatchObject({ success: false, error: "workroom_content_access_required" });
     });
   });
 });

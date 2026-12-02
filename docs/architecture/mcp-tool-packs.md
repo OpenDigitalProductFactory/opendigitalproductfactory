@@ -281,15 +281,49 @@ notes require reconciliation. See
 The same read returns `outcomeBinding` for a client thread bound to the room
 (BI-650E3B9A): the bound item's organization, the room's current occurrence
 (room, run and cycle) and the room's outcome (the bound backlog item and a
-revision digest of its outcome text and source), with an `outcomeBindingVersion`
-digest. Every value comes from the room's own records inside the admitted
-read. A thread stores the tuple and the digest at bind time and later presents
-only `outcomeBindingVersion`. A changed organization, occurrence, run, cycle or
-outcome revision returns `outcome_binding_mismatch`, and the thread compares a
-fresh read with its stored tuple instead of re-attributing. A request that names
-`organizationId`, `outcomeId`, `outcomeRevision`, `occurrenceId`, `cycleKey`,
-`runKey` or `outcomeBinding` is refused with `outcome_binding_not_assertable`
-before anything is read.
+`contentDigest` of its outcome text and source), with an `outcomeBindingVersion`
+digest. The read takes the drive keys and the bound item's tuple from one SQL
+statement, so they come from one moment even under READ COMMITTED. If that
+moment differs from what the read's earlier statements saw, it returns
+`continuation_stale` rather than a mixed tuple. The final content admission
+still runs last and fresh, so a revocation committed mid-read is seen.
+
+A thread stores the tuple and the digest at bind time and later presents only
+`outcomeBindingVersion`. A changed organization, room, run, cycle, bound item,
+outcome text or outcome source returns `outcome_binding_mismatch`. The thread
+then compares a fresh read with its stored tuple instead of re-attributing. A
+request that names `organizationId`, `outcomeId`, `outcomeRevision`,
+`occurrenceId`, `cycleKey`, `runKey` or `outcomeBinding` is refused with
+`outcome_binding_not_assertable` before anything is read.
+
+What the binding does not promise:
+
+- `contentDigest` is content equivalence. Equal means the current outcome
+  definition is equal; stating outcome A, then B, then A again restores the
+  same digest. It is not a generation and must not be used to clear managed
+  settlement or replay.
+- `runKey` and `cycleKey` are the Workroom drive's own keys at their existing
+  granularity (daily on delivery shapes), not unique attempt identifiers.
+- `organizationId` is the bound item's classification. Null means unclassified,
+  never company authority. The binding is attribution, not a tenant boundary:
+  room content admission stays the only read check, and a receiving client
+  checks its own expected company and exact tuple.
+
+Refusals come in this order, and only `outcome_binding_mismatch` is a statement
+about the binding:
+
+1. `outcome_binding_not_assertable` and `invalid_continuation_read` (request shape).
+2. `workroom_content_access_required` (first admission).
+3. `continuation_stage_required`, `continuation_stage_unavailable` and
+   `continuation_binding_stale` (stage and task binding).
+4. `continuation_stale` (snapshot skew), then `workroom_content_access_required`
+   (fresh final admission), then `continuation_stale` (authority changed while
+   reading).
+5. `outcome_binding_mismatch` (presented `outcomeBindingVersion`).
+6. `continuation_stale` (presented `continuationVersion`).
+
+After any refusal, a bound thread reads again without either version and
+compares the result with its stored tuple.
 
 `list_workrooms` accepts `headBranch` and `pullRequestNumber` so an assistant
 asked to take over a PR can find its room (BI-679D2BF6). For an OAuth
