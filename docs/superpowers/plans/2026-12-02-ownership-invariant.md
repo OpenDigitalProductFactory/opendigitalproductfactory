@@ -1,11 +1,11 @@
-# Ownership invariant: plan (revision 5)
+# Ownership invariant: plan (revision 6)
 
 - **Umbrella:** BI-EA599FA7 (large, `delivery-large@1.0.0`; scope common; epic EP-FF11F38A).
-- **Design:** [2026-12-02-ownership-invariant-design.md](../specs/2026-12-02-ownership-invariant-design.md), revision 5. It holds OBJ-1 to OBJ-4, AC-1 to AC-10, the classifier shape, required reads, the hold, Workroom, backlog and envelope tables, the scope-release seam, the standards rows and the held children.
+- **Design:** [2026-12-02-ownership-invariant-design.md](../specs/2026-12-02-ownership-invariant-design.md), revision 6. It holds OBJ-1 to OBJ-4, AC-1 to AC-10, the typed result, import safety, required reads, the hold, Workroom, backlog and envelope tables, the scope-release seam, the standards rows and the held children.
 - **Room:** WC-D4BEEE3A, branch `doc/bi-ea599fa7-ownership-invariant`, base `e5d13a17d6f4`.
 - **Decisions and reviews:**
   - WWMD DI-AD4320136ED0: extend the existing owners.
-  - Codex reviews b9b3c32c (0b82040e), re-review of d0b02a0c, 043d9dc0 of b9aa4352, and 043d9dc0 of 33d8ee2c: all REVISE, folded in through revision 5.
+  - Codex reviews b9b3c32c (0b82040e), re-review of d0b02a0c, 043d9dc0 of b9aa4352, 043d9dc0 of 33d8ee2c, and 043d9dc0 of 127c3190: all REVISE, folded in through revision 6.
   - Coordinator direction after the fifth round: approve only C1 and C2a now; C2b becomes a held child owned by this lane.
   - Owner direction: duties bind to JSI role profiles (carried by C3a, held).
 - **Status:** plan only. Nothing is implemented. A full independent re-review comes next.
@@ -18,7 +18,7 @@
 
 | Order | Key | BI | Deliverable | Canonical owner | Depends on |
 |---|---|---|---|---|---|
-| 1 | C2a | BI-47D8B003 | Pure, total classifier `classifyOwnership(observation, now)` for Workrooms, backlog items and envelopes. Required-read precedence; hold edges bound to the active pass via `subShapeTokenState`; the claim rule via a new `isLiveBacklogClaim` extracted beside `buildAtomicClaimWhere`; the expiry contract including the S5 exclusion; the scope-release obsolescence seam with `scopeReleaseProofOwnersFrom` extracted beside the proof helpers. No I/O, no writes. Tests AC-1 to AC-9. | New module beside `apps/web/lib/work-capsules/liveness.ts`; extractions in `lib/backlog/claim-on-start.ts` and `lib/coworker/obsolete-scope-envelope-proof.ts` | none |
+| 1 | C2a | BI-47D8B003 | Pure, total classifier `classifyOwnership(observation, now)` returning the typed `OwnershipResult` (active findings, suppressed findings, diagnostics). Required-read precedence; child holds judged from a stored, decoded marking with the entry read before the outcome; bound attempt evidence for reservations; the expiry contract including the S5 exclusion; the scope-release seam over dependency-ordered observed helper results, including the command receipt. Liveness, work-shape definitions and scope-proof helper results are observed inputs, because their modules load `work-capsules.ts`, which reads the environment. Imports only `claim-on-start.ts` (gaining `isLiveBacklogClaim`) and `drive-child-rooms.ts` with its validators and `dpf-workroom` marking imports. No I/O, no writes. Tests AC-1 to AC-9. | New module beside `apps/web/lib/work-capsules/liveness.ts`; extraction in `lib/backlog/claim-on-start.ts` | none |
 | 1 (parallel) | C1 | BI-05D6F657 | Standards rows marked proposed or candidate, with edition, section and source link in the `EaFrameworkMapping` notes. Tests AC-10. | `packages/db/src/seed-ea-archimate4.ts` | none |
 
 ### Held children (each needs its own approach review)
@@ -27,8 +27,8 @@
 |---|---|---|---|
 | C2b population sweep and measurement (findings 1, 5, 6, 7, 8 and the writer part of 4 of the 33d8ee2c review; installed WC-749A2CA8 acceptance) | BI-22B43623 | C2a approved; then a C2b approach review | This design lane (BI-EA599FA7) |
 | C3a route delivery and JSI duties | BI-DB396024 | BI-6DB95601 accepted with served JSI readers; C2b; then a C3a review | BI-6DB95601's writer; the coordinator |
-| C4 envelope settlement (expiry write-time predicate; adopt the shared proof-owner helper in `settleLocked`) | BI-0FAC6B70 | C3a approved, or the coordinator releases the expiry fix alone as a break-fix | The coordinator |
-| C5 isolated restaurant acceptance | BI-7DA8E2EF | A booking-to-Workroom occurrence binding with company-scoped booking readback on DEV; then C3a | The coordinator |
+| C4 envelope settlement (expiry write-time predicate; one proof-owner helper shared by the C2b reader and `settleLocked`) | BI-0FAC6B70 | C3a approved, or the coordinator releases the expiry fix alone as a break-fix | The coordinator |
+| C5 isolated restaurant acceptance | BI-7DA8E2EF | A booking-to-Workroom occurrence binding with company-scoped booking readback on DEV, being filed by the coordinator as its own item; then C3a | The coordinator, then that item's writer |
 | C3b guarded unattended reassign | BI-C3640535 | BI-A7601AED accepted; BI-6DB95601 served; C3a and C5 done | BI-A7601AED's writer; the coordinator |
 
 ## 2. Flows
@@ -36,22 +36,32 @@
 - **FLOW-1, classify (C2a).** Given an observation and `now`:
   1. Check the carrier's required reads; any failure gives `unknown`.
   2. Apply the population test.
-  3. Derive the hold, claim, expiry and obsolescence facts through the canonical pure predicates.
+  3. Derive the hold, claim, attempt, expiry and obsolescence facts by the canonical rules, reading scope-proof steps in order.
   4. Pick the first matching precedence row.
-  5. Compute event findings independently; mark them suppressed when custody is `unknown`.
+  5. Compute event findings independently; return them as `findings`, or as `suppressedFindings` when custody is `unknown`; put stale edges, held-not-worked and the scope-proof result in `diagnostics`.
 - Sweep, route, settle and takeover flows belong to the held children.
 
 ## 3. Requirement, contract and verification references
 
 - REQ-1: design OBJ-1 to OBJ-4 and AC-1 to AC-10.
-- CON-1: the classifier contract. Results {out-of-population, custody}; custody {reconcile, unknown, held, live, lease-past-grace, ownerless}; findings {reopen-fired, review-due, hold-owner-unavailable, obsolescence-inconclusive}, suppressed on unknown; `Observed<T>` inputs. Pure and total.
-- CON-2: the shared predicates. `isLiveBacklogClaim` is the exact complement of `buildAtomicClaimWhere`'s reclaim branches. `scopeReleaseProofOwnersFrom` is the non-I/O half of `currentProofOwners`. The sub-shape token state is the drive's own.
+- CON-1: the classifier contract. `OwnershipResult` {out-of-population, custody}; custody {reconcile, unknown, held, live, lease-past-grace, ownerless}; `findings` {reopen-fired, review-due, hold-owner-unavailable, obsolescence-inconclusive}, empty on unknown; `suppressedFindings`; `diagnostics` {staleHoldEdges, heldNotWorked, scopeProof}; `Observed<T>` inputs and injected `now`. Pure and total.
+- CON-2: the shared rules and import boundary. `isLiveBacklogClaim` is the exact complement of `buildAtomicClaimWhere`'s reclaim branches. A child pass counts only from a `stored` marking, entry before outcome. A reservation is live only with bound live-loop, fresh-heartbeat attempt evidence. Scope-proof steps follow `settleObsoleteScopeReleaseEnvelopes` and `settleLocked` in order. C2a imports only the named leaf modules.
 - FLOW-1: section 2.
-- VER-1: unit tests for C2a (AC-1 to AC-8), including the exhaustive liveness enumeration, the 12 h boundary instant, stale iterations, completion without a receipt, and each `settleLocked` inconclusive condition.
-- VER-2: the purity test (AC-9).
+- VER-1: unit tests for C2a (AC-1 to AC-8), including the exhaustive liveness enumeration, the 12 h boundary instant, derived and unreadable markings, unknown child viability, an abandoned entry with a succeeded child, stale iterations, completion without a receipt, stalled and upgrade-paused attempts, a rejected parse with no downstream facts, an existing command receipt, and each later inconclusive step.
+- VER-2: the purity test (AC-9): fresh module registry, ambient access stubbed to throw, every branch executed.
 - VER-3: seed tests for C1 (AC-10).
 
-## 4. Re-review finding map (Codex, 33d8ee2c)
+## 4. Re-review finding maps
+
+### Codex 043d9dc0 on 127c3190 (answered in revision 6)
+
+1. Stored marking, unknown child viability, entry before outcome: design "Hold edges bound to the active pass" and Workroom rows 0, 4 and 5. AC-2.
+2. Live attempt: design "Envelopes", attempt evidence and rows 3–4. AC-7.
+3. Import safety: design "Import safety"; liveness, work-shape definitions and scope-proof helper results become observed inputs. AC-9.
+4. Proof reads in dependency order, with the receipt observed: design "Envelopes", the step table, and `obsolete-at-snapshot`. AC-8.
+5. Typed outputs: design "Shape of the classifier", `OwnershipResult`. AC-2, AC-5, AC-8.
+
+### Codex 043d9dc0 on 33d8ee2c (answered in revision 5)
 
 1. Envelope identities in room journals and single-company resolution: C2b (held), carried verbatim in the design's held-children table.
 2. Active pass: design "Hold edges bound to the active pass" (`readStoredDriveMarking` with `null`, `subShapeTokenState`, marking entry as the consumption proof, stale edges). AC-2.
