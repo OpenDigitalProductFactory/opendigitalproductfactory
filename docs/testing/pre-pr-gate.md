@@ -92,6 +92,36 @@ PR-body attestation it was not given is reported by name rather than written for
 you. It gates before it pushes, which is what "PR creation means ready to merge"
 requires.
 
+A PR that closes a break-fix item and carries its own regression test records
+that in the squash, which this repository builds from commit messages (the PR
+body never reaches it). The completion gate reads the landed commit BODY: a
+branch commit's subject becomes a `* ` bullet in the squash, so only a body line
+stays an exact line. Pass `--prevents BI-...` and `pnpm land` writes the exact
+`Prevents BI-...` line into the body of the commit it makes, after the subject
+and a blank line. `--break-fix BI-...` states that the PR closes that item and
+refuses unless you also say `--prevents` (the guard is in this PR) or
+`--prevention-elsewhere` (a hardening item, merged PR or recorded exception
+carries it; this is your disposition, and the linked record is not checked
+here). A `Backlog:` citation alone is never turned into a prevention claim; it
+only prints a reminder. Already-committed work is verified, not rewritten: add
+the line to the body in a new commit.
+
+The declaration is checked twice. Before any gate is spent, `pnpm land` validates
+the flags and writes the line, reading no Git, so a stale local ref cannot refuse
+valid work. Then, at the publication boundary, after any gate wait (the wait can
+move the base ref and can replace HEAD), it refreshes the base, requires HEAD to
+still be the commit that was qualified, reads that commit's range against the
+refreshed base (NUL framed) and refuses unless each declared id is in the body of
+a commit in that range and the range adds or modifies a regular test file (a
+deleted test, a symlink or a submodule does not count). The SHA it verified is
+the SHA it pushes (`git push origin <sha>:refs/heads/<branch>`), not a branch name
+resolved again. A commit body containing NUL, U+001E or U+001F is refused when a
+declaration is present, because the server reads the landed body through those
+characters as separators. The flags are for landing on canonical `main`; they are
+refused with any other `--base`. That file check is a sanity check, not proof of
+a regression guard: an unrelated, skipped or empty test passes it. You and the
+reviewer tie a meaningful test to each defect.
+
 Read the list below when you need to know WHY a step exists, or when you are
 doing something the orchestrator does not cover. Running the steps by hand is
 how the prose drifts.

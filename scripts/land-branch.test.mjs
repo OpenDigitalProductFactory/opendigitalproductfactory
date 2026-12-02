@@ -10,10 +10,14 @@
 //      wrote "Seed-Fit-Decision: global-default" would be worse than the manual
 //      process it replaces.
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { buildGateContext } from "./lib/gate-context.mjs";
-import { run, STEPS, bodyRequiredTrailers, missingBodyAttestations, parseContext, syncAction, parseGateStatus, gateFailureSite, recordedPassAction, publish, localCiGateAction } from "./land-branch.mjs";
+import { run, STEPS, bodyRequiredTrailers, missingBodyAttestations, parseContext, syncAction, parseGateStatus, gateFailureSite, recordedPassAction, publish, localCiGateAction, landingPrevention, verifyCandidate, publishDeclared, declarationBaseRefusal, readOptionalMessage } from "./land-branch.mjs";
 import { parseArgs as gateLocalArgs } from "./gate-local.mjs";
 import { obligationLines } from "./pregate-preflight.mjs";
 
@@ -483,4 +487,272 @@ test("land skips the local-CI slot only when push-exempt says the diff is exempt
   // admission error, unreadable merge-base, non-main base: fail closed
   assert.equal(localCiGateAction({ exitStatus: 2 }), "wait-local-ci");
   assert.equal(localCiGateAction({ exitStatus: null }), "wait-local-ci");
+});
+
+// BI-D2DFD4B9: the squash is built from commit BODIES, so the declaration must be
+// in a body, be checked against the refreshed base and the exact candidate at the
+// publication boundary, and rest on a surviving regular added/modified test file.
+// These tests use real Git: a stub would only prove the stub.
+const preventionValues = (extra = {}) => ({ "break-fix": [], prevents: [], "prevention-elsewhere": [], ...extra });
+const DECLARED = preventionValues({ prevents: ["BI-8FA70D85"] });
+
+function scratchRepo() {
+  const root = mkdtempSync(join(tmpdir(), "dpf-prevention-"));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", env });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const origin = join(root, "origin");
+  const work = join(root, "work");
+  mkdirSync(origin);
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+  git(root, "clone", "-q", origin, work);
+  git(work, "switch", "-q", "-c", "topic");
+  const runner = (command, args) => {
+    const r = spawnSync(command, args, { cwd: work, encoding: "utf8", env });
+    return { ok: r.status === 0, status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  };
+  const write = (cwd, path, text = "x\n") => {
+    mkdirSync(join(cwd, path, ".."), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  };
+  const commit = (cwd, message) => {
+    git(cwd, "add", "-A");
+    const file = join(root, `msg-${Math.random().toString(16).slice(2)}.txt`);
+    writeFileSync(file, message);
+    git(cwd, "commit", "-q", "-F", file);
+  };
+  const head = () => git(work, "rev-parse", "HEAD").trim();
+  const advanceOriginTo = (sha) => {
+    git(origin, "fetch", "-q", work, `${sha}:refs/heads/incoming`);
+    git(origin, "merge", "-q", "--ff-only", "incoming");
+  };
+  const fetchOrigin = () => git(work, "fetch", "-q", "origin");
+  return { root, origin, work, git, runner, write, commit, head, advanceOriginTo, fetchOrigin,
+    cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+const verify = (r, values = DECLARED) => verifyCandidate({ values, baseRef: "origin/main", headRef: "HEAD", runner: r.runner });
+const declaredCommit = (r, extra = "") => {
+  r.write(r.work, "scripts/x.mjs");
+  r.write(r.work, "scripts/x.test.mjs");
+  r.commit(r.work, `fix: guard\n\nPrevents BI-8FA70D85\n${extra}`);
+};
+
+test("land writes a declared Prevents line into the commit body and the committed body verifies", () => {
+  const r = scratchRepo();
+  try {
+    const plan = landingPrevention({ values: DECLARED, message: "fix: isolate\n\nBacklog: BI-8FA70D85\n" });
+    assert.equal(plan.ok, true);
+    assert.match(plan.message, /\n\nBacklog: BI-8FA70D85\nPrevents BI-8FA70D85\n$/);
+    r.write(r.work, "scripts/x.mjs");
+    r.write(r.work, "scripts/x.test.mjs");
+    r.commit(r.work, plan.message);
+    assert.equal(verify(r).ok, true);
+  } finally { r.cleanup(); }
+});
+
+test("the early preflight reads no Git at all: stale local refs cannot refuse valid work (Codex P2)", () => {
+  const plan = landingPrevention({ values: DECLARED, message: "fix: restores a test\n", runner: () => { throw new Error("no Git read allowed"); } });
+  assert.equal(plan.ok, true);
+  assert.match(plan.message, /^Prevents BI-8FA70D85$/m);
+  const none = landingPrevention({ values: preventionValues(), message: "feat: x\r\n\r\nBacklog: BI-FEAT0001  \r\n" });
+  assert.equal(none.message, "feat: x\r\n\r\nBacklog: BI-FEAT0001  \r\n", "ordinary bytes unchanged");
+  assert.deepEqual(none.undeclaredCitations, ["BI-FEAT0001"]);
+});
+
+test("a subject-only declaration is not verified, because the landed body is empty (Codex P1)", () => {
+  const r = scratchRepo();
+  try {
+    r.write(r.work, "scripts/x.mjs");
+    r.write(r.work, "scripts/x.test.mjs");
+    r.commit(r.work, "Prevents BI-8FA70D85\n");
+    assert.equal(r.git(r.work, "log", "-1", "--format=%b").trim(), "");
+    assert.equal(verify(r).ok, false);
+  } finally { r.cleanup(); }
+});
+
+test("a deleted test, or a symlink named like one, is not a guard (Codex P2, hygiene)", () => {
+  const r = scratchRepo();
+  try {
+    r.write(r.origin, "scripts/x.mjs");
+    r.write(r.origin, "scripts/x.test.mjs");
+    r.git(r.origin, "add", "-A");
+    r.git(r.origin, "commit", "-q", "-m", "tracked test");
+    r.git(r.work, "pull", "-q", "origin", "main");
+    rmSync(join(r.work, "scripts/x.test.mjs"));
+    r.write(r.work, "scripts/x.mjs", "changed\n");
+    r.commit(r.work, "fix: thing\n\nPrevents BI-8FA70D85\n");
+    assert.equal(verify(r).ok, false, "the committed candidate has no surviving test");
+  } finally { r.cleanup(); }
+  const link = scratchRepo();
+  try {
+    link.write(link.work, "scripts/x.mjs");
+    symlinkSync("does-not-exist", join(link.work, "scripts/dangling.test.mjs"));
+    link.commit(link.work, "fix: thing\n\nPrevents BI-8FA70D85\n");
+    assert.equal(verify(link).ok, false, "a dangling symlink is not a regular test file");
+  } finally { link.cleanup(); }
+});
+
+test("transport-unsafe separators in a landed body refuse the declaration, on real Git output (P2-3)", () => {
+  for (const unsafe of ["\x1e", "\x1f"]) {
+    const r = scratchRepo();
+    try {
+      r.write(r.work, "scripts/x.mjs");
+      r.write(r.work, "scripts/x.test.mjs");
+      r.commit(r.work, `fix: guard\n\nnoise${unsafe}\nPrevents BI-8FA70D85\n`);
+      assert.equal(verify(r).ok, false, JSON.stringify(unsafe));
+      assert.equal(verify(r, preventionValues()).ok, true, "nothing declared, nothing examined");
+    } finally { r.cleanup(); }
+  }
+});
+
+test("a path with spaces or a newline is read whole, not split (NUL framing)", () => {
+  const r = scratchRepo();
+  try {
+    r.write(r.work, "scripts/odd name\nwith newline.test.mjs");
+    r.commit(r.work, "fix: x\n\nPrevents BI-8FA70D85\n");
+    assert.equal(verify(r).ok, true);
+  } finally { r.cleanup(); }
+});
+
+test("the declaration is checked against the refreshed base: a moved base empties the range (Codex P1)", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    r.write(r.work, "docs/unrelated.md");
+    r.commit(r.work, "docs: unrelated\n");
+    assert.equal(verify(r).ok, true, "stale origin/main: still looks fine");
+    r.advanceOriginTo(r.git(r.work, "rev-parse", "HEAD~1").trim());
+    r.fetchOrigin();
+    const refreshed = verify(r);
+    assert.equal(refreshed.ok, false);
+    assert.match(refreshed.message, /refreshed base/);
+  } finally { r.cleanup(); }
+});
+
+// ── the publication boundary: what main() calls after any gate wait ─────────
+// The wait can move the base ref (the local-CI runner refreshes it) and can
+// replace HEAD; the claim must be re-checked against the exact SHAs published.
+function boundary(r, overrides = {}) {
+  const published = [];
+  const refreshes = [];
+  const args = {
+    values: DECLARED, base: "main", branch: "topic", title: "t", body: "", dry: false, log: () => {},
+    expectedHead: r.head(), runner: r.runner,
+    refreshBase: () => { refreshes.push("refresh"); r.fetchOrigin(); },
+    publisher: (input) => { published.push(input); return null; },
+    ...overrides,
+  };
+  return { args, published, refreshes, run: () => publishDeclared(args) };
+}
+
+test("boundary: an unchanged qualified candidate publishes exactly the verified SHA", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    const b = boundary(r);
+    assert.equal(b.run(), null);
+    assert.equal(b.published.length, 1);
+    assert.equal(b.published[0].pinnedHeadSha, r.head());
+    assert.deepEqual(b.refreshes, ["refresh"], "the base is refreshed at the boundary, after any wait");
+  } finally { r.cleanup(); }
+});
+
+test("boundary: the base moving during the wait refuses before any push (Codex P1-1)", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    r.write(r.work, "docs/unrelated.md");
+    r.commit(r.work, "docs: unrelated\n");
+    const b = boundary(r, { refreshBase: () => {
+      r.advanceOriginTo(r.git(r.work, "rev-parse", "HEAD~1").trim());
+      r.fetchOrigin();
+    } });
+    const refusal = b.run();
+    assert.equal(refusal?.step, "prevention");
+    assert.equal(b.published.length, 0, "nothing was pushed");
+  } finally { r.cleanup(); }
+});
+
+test("boundary: a HEAD replaced during the wait, with the identical tree and no declaration, is refused (Codex P1-1)", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    const qualified = r.head();
+    const tree = r.git(r.work, "rev-parse", "HEAD^{tree}").trim();
+    const replacement = r.git(r.work, "commit-tree", tree, "-p", r.git(r.work, "rev-parse", "HEAD^").trim(), "-m", "fix: guard\n").trim();
+    r.git(r.work, "reset", "-q", "--hard", replacement);
+    assert.notEqual(r.head(), qualified);
+    assert.equal(r.git(r.work, "rev-parse", "HEAD^{tree}").trim(), tree);
+    const b = boundary(r, { expectedHead: qualified });
+    const refusal = b.run();
+    assert.equal(refusal?.step, "prevention");
+    assert.match(refusal.message, /qualified|changed/i);
+    assert.equal(b.published.length, 0);
+  } finally { r.cleanup(); }
+});
+
+test("boundary: a failed base refresh refuses a declaration, and an ordinary landing is untouched", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    const failing = boundary(r, { refreshBase: () => { throw new Error("offline"); } });
+    assert.equal(failing.run()?.step, "prevention");
+    assert.equal(failing.published.length, 0);
+
+    const ordinary = boundary(r, { values: preventionValues(), expectedHead: "unused" });
+    assert.equal(ordinary.run(), null);
+    assert.equal(ordinary.refreshes.length, 0, "no declaration: no extra fetch, no Git read");
+    assert.equal(ordinary.published[0].pinnedHeadSha, undefined, "ordinary publish is not pinned");
+  } finally { r.cleanup(); }
+});
+
+test("a pinned publish pushes that SHA, and refuses when HEAD is no longer it", () => {
+  const sha = "a".repeat(40);
+  const calls = [];
+  const runner = (command, args) => {
+    calls.push([command, ...args].join(" "));
+    if (command === "git" && args[0] === "rev-parse") return { ok: true, status: 0, out: `${sha}\n` };
+    if (command === "git" && args[0] === "remote") return { ok: true, status: 0, out: "https://github.com/example/repo.git\n" };
+    if (command === "gh" && args[0] === "pr" && args[1] === "list") return { ok: true, status: 0, out: "[]" };
+    if (command === "git" && args[0] === "push") return { ok: true, status: 0, out: "" };
+    return { ok: false, status: 1, out: "" };
+  };
+  publish({ branch: "b", base: "main", title: "t", body: "", dry: false, log: () => {}, runner, pinnedHeadSha: sha });
+  assert.ok(calls.includes(`git push origin ${sha}:refs/heads/b`), calls.join("\n"));
+  assert.ok(!calls.includes("git push -u origin b"), "the moving branch name is not re-resolved");
+
+  calls.length = 0;
+  const refusal = publish({ branch: "b", base: "main", title: "t", body: "", dry: false, log: () => {}, runner, pinnedHeadSha: "b".repeat(40) });
+  assert.equal(refusal?.step, "push");
+  assert.ok(!calls.some((c) => c.startsWith("git push")), "no push of a different commit");
+});
+
+test("prevention flags are limited to canonical main; ordinary --base is unchanged (P2-2)", () => {
+  assert.equal(declarationBaseRefusal(DECLARED, "main"), null);
+  assert.equal(declarationBaseRefusal(preventionValues(), "stable"), null);
+  const refusal = declarationBaseRefusal(DECLARED, "stable");
+  assert.equal(refusal?.step, "prevention");
+  assert.match(refusal.message, /main/);
+});
+
+test("the optional reminder read is best-effort and never throws", () => {
+  const r = scratchRepo();
+  try {
+    assert.equal(readOptionalMessage(r.root), null, "a directory is not a message");
+    assert.equal(readOptionalMessage(join(r.root, "missing.txt")), null);
+    const file = join(r.root, "m.txt");
+    writeFileSync(file, "a\r\n\r\nb  \r\n");
+    assert.equal(readOptionalMessage(file), "a\r\n\r\nb  \r\n", "bytes preserved");
+  } finally { r.cleanup(); }
+});
+
+test("land refuses a break-fix with no prevention disposition before any gate work", () => {
+  const plan = landingPrevention({ values: preventionValues({ "break-fix": ["BI-8FA70D85"] }), message: "fix: isolate\n" });
+  assert.equal(plan.ok, false);
+  assert.equal(plan.step, "prevention");
 });
