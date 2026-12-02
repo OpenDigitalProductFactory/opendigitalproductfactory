@@ -278,6 +278,19 @@ unbound to any graph stage. Scheduled-task reads exclude it, and stale manual
 notes require reconciliation. See
 [bounded assignment and continuation briefs](workroom-cycle-continuity.md#bounded-assignment-and-continuation-briefs).
 
+The same read returns `outcomeBinding` for a client thread bound to the room
+(BI-650E3B9A): the bound item's organization, the room's current occurrence
+(room, run and cycle) and the room's outcome (the bound backlog item and a
+revision digest of its outcome text and source), with an `outcomeBindingVersion`
+digest. Every value comes from the room's own records inside the admitted
+read. A thread stores the tuple and the digest at bind time and later presents
+only `outcomeBindingVersion`. A changed organization, occurrence, run, cycle or
+outcome revision returns `outcome_binding_mismatch`, and the thread compares a
+fresh read with its stored tuple instead of re-attributing. A request that names
+`organizationId`, `outcomeId`, `outcomeRevision`, `occurrenceId`, `cycleKey`,
+`runKey` or `outcomeBinding` is refused with `outcome_binding_not_assertable`
+before anything is read.
+
 `list_workrooms` accepts `headBranch` and `pullRequestNumber` so an assistant
 asked to take over a PR can find its room (BI-679D2BF6). For an OAuth
 assistant, a lookup also matches the person's rooms that another assistant
