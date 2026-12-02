@@ -1,18 +1,21 @@
 // BI-8E1486FA — the overseer duty's cycle, writers and drive wiring.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
+import { releaseWorkCapsuleScope } from "@/lib/work-capsules/scope-release-store";
 
 const store = vi.hoisted(() => ({
-  releaseWorkCapsuleScope: vi.fn(async () => ({})),
-  updateWorkCapsuleStatus: vi.fn(async () => ({})),
+  releaseWorkCapsuleScope: vi.fn<(args: Parameters<typeof releaseWorkCapsuleScope>[0]) => Promise<unknown>>(async () => ({})),
+  updateWorkCapsuleStatus: vi.fn(async (_args: { capsuleId: string; status: string }) => ({})),
 }));
 vi.mock("@/lib/work-capsules/work-capsule-store", () => store);
 vi.mock("@/lib/work-capsules/activity-events", () => ({ publishRecordedWorkCapsuleActivity: vi.fn() }));
+vi.mock("@/lib/portal-context/invalidation", () => ({ revalidatePortalContext: vi.fn() }));
 
 import { buildWorkShapeClaim } from "@/lib/work-management/workroom-shape-claim";
 import { EMPTY_OVERSEER_STATE, WORKROOM_OVERSEER_ACTIVITY_KIND, type OverseerRoom } from "@/lib/work-management/workroom-overseer-duty";
 import { runWorkroomDriveJob, type WorkroomDriveEffects, type WorkroomDriveRoom } from "./workroom-drive";
-import { createOverseerEffects, overseerAssigneeOf, runDriveOverseer, runOverseerDuty, toOverseerRoom, type OverseerEffects } from "./workroom-overseer-run";
+import { createOverseerEffects, loadOverseerRooms, overseerAssigneeOf, runDriveOverseer, runOverseerDuty, toOverseerRoom, type OverseerEffects } from "./workroom-overseer-run";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAYS_AGO = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
@@ -235,5 +238,164 @@ describe("the drive cycle runs the duty first", () => {
     // Absent, not null: a tick the duty did not run reads byte-identical to one before it existed (AC-3C-SEQ-IDENTICAL).
     expect("overseer" in result).toBe(false);
     await expect(runDriveOverseer([{ id: "a" }], NOW, async () => { throw new Error("db down"); })).resolves.toBeNull();
+  });
+
+  describe("Build Studio custody", () => {
+    type Delivery = ReturnType<typeof createBuildPrDeliveryState>;
+    function custodyEstate(options: { observed?: "open" | "stale"; itemStatus?: string; itemReopens?: boolean;
+      shaped?: boolean; delivery?: Partial<Delivery>; changedOnLock?: Partial<Delivery>; reboundOnLock?: string;
+      custodyLost?: boolean; selectorFails?: boolean } = {}) {
+      const claim = { kind: "path", value: "apps/web/example.ts", intent: "edit", recordedAt: NOW.toISOString(),
+        recordedByPrincipalId: "principal-example", releaseEpoch: "00000000-0000-4000-8000-000000000001" };
+      const room = {
+        id: "build-room", capsuleId: "WC-BUILD", title: "Build delivery", status: "working", source: "external-adoption",
+        executorKind: options.custodyLost ? "codex-desktop" : "build-studio", idempotencyKey: null,
+        scopeClaims: [claim, ...(options.shaped ? [buildWorkShapeClaim({ key: "delivery-medium", version: "1.0.0" })] : [])],
+        backlogItemId: "BI-BUILD",
+        leaseExpiresAt: DAYS_AGO(6), lastSyncedAt: null, updatedAt: NOW, repositoryFullName: "example/repo",
+        headBranch: "fix/example", baseSha: "a".repeat(40), headSha: "b".repeat(40), pullRequestNumber: 8,
+        pullRequestUrl: "https://github.com/example/repo/pull/8", worktreePath: null, featureBuildId: null,
+        workspaceState: {
+          prDelivery: {
+            ...createBuildPrDeliveryState({ repository: "example/repo", prNumber: 8, prUrl: "https://github.com/example/repo/pull/8" }),
+            status: options.observed === "open" ? "checking" : "awaiting-release",
+            lastReadiness: options.observed === "open" ? "checking" : "merged",
+            lastObservedHeadSha: (options.observed === "stale" ? "c" : "b").repeat(40),
+            ...options.delivery,
+          } satisfies Delivery,
+        },
+      };
+      const item = { id: "item-row", itemId: "BI-BUILD", status: options.itemStatus ?? "done", effortSize: "medium" };
+      const trail: Array<Record<string, unknown>> = [];
+      const raw = vi.fn(async (query: TemplateStringsArray) => {
+        const sql = query.join("?");
+        if (sql.includes("FOR SHARE")) return [{ ...item }];
+        if (sql.includes("FOR UPDATE")) {
+          if (options.changedOnLock) Object.assign(room.workspaceState.prDelivery, options.changedOnLock);
+          if (options.reboundOnLock) room.backlogItemId = options.reboundOnLock;
+          return [{ id: room.id }];
+        }
+        // Let a candidate slip through the selection to exercise the room
+        // projection and guarded writer as well as the happy path.
+        if (options.selectorFails) throw new Error("custody query unavailable");
+        return room.status === "working" ? [{ id: room.id }] : [];
+      });
+      const tx = {
+        $queryRaw: raw,
+        workroom: {
+          findMany: vi.fn(async ({ where }: { where: { id: { in?: string[] } } }) => where.id.in?.includes(room.id) ? [{ ...room }] : []),
+          findUnique: vi.fn(async () => ({ ...room })),
+          update: vi.fn(async ({ data }: { data: Partial<typeof room> }) => Object.assign(room, data)),
+        },
+        backlogItem: { findMany: vi.fn(async () => [{ ...item }]) },
+        workroomActivity: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          trail.push(data);
+          return { id: "example-activity" };
+        }) },
+      };
+      const db = { ...tx, $transaction: async (write: (client: typeof tx) => Promise<unknown>) => {
+        if (options.itemReopens) item.status = "open";
+        return write(tx);
+      } };
+      store.releaseWorkCapsuleScope.mockReset().mockImplementation(releaseWorkCapsuleScope);
+      store.updateWorkCapsuleStatus.mockReset().mockImplementation(async ({ status }) => {
+        room.status = status;
+        return {};
+      });
+      const fx = effects();
+      const tick = (scan: readonly string[] = [], now = NOW) => runWorkroomDriveJob(now, {
+        listRooms: async () => [], effects: fx,
+        overseer: () => runOverseerDuty({ now, dryRun: false, loadRooms: () => loadOverseerRooms(db as never, scan, now),
+          effects: createOverseerEffects(async () => db as never), log: () => {} }),
+      });
+      return { room, claim, trail, raw, fx, tick };
+    }
+
+    it("discovers and closes exact merged/done custody outside the generic drive, releasing its original claim once", async () => {
+      const world = custodyEstate();
+      const first = await world.tick();
+      expect(first.overseer?.closedRoomIds).toEqual([world.room.id]);
+      expect(world.room.status).toBe("archived");
+      expect(world.room.scopeClaims).toEqual([]);
+      expect(world.trail).toEqual([
+        expect.objectContaining({ kind: "scope-released", payload: { released: [expect.objectContaining(world.claim)] } }),
+        expect.objectContaining({ kind: WORKROOM_OVERSEER_ACTIVITY_KIND, payload: expect.objectContaining({ rule: "R1", action: "close" }) }),
+      ]);
+      expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
+      expect(world.fx.acquireLease).not.toHaveBeenCalled();
+      expect(first.plans).toEqual([]);
+
+      const repeat = await world.tick([], new Date(NOW.getTime() + 15 * 60_000));
+      expect(repeat.overseer?.closedRoomIds).toEqual([]);
+      expect(store.releaseWorkCapsuleScope).toHaveBeenCalledTimes(1);
+      expect(store.updateWorkCapsuleStatus).toHaveBeenCalledTimes(1);
+      expect(world.trail).toHaveLength(2);
+    });
+
+    it.each([
+      { observed: "open" as const },
+      { observed: "stale" as const },
+      { itemStatus: "open" },
+      { delivery: { repository: "different/repo" } },
+      { delivery: { prNumber: 9 } },
+      { delivery: { prUrl: "https://github.com/example/repo/pull/9" } },
+    ])("keeps custody unchanged without exact merged + terminal proof (%j)", async (options) => {
+      const world = custodyEstate({ ...options, shaped: true });
+      // A previously selected room may have just changed custodians. That
+      // cannot turn an ordinary R1, R2 or R3 rule into a Build Studio writer.
+      const result = await world.tick([world.room.id]);
+      expect(result.overseer?.fired.R1).toBe(0);
+      expect(result.overseer?.closedRoomIds).toEqual([]);
+      expect(world.room.status).toBe("working");
+      expect(world.room.scopeClaims).toEqual([world.claim, expect.objectContaining({ workShape: "delivery-medium@1.0.0" })]);
+      expect(world.trail).toEqual([]);
+      expect(world.fx.upsertAgentTask).not.toHaveBeenCalled();
+    });
+
+    it("does not close custody when the item reopens between the scan and the writers", async () => {
+      const world = custodyEstate({ itemReopens: true });
+      const result = await world.tick();
+      expect(result.overseer?.refused).toBe(1);
+      expect(world.room.scopeClaims).toEqual([world.claim]);
+      expect(world.trail).toEqual([]);
+    });
+
+    it("locks the item before taking any room lock", async () => {
+      const world = custodyEstate();
+      await world.tick();
+      const locks = world.raw.mock.calls.map(([parts]) => parts.join("?")).filter(sql => /FOR (UPDATE|SHARE)/.test(sql));
+      expect(locks[0]).toMatch(/FROM "BacklogItem"[\s\S]*FOR SHARE/);
+      expect(locks[1]).toMatch(/FROM "WorkCapsule"[\s\S]*FOR UPDATE/);
+    });
+
+    it("rechecks the merge after locking the room, even if updatedAt did not move", async () => {
+      const world = custodyEstate({ changedOnLock: { lastReadiness: "checking" } });
+      const result = await world.tick();
+      expect(result.overseer).toMatchObject({ refused: 1, closedRoomIds: [], fired: { R1: 1 } });
+      expect(world.room.updatedAt).toEqual(NOW);
+      expect(world.room.scopeClaims).toEqual([world.claim]);
+      expect(world.trail).toEqual([]);
+    });
+
+    it("keeps the room open if it no longer points to the locked item", async () => {
+      const world = custodyEstate({ reboundOnLock: "BI-OTHER" });
+      const result = await world.tick();
+      expect(result.overseer?.refused).toBe(1);
+      expect(world.room.scopeClaims).toEqual([world.claim]);
+      expect(world.trail).toEqual([]);
+    });
+
+    it("never admits a room to the ordinary duty just because the custody selector read it", async () => {
+      const world = custodyEstate({ custodyLost: true, shaped: true });
+      const result = await world.tick();
+      expect(result.overseer).toMatchObject({ considered: 0, closedRoomIds: [] });
+      expect(world.trail).toEqual([]);
+    });
+
+    it("still runs the ordinary duty when the separate custody query fails", async () => {
+      const world = custodyEstate({ custodyLost: true, shaped: true, selectorFails: true });
+      const result = await world.tick([world.room.id]);
+      expect(result.overseer).toMatchObject({ considered: 1, closedRoomIds: [world.room.id], fired: { R1: 1 } });
+    });
   });
 });

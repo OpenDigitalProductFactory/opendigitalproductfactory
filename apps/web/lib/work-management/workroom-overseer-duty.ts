@@ -36,7 +36,7 @@ export const OVERSEER_HOLD_TICK_BUDGET = 48;
 export const OVERSEER_LEASE_GRACE_MS = WORK_CAPSULE_PAUSE_GRACE_MS;
 
 const STANDING_ROOM_PREFIX = "standing-room:";
-const TERMINAL_ITEM_STATUSES: ReadonlySet<string> = new Set(["done", "retired"]);
+export const OVERSEER_TERMINAL_ITEM_STATUSES: readonly string[] = ["done", "retired"];
 const TERMINAL_ROOM_STATUSES: ReadonlySet<string> = new Set(["complete", "abandoned", "archived"]);
 /** A hold only counts while the drive is waiting on someone; a dispatch or a stood-down room is not held. */
 const HELD_ACTIONS: ReadonlySet<string> = new Set(["attention", "pause", "escalate"]);
@@ -73,6 +73,11 @@ export type OverseerState = {
 
 export const EMPTY_OVERSEER_STATE: OverseerState = { version: 1, attention: null, needsResume: null, holdConclusion: null };
 
+export type BuildStudioCloseout = {
+  itemRowId: string | null;
+  merge: { repository: string; prNumber: number; headSha: string } | null;
+};
+
 export type OverseerRoom = {
   /** Original close precondition; legacy plans without it cannot mutate scope. */
   scopeSnapshot?: { scopeClaims: unknown; updatedAt: Date };
@@ -100,6 +105,8 @@ export type OverseerRoom = {
   overseer: OverseerState;
   /** False for a sibling loaded only to count rooms per item (R5); it is never acted on. */
   inScan: boolean;
+  /** Build Studio owns stage execution. Only a positively verified R1 closeout is in scope here. */
+  buildStudioCloseout?: BuildStudioCloseout;
 };
 
 export type OverseerAction =
@@ -158,14 +165,25 @@ function prLabel(room: OverseerRoom): string {
   return room.pullRequestNumber ? `PR #${room.pullRequestNumber}` : "its branch";
 }
 
-function closeRule(room: OverseerRoom, now: Date, liveRoomsByItem: ReadonlyMap<string, number>): OverseerAction | null {
-  const facts = { itemKey: room.itemKey, itemStatus: room.itemStatus, merged: room.merged, openPullRequest: room.openPullRequest,
+function closeFacts(room: OverseerRoom) {
+  return { itemKey: room.itemKey, itemStatus: room.itemStatus, merged: room.merged, openPullRequest: room.openPullRequest,
     pullRequestNumber: room.pullRequestNumber, leaseExpiresAt: room.leaseExpiresAt?.toISOString() ?? null };
-  if (room.itemStatus && TERMINAL_ITEM_STATUSES.has(room.itemStatus) && (room.merged === true || !room.openPullRequest)) {
-    const because = room.merged === true ? `${prLabel(room)} merged` : "no pull request is open";
-    return { kind: "close", rule: "R1", room, facts,
-      summary: `Overseer R1: ${room.itemKey ?? "the item"} is ${room.itemStatus} and ${because}; the room is closed and its scope released.` };
-  }
+}
+
+function terminalItemClose(room: OverseerRoom): OverseerAction | null {
+  if (!room.itemStatus || !OVERSEER_TERMINAL_ITEM_STATUSES.includes(room.itemStatus)) return null;
+  const custody = room.buildStudioCloseout;
+  if (custody ? !custody.merge || !custody.itemRowId : room.merged !== true && room.openPullRequest) return null;
+  const because = room.merged === true ? `${prLabel(room)} merged` : "no pull request is open";
+  return { kind: "close", rule: "R1", room,
+    facts: { ...closeFacts(room), ...(custody ? { buildStudioMerge: custody.merge } : {}) },
+    summary: `Overseer R1: ${room.itemKey ?? "the item"} is ${room.itemStatus} and ${because}; the room is closed and its scope released.` };
+}
+
+function closeRule(room: OverseerRoom, now: Date, liveRoomsByItem: ReadonlyMap<string, number>): OverseerAction | null {
+  const terminalClose = terminalItemClose(room);
+  if (terminalClose) return terminalClose;
+  const facts = closeFacts(room);
   if (room.merged === true && leasePastGrace(room, now)) {
     return { kind: "close", rule: "R2", room, facts,
       summary: `Overseer R2: the lease expired ${daysSince(room.leaseExpiresAt!, now)} day(s) ago and ${prLabel(room)} merged; the room is closed and its scope released.` };
@@ -258,12 +276,15 @@ export function planOverseerDuty(rooms: readonly OverseerRoom[], now: Date): Ove
   const perItem = liveRoomsPerItem(rooms);
   const actions: OverseerAction[] = [];
   for (const room of rooms) {
-    if (!room.inScan || !overseenRoom(room)) continue;
-    const action = closeRule(room, now, perItem) ?? routeRule(room, now) ?? clearRule(room, now);
+    if (!room.inScan || TERMINAL_ROOM_STATUSES.has(room.status) || isStandingRoom(room)) continue;
+    // Custody can be handed over without a delivery shape. It does not
+    // transfer lease, hold, or duplicate-room decisions to the generic drive.
+    const action = room.buildStudioCloseout ? terminalItemClose(room)
+      : isDeliveryShapeKey(room.shapeKey) ? closeRule(room, now, perItem) ?? routeRule(room, now) ?? clearRule(room, now) : null;
     if (!action) continue;
     actions.push(action);
     // A closed room no longer counts as a live duplicate for the rooms after it.
-    if (action.kind === "close" && room.itemKey) perItem.set(room.itemKey, (perItem.get(room.itemKey) ?? 1) - 1);
+    if (action.kind === "close" && room.itemKey && overseenRoom(room)) perItem.set(room.itemKey, (perItem.get(room.itemKey) ?? 1) - 1);
   }
   return actions;
 }
