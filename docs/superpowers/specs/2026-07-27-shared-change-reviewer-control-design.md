@@ -960,3 +960,27 @@ to extend existing owners.
   later reading healthy while a prior ambiguous attempt stays UNKNOWN.
   Exercise each UNKNOWN reason across restart and race two differing
   authenticated terminal observations, expecting one winner and one mismatch.
+
+### BI-346EF529 medium-fix coverage
+
+The atomic deliverable is synchronous provider settlement. Its flow is
+`#ordered-implementation` and its contract is
+`#settlement-storage-ownership-and-acceptance-detail`.
+
+Medium acceptance criteria as recorded on the implementation item:
+
+- AC-1 / OBJ-1: A durable immutable node/attempt binding exists before dispatch; failed binding prevents the effect. Fallbacks retain all attempts.
+- AC-2 / OBJ-2: Response completion, acknowledged cancellation, client-only abort and unavailable provider observation remain distinct across restart.
+- AC-3 / OBJ-3: Mismatched digest, node, account, generation, source, incomplete attempt set or stale proof refuses recovery; concurrency admits at most the existing single successor.
+- AC-4 / OBJ-4: Historical missing proof remains UNKNOWN and can receive only an authorized non-accepting terminal disposition; it never earns a review pass.
+- AC-5 / OBJ-1,OBJ-2,OBJ-3,OBJ-4: First-failing regression tests, targeted tests, both typechecks, canonical exact-tree integration, independent review and served acceptance demonstrate the contract. Unrun checks stay unrun.
+
+Verification references:
+- `apps/web/lib/routing/fallback-account-isolation.test.ts` (AC-1, AC-2)
+- `apps/web/lib/change-review/semantic-review-attempt-store.test.ts` (AC-1, AC-2, AC-3)
+- `apps/web/lib/change-review/semantic-review-recovery-readback.test.ts` (AC-3, AC-4)
+- `apps/web/lib/change-review/semantic-review-background.test.ts` (AC-1, AC-3, AC-5)
+
+AC-5 also requires both typechecks, the exact-tree pregate, independent
+review and served acceptance. These references describe planned evidence,
+not a claim that the gates have run.
