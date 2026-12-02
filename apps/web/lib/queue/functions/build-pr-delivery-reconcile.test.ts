@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  reviewLive: vi.fn(), reviewTurn: vi.fn(), reviewExists: vi.fn(), reviewFlight: vi.fn(),
+  reviewEffect: vi.fn(), reviewLive: vi.fn(), reviewTurn: vi.fn(), reviewExists: vi.fn(), reviewFlight: vi.fn(),
   findMany: vi.fn(), roomFindUnique: vi.fn(),
   jobUpsert: vi.fn(), jobUpdateMany: vi.fn(),
   updateMany: vi.fn(),
@@ -24,6 +24,7 @@ vi.mock("@dpf/db", () => {
   const delegates = {
     workroom: { findMany: mocks.findMany, findUnique: mocks.roomFindUnique, updateMany: mocks.updateMany },
     workroomActivity: { create: mocks.activityCreate, findFirst: mocks.activityFindFirst },
+    workroomEffect: { findFirst: mocks.reviewEffect },
     externalEvidenceRecord: { findFirst: mocks.reviewExists }, taskRun: { findFirst: mocks.reviewFlight },
     scheduledJob: { upsert: mocks.jobUpsert, updateMany: mocks.jobUpdateMany },
     featureBuild: { findUnique: mocks.buildLookup },

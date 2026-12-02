@@ -42,7 +42,7 @@ export function roomHasAuthorSession(room: Pick<AuthorRoom, "workspaceState" | "
 }
 
 /** Returns the head requiring room attention, or null when no author handoff is owed. */
-export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClient, "workroomActivity">,
+export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClient, "workroomActivity" | "workroomEffect">,
   room: AuthorRoom & { executorKind: string | null }, pr: GithubPrObservation): Promise<string | null> {
   const headSha = pr.headSha;
   if (pr.state !== "OPEN" || pr.merged || pr.number !== room.pullRequestNumber || pr.url !== room.pullRequestUrl
@@ -56,7 +56,15 @@ export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClien
   const commandId = `author-review:${headSha}`;
   const receipt = await db.workroomActivity.findFirst({ where: { workCapsuleId: room.id,
     commandScopeKey: `workroom-runtime:${room.capsuleId}`, commandKey: commandId, kind: "command-accepted" }, select: { id: true } });
-  if (receipt) return null;
+  if (receipt) {
+    // A queued turn may start from a later command that drains the queue.
+    // Its payload still identifies the original author request.
+    const effect = await db.workroomEffect.findFirst({
+      where: { workCapsuleId: room.id, kind: "start_turn", payload: { path: ["commandId"], equals: commandId } },
+      orderBy: { sequence: "desc" }, select: { status: true },
+    });
+    return effect && ["failed", "retired", "cancelled"].includes(effect.status) ? headSha : null;
+  }
   const result = await runtime.turn({ capsuleId: room.capsuleId, commandId,
     prAuthorReview: { headSha, baseSha, prNumber: pr.number, prUrl: pr.url, updatedAt: room.updatedAt.toISOString() },
     prompt: `PR #${pr.number} needs your failure analysis. Confirm the Workroom and PR still have head ${headSha}. If no code-change review exists or is in flight, submit review_semantic_change with your failure analysis, verification evidence and artifactSource ${JSON.stringify({ baseSha, headSha })}. Do not change source or open another session.` });

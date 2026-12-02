@@ -114,6 +114,10 @@ describe("commitRuntimeCommand", () => {
     const turn = { capsuleId: "WC-1", commandId: `author-review:${repair.headSha}`, actor,
       command: request, expectedRuntimeGeneration: "gen-1", prAuthorReview: binding };
     await expect(commit({ ...turn, expectedRuntimeGeneration: "superseded" })).rejects.toThrow("binding changed");
+    await expect(commit({ ...turn, prAuthorReview: { ...binding, headSha: "superseded" },
+      commandId: "author-review:superseded" })).rejects.toThrow("binding changed");
+    expect(state().effects).toEqual([]);
+    expect(state().activities).toEqual([]);
     const result = await commit(turn);
     expect(await commit(turn)).toEqual(result);
     expect(state().effects).toHaveLength(reviewExists ? 0 : 1);
