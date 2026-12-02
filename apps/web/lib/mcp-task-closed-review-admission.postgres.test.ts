@@ -68,13 +68,21 @@ const priorUncertainty = { schemaVersion: 1, kind: "execution-uncertain", settle
 const generation = (attempt: number, claimedAt: string) => ({ executionUncertainty: priorUncertainty,
   dispatch: { schemaVersion: 1, kind: "external-mcp-task", state: "claimed", attempt, claimedAt,
     eventId: `mcp-task-run:${taskRunId}:execute:${attempt}` } });
-const originalProgress = generation(1, claimAt);
+const originalProgress = { ...generation(1, claimAt),
+  terminalWriterWait: { schemaVersion: 1, kind: "missing-terminal-writer", writerToolName,
+    resumeMode: "same-taskrun", attempt: 1, observedAt: claimAt },
+  approvalEnvelopeId: "fixture-closed-approval", resourceWait: { kind: "capacity" },
+  requiresApproval: true, deadlineAt: "2099-10-18T01:00:00.000Z",
+};
 const originalFence = captureTaskExecutionFence(originalProgress, requestDigest)!;
 const closureKind = "native-review-closure-v1", consumedKind = "native-review-successor-consumption-v1";
 const namespace = "native-review";
 const receiptId = "fixture-canonical-receipt", authorityDecisionId = "fixture-writer-allow";
 const subjectRowId = "fixture-subject-row", threadId = "fixture-thread";
-const artifactAuthor = { digest: digest(artifactRef), authorPrincipalId: "fixture-author", authorAgentId: null };
+// The canonical writer records content bytes, not the hash of the locator
+// that authenticates the original closure proof.
+const receiptContentDigest = `sha256:${createHash("sha256").update("fixture immutable review source bytes").digest("hex")}`;
+const artifactAuthor = { digest: receiptContentDigest, authorPrincipalId: "fixture-author", authorAgentId: null };
 const writerScope = (executionFence: TaskExecutionFence): BoundReviewScope => ({
   boundReviewTask: { taskRunId, requestDigest, executionFence },
   itemId, gate, actionKey: writerToolName, artifactRef, workroomRef: binding.workroomRef,
@@ -84,7 +92,7 @@ const authoritySnapshot = { decision: "allow", effectiveHumanCapability: "manage
   effectiveAgentGrant: "initiative_design_review", tokenScope: "write", organizationId: "platform",
   actionKey: writerToolName, policyVersion: "coworker-authority.v1" };
 const fixtureReceipt = { schemaVersion: 1, receiptId, decision: "pass", gate, policyVersion: "initiative-readiness.v1",
-  subject: { kind: "backlog-item", id: itemId }, artifactRef, artifactDigest: digest(artifactRef),
+  subject: { kind: "backlog-item", id: itemId }, artifactRef, artifactDigest: receiptContentDigest,
   artifactAuthorRef: "principal:fixture-author|agent:null", reviewerPrincipalId: userId, reviewerAgentId: agentId,
   authorityDecisionId, authoritySnapshot, reason: "Synthetic persisted result", findingRefs: [], resolvedFindingRefs: [] };
 
@@ -297,12 +305,31 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
       expect(readsBeforeCommit).toBe(0);
       expect(findBoundReviewWinner).toHaveBeenCalledExactlyOnceWith(expect.any(Object),
         expect.objectContaining({ boundReviewTask: expect.objectContaining({ taskRunId, requestDigest }) }),
-        expect.objectContaining({ digest: artifactAuthor.digest }), subjectRowId, null, userId);
+        expect.objectContaining({ digest: receiptContentDigest, authorPrincipalId: "fixture-author", authorAgentId: null }),
+        subjectRowId, null, userId);
+      expect(receiptContentDigest).not.toBe(`sha256:${digest(artifactRef)}`);
     } finally {
       await writer.query("ROLLBACK");
       writer.release();
       await pending?.catch(() => undefined);
     }
+  });
+
+  it.each(["competing", "unreadable"] as const)("fails closed for %s exact receipt evidence", async mode => {
+    const row = await original(), proof = await seedClosure(row);
+    const createReceipt = (id: string, payload: unknown) => fixture.db.backlogItemActivity.create({ data: {
+      id, backlogItemId: subjectRowId, kind: "initiative_gate_receipt", gateKey: "design_spec",
+      summary: "Synthetic exact receipt", payload: json(payload),
+    } });
+    if (mode === "competing") {
+      await createReceipt(receiptId, fixtureReceipt);
+      const competingId = "fixture-competing-receipt";
+      await createReceipt(competingId, { ...fixtureReceipt, receiptId: competingId,
+        artifactDigest: `sha256:${digest("different recorded contents")}` });
+    } else {
+      await createReceipt(receiptId, { ...fixtureReceipt, artifactDigest: null });
+    }
+    await expectNoAdmission(attempt(row, proof), row, { kind: "refused", reason: "original-review-receipt-unreadable" });
   });
 
   it("lets the admitted fence write and displaces the old bound fence on the same locked row", async () => {
@@ -318,12 +345,16 @@ describe.skipIf(!url)("explicit closed original review admission on PostgreSQL",
     expect(executionFence).toEqual(captureTaskExecutionFence(successor.progressPayload, requestDigest));
     expect(executionFence.reservation).toEqual(expect.any(String));
     expect(executionFence.reservation).not.toBe(originalFence.reservation);
-    expect(successor.progressPayload).toMatchObject({
+    expect(successor.progressPayload).toEqual({
+      deadlineAt: originalProgress.deadlineAt, requiresApproval: false,
       resumeReservedAt: executionFence.reservation,
       closedOriginalRecovery: { proofArtifactId: proof.proofArtifactId, proofDigest: proof.proofDigest,
         consumptionArtifactId: consumptionId(proof), prior: proof.prior, priorProgress: originalProgress },
     });
-    expect(successor.progressPayload).not.toHaveProperty("executionUncertainty");
+    for (const key of ["dispatch", "terminalWriterWait", "approvalEnvelopeId", "resourceWait", "executionUncertainty"]) {
+      expect(successor.progressPayload).not.toHaveProperty(key);
+    }
+    expect(executionFence.dispatchClaim).toBeNull();
     expect(matchesTaskExecutionGeneration(successor.progressPayload, originalFence)).toBe(false);
     await fixture.db.$transaction(async tx => {
       const current = writerScope(executionFence);

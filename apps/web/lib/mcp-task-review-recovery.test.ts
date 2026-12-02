@@ -128,6 +128,23 @@ it("refuses changed owner, actor, request or checkpoint and uncertain execution"
   expect(await loadExplicitReviewRecovery({ token, parsed: params, userContext: { platformRole: "developer", isSuperuser: false } })).toMatchObject({ ok: false });
 });
 
+it("keeps served original recovery closed even with purported closure and compatible owners", async () => {
+  mocks.task.mockResolvedValue({ ...row, progressPayload: {
+    ...row.progressPayload,
+    executionUncertainty: { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown" },
+  } });
+  const recoveryRequest = { ...params, reviewRecovery: { ...params.reviewRecovery,
+    proofArtifactId: "ta-native-review-fixture", proofDigest: "a".repeat(64) },
+    compatibility: { owners: { approval: 2, transport: 2, worker: 2, writer: 2 } },
+  };
+  expect(await loadExplicitReviewRecovery({ token, parsed: recoveryRequest,
+    userContext: { platformRole: "developer", isSuperuser: false } })).toMatchObject({
+    ok: false, result: { structuredContent: { reason: "checkpoint-not-safely-resumable" } },
+  });
+  expect(mocks.cas).not.toHaveBeenCalled();
+  expect(mocks.authorize).not.toHaveBeenCalled();
+});
+
 it("issues a locator for the exact saved request and refuses ambiguous or uncertain prior executions", async () => {
   const { issueOriginalReviewRecoveryTarget } = await import("./mcp-task-review-recovery");
   const packet = { targetAgent: raw.agentId, objective: raw.objective, questionPacketSummary: raw.title,
