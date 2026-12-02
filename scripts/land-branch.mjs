@@ -49,7 +49,7 @@ import { gitText } from "./lib/git.mjs";
 import { scriptArgv } from "./lib/script-argv.mjs";
 import { resolveHostCommandInvocation } from "./lib/host-command-invocation.mjs";
 import { repositorySlugFromRemote } from "./lib/documentation-evidence-lane.mjs";
-import { planPreventionDeclaration } from "./lib/prevention-declaration.mjs";
+import { planPreventionDeclaration, validateDeclarationFlags, hasTransportUnsafe } from "./lib/prevention-declaration.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -460,6 +460,21 @@ export function declarationBaseRefusal(values, base) {
     "drop --base, or drop the declaration flags for a non-main landing");
 }
 
+/**
+ * Flag and disposition validation, before anything else: no message, no Git, no gate.
+ * A clean branch with `--break-fix` and no disposition must refuse here, not after gate:local.
+ */
+export function declarationFlagRefusal(values) {
+  const flags = validateDeclarationFlags(declarationFlags(values));
+  if (flags) return flags;
+  // The PR title is the squash subject, so it is read by the server through the same framing.
+  if (hasPreventionDeclaration(values) && hasTransportUnsafe(values.title)) {
+    return prevention("--title contains a NUL, U+001E or U+001F character. The landed squash is read through those as record separators, "
+      + "so a declaration could be forged or lost.", "remove the control character from --title, then re-run pnpm land");
+  }
+  return null;
+}
+
 /** A message file for reading only when it is a readable regular file; never throws. */
 export function readOptionalMessage(file) {
   try {
@@ -486,17 +501,27 @@ function parseRawZ(text) {
   return entries;
 }
 
-/** The candidate's changes against its merge-base with baseRef, and the bodies of its own commits. */
+/**
+ * The candidate's changes against its merge-base with baseRef, and the bodies and subjects of its own
+ * commits. baseRef is passed as a LITERAL SHA by the publication boundary, so merge-base, diff and log
+ * cannot each resolve a moving ref differently.
+ */
 function readCandidate({ baseRef, headRef, runner }) {
   const read = (args) => runner("git", args, { capture: true, allowFail: true });
   const mergeBase = read(["merge-base", headRef, baseRef]);
   const baseSha = mergeBase.ok ? mergeBase.out.trim() : "";
   if (!baseSha) return null;
   const diff = read(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", baseSha, headRef]);
-  const bodies = read(["log", "-z", "--format=%b", `${baseRef}..${headRef}`]);
-  if (!diff.ok || !bodies.ok) return null;
+  // `%s%x00%b` with -z: every commit is SUBJECT NUL BODY NUL, so each is read separately and whole.
+  const log = read(["log", "-z", "--format=%s%x00%b", `${baseRef}..${headRef}`]);
+  if (!diff.ok || !log.ok) return null;
   const changes = parseRawZ(diff.out);
-  return changes ? { changes, priorBodies: nulRecords(bodies.out) } : null;
+  const fields = nulRecords(log.out);
+  if (!changes || fields.length % 2 !== 0) return null;
+  const subjects = [];
+  const priorBodies = [];
+  for (let i = 0; i < fields.length; i += 2) { subjects.push(fields[i]); priorBodies.push(fields[i + 1]); }
+  return { changes, priorBodies, subjects };
 }
 
 /**
@@ -517,16 +542,16 @@ export function landingPrevention({ values, message }) {
  * in that range. Nothing declared means nothing to read, so ordinary landings are
  * unaffected. A test file is a sanity check, not proof of a regression guard.
  *
- * @param {{ values: object, baseRef: string, headRef: string, runner?: Function }} input
+ * @param {{ values: object, baseRef: string, headRef: string, title?: string|null, runner?: Function }} input
  */
-export function verifyCandidate({ values, baseRef, headRef, runner = run }) {
+export function verifyCandidate({ values, baseRef, headRef, title = null, runner = run }) {
   if (!hasPreventionDeclaration(values)) return { ok: true, message: null, undeclaredCitations: [] };
   const candidate = readCandidate({ baseRef, headRef, runner });
   if (!candidate) {
     return { ok: false, ...prevention(`could not read the committed candidate against ${baseRef} to verify the prevention declaration.`,
       "git fetch origin main, then re-run") };
   }
-  const plan = planPreventionDeclaration({ message: null, ...declarationFlags(values), ...candidate });
+  const plan = planPreventionDeclaration({ message: null, ...declarationFlags(values), ...candidate, title });
   return plan.ok ? plan : { ...plan, message: `against the refreshed base and the committed candidate: ${plan.message}` };
 }
 
@@ -552,8 +577,21 @@ export function publishDeclared({ values, base, branch, title, body, dry, log, e
     return prevention(`HEAD changed to ${headSha.slice(0, 12)} after ${String(expectedHead).slice(0, 12)} was qualified; the declaration was not checked against it and nothing was pushed.`,
       "re-run pnpm land so the new commit is gated and checked");
   }
-  const verified = verifyCandidate({ values, baseRef: `origin/${base}`, headRef: headSha, runner });
+  // Pin the base once: resolve the refreshed tracking ref to a literal SHA, read everything against it,
+  // and refuse if the ref moved before the hand-off to push.
+  const resolveBase = () => {
+    const read = runner("git", ["rev-parse", "--verify", "--quiet", `origin/${base}^{commit}`], { capture: true, allowFail: true });
+    const sha = read.ok ? read.out.trim() : "";
+    return fullSha(sha) ? sha : "";
+  };
+  const baseSha = resolveBase();
+  if (!baseSha) return prevention(`origin/${base} could not be resolved to a commit to bind the prevention declaration to.`, "git fetch origin main, then re-run");
+  const verified = verifyCandidate({ values, baseRef: baseSha, headRef: headSha, title, runner });
   if (!verified.ok) return verified;
+  if (resolveBase() !== baseSha) {
+    return prevention(`origin/${base} moved from ${baseSha.slice(0, 12)} while the declaration was being verified; nothing was pushed.`,
+      "re-run pnpm land so the declaration is verified against the current base");
+  }
   return publisher({ branch, base, title, body, dry, log, runner, pinnedHeadSha: headSha });
 }
 
@@ -604,7 +642,8 @@ function main() {
   const log = (s) => process.stdout.write(`[land] ${s}\n`);
 
   const hasDeclaration = hasPreventionDeclaration(values);
-  const baseRefusal = declarationBaseRefusal(values, values.base);
+  // Declaration validation comes first, before any precondition, tree read or gate: it needs none of them.
+  const baseRefusal = declarationBaseRefusal(values, values.base) ?? declarationFlagRefusal(values);
   if (baseRefusal) return fail(baseRefusal.step, baseRefusal.message, baseRefusal.next);
   if (values["resume-publication"] || values.worktree || values["expected-head"]) {
     if (hasDeclaration) {
@@ -809,7 +848,7 @@ function main() {
   // run with an uncommitted tree has no candidate to read yet.
   const qualifiedHead = git("rev-parse", "HEAD");
   if (hasDeclaration && !(dry && git("status", "--porcelain"))) {
-    const verified = verifyCandidate({ values, baseRef: `origin/${values.base}`, headRef: "HEAD" });
+    const verified = verifyCandidate({ values, baseRef: `origin/${values.base}`, headRef: "HEAD", title: values.title ?? null });
     if (!verified.ok) return fail(verified.step, verified.message, verified.next);
     log(`prevention verified in the body of the committed candidate: ${values.prevents.join(", ") || "(dispositions only)"}`);
   }

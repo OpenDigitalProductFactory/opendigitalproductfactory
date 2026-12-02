@@ -11,13 +11,15 @@
 //      process it replaces.
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, cpSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 import { buildGateContext } from "./lib/gate-context.mjs";
 import { run, STEPS, bodyRequiredTrailers, missingBodyAttestations, parseContext, syncAction, parseGateStatus, gateFailureSite, recordedPassAction, publish, localCiGateAction, landingPrevention, verifyCandidate, publishDeclared, declarationBaseRefusal, readOptionalMessage } from "./land-branch.mjs";
+import * as land from "./land-branch.mjs";
 import { parseArgs as gateLocalArgs } from "./gate-local.mjs";
 import { obligationLines } from "./pregate-preflight.mjs";
 
@@ -755,4 +757,120 @@ test("land refuses a break-fix with no prevention disposition before any gate wo
   const plan = landingPrevention({ values: preventionValues({ "break-fix": ["BI-8FA70D85"] }), message: "fix: isolate\n" });
   assert.equal(plan.ok, false);
   assert.equal(plan.step, "prevention");
+});
+
+// ── Codex FAIL c8c27d6b ───────────────────────────────────────────────────
+// 1. The base is resolved ONCE inside the boundary and used as a literal SHA.
+test("boundary: merge-base, diff and log read one pinned base SHA, never the moving ref (Codex P1)", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    const baseSha = r.git(r.work, "rev-parse", "origin/main").trim();
+    const reads = [];
+    const spy = (command, args) => { if (command === "git") reads.push(args); return r.runner(command, args); };
+    const b = boundary(r, { runner: spy });
+    assert.equal(b.run(), null);
+    const history = reads.filter((a) => ["merge-base", "diff", "log"].includes(a[0]));
+    assert.ok(history.length >= 3, JSON.stringify(history));
+    for (const args of history) assert.ok(!args.some((a) => /origin\/main/.test(a)), `a moving ref was read: ${args.join(" ")}`);
+    assert.ok(history.some((a) => a.includes(baseSha)), "the literal base SHA is what was read");
+  } finally { r.cleanup(); }
+});
+
+test("boundary: the tracking ref moving between the reads refuses and pushes nothing (Codex P1)", () => {
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    let moved = false;
+    const moving = (command, args) => {
+      const result = r.runner(command, args);
+      if (!moved && command === "git" && args[0] === "merge-base") {
+        moved = true;
+        r.write(r.origin, "docs/other.md");
+        r.git(r.origin, "add", "-A");
+        r.git(r.origin, "commit", "-q", "-m", "other work lands on main");
+        r.fetchOrigin();
+      }
+      return result;
+    };
+    const b = boundary(r, { runner: moving });
+    const refusal = b.run();
+    assert.equal(moved, true, "the fixture moved the base between reads");
+    assert.equal(refusal?.step, "prevention");
+    assert.match(refusal.message, /moved|changed/i);
+    assert.equal(b.published.length, 0, "nothing was pushed");
+  } finally { r.cleanup(); }
+});
+
+// 2. The framing rule covers the whole planned message, every committed subject and the PR title.
+test("a separator in a committed SUBJECT refuses a declaration on real Git output (Codex P2)", () => {
+  for (const unsafe of ["\x1e", "\x1f"]) {
+    const r = scratchRepo();
+    try {
+      r.write(r.work, "scripts/x.mjs");
+      r.write(r.work, "scripts/x.test.mjs");
+      r.commit(r.work, `fix: guard${unsafe} it\n\nPrevents BI-8FA70D85\n`);
+      assert.equal(verify(r).ok, false, JSON.stringify(unsafe));
+      assert.equal(verify(r, preventionValues()).ok, true, "nothing declared, nothing examined");
+    } finally { r.cleanup(); }
+  }
+});
+
+test("an unsafe PR title refuses a declaration up front and at the boundary (Codex P2)", () => {
+  assert.equal(land.declarationFlagRefusal({ ...DECLARED, title: "fix: x\x1e y" })?.step, "prevention");
+  assert.equal(land.declarationFlagRefusal({ ...preventionValues(), title: "fix: x\x1e y" }), null, "nothing declared, nothing examined");
+  assert.equal(land.declarationFlagRefusal({ ...DECLARED, title: "fix: x" }), null);
+  const r = scratchRepo();
+  try {
+    declaredCommit(r);
+    const b = boundary(r, { title: "fix: t\x1fitle" });
+    assert.equal(b.run()?.step, "prevention");
+    assert.equal(b.published.length, 0);
+  } finally { r.cleanup(); }
+});
+
+// 3. Flag and disposition validation runs first, before any gate, on a clean HEAD.
+test("flag validation is its own pure step", () => {
+  assert.equal(land.declarationFlagRefusal(preventionValues({ "break-fix": ["BI-8FA70D85"] }))?.step, "prevention");
+  assert.equal(land.declarationFlagRefusal(preventionValues({ "break-fix": ["BI-8FA70D85"], prevents: ["BI-8FA70D85"] })), null);
+  assert.equal(land.declarationFlagRefusal(preventionValues()), null);
+});
+
+function cliRefusal(args) {
+  const r = scratchRepo();
+  try {
+    const scripts = fileURLToPath(new URL(".", import.meta.url));
+    cpSync(scripts, join(r.work, "scripts"), { recursive: true });
+    // land-branch's import graph reaches the skill pack's credential helper.
+    mkdirSync(join(r.work, "packages/dpf-skill-pack"), { recursive: true });
+    cpSync(join(scripts, "../packages/dpf-skill-pack/scripts"), join(r.work, "packages/dpf-skill-pack/scripts"), { recursive: true });
+    r.git(r.work, "add", "-A");
+    r.commit(r.work, "chore: a clean HEAD with the landing tool\n");
+    assert.equal(r.git(r.work, "status", "--porcelain").trim(), "");
+    const shim = join(r.root, "shim");
+    mkdirSync(shim);
+    const log = join(r.root, "pnpm-calls.log");
+    writeFileSync(join(shim, "pnpm"), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`);
+    chmodSync(join(shim, "pnpm"), 0o755);
+    const result = spawnSync(process.execPath, ["scripts/land-branch.mjs", ...args], {
+      cwd: r.work, encoding: "utf8", env: { ...process.env, PATH: `${shim}:${process.env.PATH}` },
+    });
+    return { result, toolsRan: existsSync(log) };
+  } finally { r.cleanup(); }
+}
+
+test("CLI: a break-fix with no disposition is refused on a clean HEAD before any gate or tool runs (Codex P2)", { skip: process.platform === "win32" }, () => {
+  const { result, toolsRan } = cliRefusal(["--break-fix", "BI-8FA70D85"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /STOPPED at prevention/);
+  assert.match(result.stderr, /BI-8FA70D85/);
+  assert.equal(toolsRan, false, "no pnpm gate (context, local, wait) was started");
+});
+
+test("CLI: an unsafe --title with a declaration is refused up front on a clean HEAD (Codex P2)", { skip: process.platform === "win32" }, () => {
+  const { result, toolsRan } = cliRefusal(["--prevents", "BI-8FA70D85", "--title", "fix: a\x1eb"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /STOPPED at prevention/);
+  assert.match(result.stderr, /--title/);
+  assert.equal(toolsRan, false);
 });

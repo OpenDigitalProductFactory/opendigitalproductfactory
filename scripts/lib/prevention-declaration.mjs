@@ -61,6 +61,9 @@ export function hasSurvivingGuard(changes) {
 /** Characters the server-side Git reader uses as record/field separators, plus NUL. */
 const TRANSPORT_UNSAFE = /[\x00\x1e\x1f]/;
 
+/** Whether text carries a character the server's landed-commit reader uses as a separator. */
+export const hasTransportUnsafe = (text) => text != null && TRANSPORT_UNSAFE.test(String(text));
+
 function citedBacklogItems(texts) {
   const cited = [];
   for (const text of texts) {
@@ -73,19 +76,12 @@ function citedBacklogItems(texts) {
 }
 
 /**
- * @param {object} input
- * @param {string|null} input.message  planned commit message, or null when nothing will be committed
- * @param {string[]} [input.prevents]  ids whose prevention this PR delivers (author-declared)
- * @param {string[]} [input.breakFix]  ids of break-fix items this PR closes (author-declared)
- * @param {string[]} [input.preventionElsewhere]  break-fix ids whose prevention is delivered elsewhere
- * @param {{ status: string, path: string, mode: string }[]|null} input.changes  this PR's changes against its base
- *   (null: the early preflight, which reads no Git, so the guard check is left to the publication boundary)
- * @param {string[]} input.priorBodies  BODIES (%b) of the commits already on the branch
- * @returns {{ ok: true, message: string|null, undeclaredCitations: string[] }
- *   | { ok: false, step: "prevention", message: string, next: string }}
+ * Flag and disposition validation, on its own: it needs no message, no Git and no
+ * working tree, so the landing tool runs it first, before any gate, whatever the
+ * state of the branch. Returns a refusal or null.
+ * @param {{ prevents?: string[], breakFix?: string[], preventionElsewhere?: string[] }} flags
  */
-export function planPreventionDeclaration({ message, prevents = [], breakFix = [], preventionElsewhere = [],
-  changes, priorBodies }) {
+export function validateDeclarationFlags({ prevents = [], breakFix = [], preventionElsewhere = [] }) {
   for (const id of [...prevents, ...breakFix, ...preventionElsewhere]) {
     if (!ITEM_ID.test(id)) {
       return refuse(`${JSON.stringify(id)} is not a backlog item id (BI-...); nothing was written.`,
@@ -106,6 +102,27 @@ export function planPreventionDeclaration({ message, prevents = [], breakFix = [
         + "(an author disposition only; the linked record is not verified here)");
     }
   }
+  return null;
+}
+
+/**
+ * @param {object} input
+ * @param {string|null} input.message  planned commit message, or null when nothing will be committed
+ * @param {string[]} [input.prevents]  ids whose prevention this PR delivers (author-declared)
+ * @param {string[]} [input.breakFix]  ids of break-fix items this PR closes (author-declared)
+ * @param {string[]} [input.preventionElsewhere]  break-fix ids whose prevention is delivered elsewhere
+ * @param {{ status: string, path: string, mode: string }[]|null} input.changes  this PR's changes against its base
+ *   (null: the early preflight, which reads no Git, so the guard check is left to the publication boundary)
+ * @param {string[]} input.priorBodies  BODIES (%b) of the commits already on the branch
+ * @param {string[]} [input.subjects]  SUBJECTS (%s) of the commits already on the branch
+ * @param {string|null} [input.title]  the PR title, when one is supplied (it becomes the squash subject)
+ * @returns {{ ok: true, message: string|null, undeclaredCitations: string[] }
+ *   | { ok: false, step: "prevention", message: string, next: string }}
+ */
+export function planPreventionDeclaration({ message, prevents = [], breakFix = [], preventionElsewhere = [],
+  changes, priorBodies, subjects = [], title = null }) {
+  const flags = validateDeclarationFlags({ prevents, breakFix, preventionElsewhere });
+  if (flags) return flags;
   if (prevents.length > 0 && changes !== null && !hasSurvivingGuard(changes)) {
     return refuse(`--prevents names ${prevents.join(", ")} but this change has no added or modified regular test file `
       + "(a deleted test does not count), so there is no regression guard in it to declare. "
@@ -115,10 +132,16 @@ export function planPreventionDeclaration({ message, prevents = [], breakFix = [
 
   const body = message === null ? "" : commitBody(message).body;
   const known = [body, ...priorBodies];
-  if (prevents.length + breakFix.length + preventionElsewhere.length > 0 && known.some((text) => TRANSPORT_UNSAFE.test(String(text ?? "")))) {
-    return refuse("a commit body in this PR contains a NUL, U+001E or U+001F character. The landed squash is read through those "
-      + "as record separators, so a declaration could be forged or lost.",
-    "remove the control character from the commit message, then re-run pnpm land");
+  // The server reads the landed squash through NUL/U+001E/U+001F framing, and the squash carries
+  // every commit subject as a "* " bullet, the PR title as its subject and the body below them.
+  // So the rule covers the whole planned message, every committed subject and the title, not the
+  // body alone. The exact-line reading below stays body-only.
+  const carried = [message, title, ...subjects, ...priorBodies];
+  if (prevents.length + breakFix.length + preventionElsewhere.length > 0
+      && carried.some(hasTransportUnsafe)) {
+    return refuse("the commit message, a commit subject or body, or the PR title in this PR contains a NUL, U+001E or U+001F character. "
+      + "The landed squash is read through those as record separators, so a declaration could be forged or lost.",
+    "remove the control character from the message, commit subject or PR title, then re-run pnpm land");
   }
   const missing = prevents.filter((id) => !known.some((text) => declaresPrevention(text, id)));
   let planned = message;

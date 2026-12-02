@@ -8,6 +8,7 @@
 // must never decide on its own that a fix is also a prevention.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as declaration from "./prevention-declaration.mjs";
 
 import {
   commitBody,
@@ -234,4 +235,48 @@ test("a null change list skips the guard check; flags and dispositions are still
   assert.match(ok.message, /^Prevents BI-AB12CD34$/m);
   const refused = planPreventionDeclaration({ message: "fix: x\n", breakFix: ["BI-AB12CD34"], changes: null, priorBodies: [] });
   assert.equal(refused.ok, false);
+});
+
+// ── Codex FAIL c8c27d6b: the framing rule covers the whole message, every subject and the title ──
+const UNSAFE = ["\x00", "\x1e", "\x1f"];
+const declared = (extra) => ({ prevents: ["BI-8FA70D85"], changes: [...SOURCE_FILE, ...TEST_FILE], priorBodies: [], ...extra });
+
+test("a separator in the planned SUBJECT refuses a declaration, not only one in the body", () => {
+  for (const unsafe of UNSAFE) {
+    const plan = planPreventionDeclaration(declared({ message: `fix: isolate${unsafe} the mirror\n\nBacklog: BI-8FA70D85\n` }));
+    assert.equal(plan.ok, false, JSON.stringify(unsafe));
+    assert.equal(plan.step, "prevention");
+  }
+});
+
+test("a separator in any committed subject or the PR title refuses a declaration", () => {
+  for (const unsafe of UNSAFE) {
+    const subject = planPreventionDeclaration(declared({ message: null, priorBodies: ["Prevents BI-8FA70D85\n"], subjects: [`fix: a${unsafe}b`] }));
+    assert.equal(subject.ok, false, `subject ${JSON.stringify(unsafe)}`);
+    const title = planPreventionDeclaration(declared({ message: null, priorBodies: ["Prevents BI-8FA70D85\n"], subjects: ["fix: a"], title: `fix: t${unsafe}` }));
+    assert.equal(title.ok, false, `title ${JSON.stringify(unsafe)}`);
+  }
+  const clean = planPreventionDeclaration(declared({ message: null, priorBodies: ["Prevents BI-8FA70D85\n"], subjects: ["fix: a"], title: "fix: t" }));
+  assert.equal(clean.ok, true);
+});
+
+test("with nothing declared no text is examined for separators", () => {
+  const plan = planPreventionDeclaration({ message: "fix\x1e: x\n", changes: null, priorBodies: [] , title: "t\x1f", subjects: ["s\x00"] });
+  assert.equal(plan.ok, true);
+});
+
+test("the exact-line reading stays body-only: a Prevents line in a subject or title never satisfies it", () => {
+  const plan = planPreventionDeclaration(declared({ message: null, priorBodies: [""], subjects: ["Prevents BI-8FA70D85"], title: "Prevents BI-8FA70D85" }));
+  assert.equal(plan.ok, false);
+});
+
+// ── Codex FAIL c8c27d6b P2: flag and disposition validation is its own step ──
+test("flag validation names a break-fix with no disposition without any message or Git", () => {
+  const refusal = declaration.validateDeclarationFlags({ prevents: [], breakFix: ["BI-8FA70D85"], preventionElsewhere: [] });
+  assert.equal(refusal?.step, "prevention");
+  assert.match(refusal.message, /BI-8FA70D85/);
+  assert.equal(declaration.validateDeclarationFlags({ prevents: ["BI-8FA70D85"], breakFix: ["BI-8FA70D85"], preventionElsewhere: [] }), null);
+  assert.equal(declaration.validateDeclarationFlags({ prevents: [], breakFix: [], preventionElsewhere: [] }), null);
+  assert.equal(declaration.validateDeclarationFlags({ prevents: ["nope"], breakFix: [], preventionElsewhere: [] })?.step, "prevention");
+  assert.equal(declaration.validateDeclarationFlags({ prevents: ["BI-1"], breakFix: [], preventionElsewhere: ["BI-1"] })?.step, "prevention");
 });

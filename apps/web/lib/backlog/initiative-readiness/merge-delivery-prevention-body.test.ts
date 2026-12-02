@@ -6,7 +6,8 @@
  * readTrunkPullRequestCommit) frames git's output with those characters. These
  * tests run the REAL reader against REAL commits to show the hazard is real: the
  * exact `Prevents` line the completion gate looks for is read whole from a clean
- * body and is lost when the body carries a separator. If the reader is ever
+ * body and is lost when the body carries a separator, including one inside a rendered
+ * squash-bullet subject ("* subject" lines are part of the body the server reads). If the reader is ever
  * reframed to be NUL-safe, the two "lost" cases will go red and the landing
  * tool's refusal (scripts/lib/prevention-declaration.mjs) can be relaxed with them.
  */
@@ -52,6 +53,9 @@ describe("the squash body the completion gate reads (BI-D2DFD4B9)", () => {
     await commit(root, `fix(x): record separator (#702)\n\nnoise\x1e\n${LINE}\n`);
     await commit(root, `fix(x): field separator (#703)\n\nnoise\x1f\n${LINE}\n`);
     await commit(root, `fix(x): ${LINE} (#704)\n`);
+    // A squash body carries every branch commit subject as a "* " bullet: a separator in one of those
+    // rendered subjects sits in the body the server reads, ahead of the declaration.
+    await commit(root, `fix(x): bullet subject (#705)\n\n* fix: guard\x1e the mirror\n\n* test: pin it\n\nBacklog: BI-8FA70D85\n${LINE}\n`);
     const tip = (await git(root, ["rev-parse", "HEAD"])).stdout.trim();
     await git(root, ["update-ref", "refs/remotes/origin/main", tip]);
   }, 60_000);
@@ -74,6 +78,12 @@ describe("the squash body the completion gate reads (BI-D2DFD4B9)", () => {
 
   it("loses the line when the body carries U+001F, the field separator", async () => {
     expect(hasExactLine((await read(703)).body)).toBe(false);
+  });
+
+  it("loses the line when a rendered squash-bullet subject carries a separator", async () => {
+    const found = await read(705);
+    expect(found.body).toContain("* fix: guard");
+    expect(hasExactLine(found.body)).toBe(false);
   });
 
   it("does not read a subject-only declaration as a body line", async () => {
