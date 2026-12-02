@@ -82,10 +82,8 @@ export function planPrTerminalCloseout(input: {
 }
 
 /**
- * PR follow-through is a Workroom duty (BI-88341B5D): every non-terminal room
- * with a bound PR is reconciled here, whichever client opened the PR. Build
- * Studio rooms keep their autonomy-eligibility check; every other room acts
- * within its own posture (resolvePrFollowThroughPosture).
+ * All non-terminal rooms with a bound PR follow through within their posture (BI-88341B5D).
+ * Build Studio also checks autonomy eligibility.
  */
 /**
  * Whether an observed PR head belongs to the room's current source (#6148): a
@@ -329,6 +327,10 @@ export async function runBuildPrDeliveryReconcile(): Promise<{
       });
       // Build Studio rooms were gated by autonomy eligibility above.
       const actuationAllowed = capsule.featureBuildId ? true : posture.actuationAllowed;
+      if (mode === "enforce" && posture.actuationAllowed) {
+        const { requestMissingAuthorReview } = await import("@/lib/build/pr-author-review");
+        state = { ...state, reviewAttentionHeadSha: await requestMissingAuthorReview(prisma, capsule, observation) };
+      }
       if (mode === "enforce" && actuationAllowed && !holdsPrQueueAttempt(state, readiness, observation)
         && (readiness.kind !== "ready" || (state.queueIntentHeadSha === readiness.headSha
           && state.pendingQueueUpdate?.fromHeadSha !== readiness.headSha))) {
