@@ -30,7 +30,12 @@ launcher or status run. Green remains unrun.
    spawn and liveness probes, without a real claim or detached worker.
    Include a live foreground observer registered before claim stamping.
    Missing or unstamped lease identity is unbound, not evidence that the
-   PID is dead and not proof of liveness for any particular lease.
+   PID is dead and not proof of liveness for any particular lease. Before
+   changing status selection, add two failing fixtures for the same
+   proven current-HEAD terminal result: an older-SHA STALE sibling in
+   either slot order, and a single queued slot with prior-run
+   metadata.candidateSha. Both must assert the exact task and reason,
+   INCONCLUSIVE with gateStatus expired, and zero gate launches or sleeps.
 2. Carry consumer kind and exact lease ID in the existing observer record
    through foreground gate, detached resumer and DEV producers. Keep the
    exclusive create for initial registration. At claim stamping and on
@@ -46,14 +51,19 @@ launcher or status run. Green remains unrun.
    `scripts/lib/host-reservation-observation.mjs` with a local-CI gate
    observer (`observeGateReservation`). It must validate the gate binding
    for environmentKey `local-integration-ci` and accept the gate claim's
-   URL and two-port shape. Do not use the preview's single-port :3001
-   check or the host-heavy profile. Keep the existing
+   exact slot target from `scripts/lib/local-ci-slot-manifest.mjs`: URL
+   equals the manifest's portal URL and the ordered ports equal
+   [manifest.portal.port, manifest.postgres.hostPort]. Reject preview
+   :3001, host-heavy bindings, and other targets. Keep the existing
    observer entry points unchanged. At queued-state write, save a
    versioned binding from the accepted claim, not reconstructed from the
    current shell: leaseId, claimKey, environmentKey, ownerProvider,
-   ownerSessionId, worktreePath, branchName, and linked TaskRun ID. Bind it
-   to the slot's existing branch and full SHA. Do not carry a binding
-   across lease replacement without fresh verified claim evidence.
+   ownerSessionId, worktreePath, branchName, URL (`url`), ordered `ports`,
+   and linked TaskRun ID. Bind it to the slot's existing branch and full
+   SHA. Compare the exact returned url and ports against the saved target.
+   Queued-state revival preserves the binding only for an unchanged
+   leaseId. A replacement clears it until fresh verified claim evidence
+   supplies a new binding.
    Use the governed `list_nonprod_environment_leases({ leaseId })` exact
    read and compare every saved lease binding field. Extend the gate
    observation to carry the exact lease status and admission history,
@@ -73,8 +83,16 @@ launcher or status run. Green remains unrun.
    state unproven.
 
    Reconcile read-only per exact queued slot in the pregate status
-   collection path shared by text, JSON and gate:wait. Feed the resolved
-   terminal projection into the final status selection. Emit an
+   collection path shared by text, JSON and gate:wait. Keep
+   collectSlotVerdicts synchronous for pregate callers. Do asynchronous
+   readback in status collection and feed the resulting bound evidence
+   into synchronous classification and selection. Update the status
+   collector's header comment to describe that boundary.
+
+   For a current-HEAD queued record with proven terminal evidence,
+   apply the terminal projection before prior-run metadata candidateSha
+   mismatch can classify it as STALE. Never override a mismatched slot
+   record's own branch/SHA or a current product verdict. Emit an
    `INCONCLUSIVE` verdict with projected `gateStatus: "expired"` for
    the terminal-unrun attempt, retaining its exact source binding. Do
    not copy the persisted `queued` status into the final JSON. This
@@ -83,7 +101,19 @@ launcher or status run. Green remains unrun.
    suppress applyLiveGate's queued overlay for that terminal attempt,
    including its branch/SHA-only live-marker fallback. Preserve a
    separately proven current attempt on a different exact lease and any
-   valid product verdict. Print the task and reason. Do not mutate
+   valid product verdict.
+
+   Make slot selection current-source-aware before generic verdict
+   ranking: current-HEAD PASS/PENDING/FAIL or a proven active current
+   attempt takes precedence over current terminal-unrun, which in turn
+   takes precedence over an older-SHA STALE sibling. For same-source
+   INCONCLUSIVE slots, correct the tie-break so a proven admitted or
+   running sibling outranks an incumbent queued or expired attempt in
+   either slot order. Unproven queued or active-looking records do not
+   displace proven terminal evidence. Print the task and reason. For an
+   expired current claim, gate:wait says it ended unadmitted and directs
+   the caller to review the linked task before an explicitly new attempt,
+   not to resume the expired claim. Do not mutate
    leases or local verdict files or file a replacement claim.
 4. Exercise both the cross-kind fixture and the BI-FECFD754 no-live-waiter
    fixture against that one path. Start with a persisted queued slot
