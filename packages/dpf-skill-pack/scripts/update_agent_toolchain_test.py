@@ -2923,6 +2923,30 @@ class ClaimRefreshParityTest(unittest.TestCase):
         for name in ("Shell", "mcp__dpf__get_workroom", "mcp__dpf__heartbeat_workroom_v2"):
             self.assertFalse(matcher.search(name), name)
 
+    def test_prune_uses_the_script_token_not_path_components_or_arguments(self) -> None:
+        script = updater.CLAIM_REFRESH_SCRIPT
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            hooks_dir = home / "managed hooks"
+            genuine = {"command": f'node "{hooks_dir / script}"'}
+            legacy = {"command": f'node "{home / "old hooks" / script}"'}
+            managed = {"command": f'node "{hooks_dir / "older-dpf-hook.mjs"}"'}
+            foreign = [
+                {"command": f'node "{home / (script + "-archive") / "audit.js"}"'},
+                {"command": f'node "{home / "foreign hooks" / "audit.mjs"}" --label "{script}"'},
+                {"command": f'node "{home / "foreign hooks" / "audit.js"}" --path "{hooks_dir / script}"'},
+                {"command": f'node "{home / "managed hooks backup" / "audit.mjs"}"'},
+            ]
+            for unrelated in foreign:
+                with self.subTest(command=unrelated["command"]):
+                    payload = {"hooks": {"PostToolUse": [{
+                        "matcher": ".*", "hooks": [genuine, legacy, managed, unrelated],
+                    }]}}
+                    self.assertEqual(
+                        updater.prune_codex_hooks_payload(payload, hooks_dir),
+                        {"hooks": {"PostToolUse": [{"matcher": ".*", "hooks": [unrelated]}]}},
+                    )
+
     def test_grok_payload_runs_the_refresh_after_claim_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
