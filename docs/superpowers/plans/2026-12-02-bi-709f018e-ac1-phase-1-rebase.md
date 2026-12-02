@@ -1,3 +1,7 @@
+---
+status: draft
+---
+
 # BI-709F018E implementation plan — AC-1 phase 1 rebase
 
 **Status:** Author draft for independent review. No runtime change or gate result
