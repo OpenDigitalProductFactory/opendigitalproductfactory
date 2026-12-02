@@ -4,7 +4,7 @@
 import { namedCustodianHeadlines, type OwnerAttentionProjection } from "@/lib/attention/owner-projection";
 import type { AttentionSource } from "@/lib/attention/types";
 import type { WeeklyDigestDisposition } from "@/lib/attention/weekly-digest-preferences";
-import { OwnerDecisionCards } from "./OwnerDecisionCards";
+import { OWNER_DECISION_PREVIEW, OwnerDecisionCards } from "./OwnerDecisionCards";
 import {
   DigitalTeamHandlingStrip,
   OwnerAllCaughtUp,
@@ -66,7 +66,14 @@ export function AttentionInbox({
         ) : null}
       </div>
 
-      {projection.count > 0 && others.length > 0 ? <OwnerDecisionCards entries={others} focusItemId={lead ? undefined : focusItemId} /> : null}
+      {/* The lead takes one of the arrival slots, so the page shows no more cards than it does without a link. */}
+      {projection.count > 0 && others.length > 0 ? (
+        <OwnerDecisionCards
+          entries={others}
+          focusItemId={lead ? undefined : focusItemId}
+          previewCount={lead ? OWNER_DECISION_PREVIEW - 1 : OWNER_DECISION_PREVIEW}
+        />
+      ) : null}
 
       <DigitalTeamHandlingStrip
         custodianCount={projection.count === 0 ? 0 : projection.custodian.length}

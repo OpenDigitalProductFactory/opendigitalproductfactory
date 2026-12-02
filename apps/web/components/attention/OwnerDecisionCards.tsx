@@ -15,13 +15,19 @@ import { ResearchProposalActions } from "./ResearchProposalActions";
 import { LEAVE_DECISION_ROUTE } from "@/lib/workforce/leave/leave-decision-proposal-contract";
 import { ComplianceEvidenceReviewActions } from "./ComplianceEvidenceReviewActions";
 
+/** Cards the inbox shows on arrival before "Show N more". */
+export const OWNER_DECISION_PREVIEW = 3;
+
 export function OwnerDecisionCards({
   entries,
   limit,
+  previewCount: previewBase = OWNER_DECISION_PREVIEW,
   focusItemId,
 }: {
   entries: OwnerAttentionEntry[];
   limit?: number;
+  /** Cards shown before "Show N more"; a page that leads with one card passes the remainder. */
+  previewCount?: number;
   /**
    * The card a deep link asked for (BI-0012E6CA): it renders open and is
    * scrolled into view. Without it, a URL fragment naming a card's DOM id
@@ -35,7 +41,7 @@ export function OwnerDecisionCards({
   );
   const [arrivalTarget, setArrivalTarget] = useState(openId);
   // Preserve priority order while making a linked decision reachable on arrival.
-  const previewCount = Math.max(3, shown.findIndex((entry) => entry.item.id === arrivalTarget) + 1);
+  const previewCount = Math.max(previewBase, shown.findIndex((entry) => entry.item.id === arrivalTarget) + 1);
 
   useEffect(() => {
     const fragment = typeof window === "undefined" ? "" : decodeURIComponent(window.location.hash.slice(1));

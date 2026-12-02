@@ -99,4 +99,22 @@ describe("approval deep link arrival", () => {
     expect(arrival.textBefore).toContain(ANSWER);
     expect(arrival.textBefore).not.toContain("Business choices only");
   });
+
+  // Leading with the linked request must not lengthen the page: on arrival the
+  // owner sees as many cards as the inbox shows without a link, the linked one
+  // first, and the rest stay one "Show more" away.
+  it("shows no more cards on arrival than the inbox does without a link", async () => {
+    const now = Date.now();
+    const rows = ["env-a", "env-b", "env-c", "env-d", "env-linked-0000000000001"].map((id, index) => envelope(id, index + 1));
+    mocks.page.mockResolvedValue({ items: rows.map((row) => coworkerEnvelopeToAttentionItem(row, now)), total: 5, nextCursor: null });
+    const visibleCards = async (searchParams: Record<string, string>) => {
+      document.body.innerHTML = renderToStaticMarkup(await Inbox({ searchParams: Promise.resolve(searchParams) }));
+      return [...document.body.querySelectorAll("article")].filter((article) => !article.closest("[hidden]"));
+    };
+    const unlinked = await visibleCards({});
+    const linked = await visibleCards({ approval: "env-linked-0000000000001" });
+    expect(linked[0]!.id).toBe("owner-decision-coworker-envelope-env-linked-0000000000001");
+    expect(linked).toHaveLength(unlinked.length);
+    expect(document.body.textContent).toContain("Show 2 more");
+  });
 });
