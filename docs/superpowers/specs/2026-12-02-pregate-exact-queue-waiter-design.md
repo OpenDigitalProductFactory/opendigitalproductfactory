@@ -1,3 +1,7 @@
+---
+status: draft
+---
+
 # Pregate exact queue waiter and terminal status
 
 Implementation owner and scope baseline: BI-9828DDCE (EP-CLIENT-CONFIG).
