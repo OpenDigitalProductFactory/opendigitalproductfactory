@@ -411,11 +411,11 @@ describe("screen_dispatch_action — end-to-end envelope execution (BI-0F9C291C 
 
   it("returns no_manifest when no manifest is registered for the route", async () => {
     envelopeFindUniqueMock.mockResolvedValue(approvedEnvelope());
-    // ALL_MANIFESTS intentionally empty
-    const r = await call("screen_dispatch_action", { envelopeId: "env-1" }, { routeContext: "/test" });
+    const routeContext = "/test";
+    const r = await call("screen_dispatch_action", { envelopeId: "env-1" }, { routeContext });
     expect(r.success).toBe(false);
     expect(r.error).toBe("no_manifest");
-    expect(r.message).toMatch(/BI-6C9CC0EC/);
+    expect(r.message).toContain(routeContext);
   });
 
   it("returns action_not_in_manifest when manifestActionId isn't in the resolved manifest", async () => {
