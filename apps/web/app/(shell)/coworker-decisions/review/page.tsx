@@ -182,7 +182,7 @@ export default async function DecisionReviewPage({
       // inline capture loop's inbox (BI-9677364B).
       prisma.decisionInteraction.findMany({
         // BI-EB5E9BE3: ownership, not route. See owner-ruling-queue.ts.
-        where: ownerRulingQueueWhere(organizationProfileIds, Prisma.DbNull),
+        where: ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull),
         orderBy: { createdAt: "desc" },
         take: 20,
         select: {

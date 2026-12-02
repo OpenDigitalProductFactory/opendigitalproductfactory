@@ -18,15 +18,19 @@ import { retractionOf } from "./retract-superseded";
 export { UNRESOLVED_OUTCOMES } from "./human-escalation";
 
 /**
- * Rows that are never the owner's to rule on, regardless of profile:
- * platform/kernel judgement, and decisions bound to a build or task run
- * (those belong to their own gates, not the business inbox).
+ * Rows that are never the owner's to rule on, regardless of profile, stated
+ * as the clauses a row must pass: not a profession gate, not a kernel consult,
+ * not a principle_decide route. (Build- and task-bound rows are excluded in
+ * `ownerRulingQueueWhere`.) Each nullable column has an explicit NULL branch:
+ * SQL `NOT (col = x)` is NULL, not true, for a NULL column, which would drop
+ * legacy rows the in-process rule keeps (BI-713DF34D).
  */
-export function excludedFromOwnerRulingQueue(): Prisma.DecisionInteractionWhereInput[] {
+export function eligibleForOwnerRulingQueue(): Prisma.DecisionInteractionWhereInput[] {
   return [
-    { gateKey: "profession" },
-    { domainClass: "kernel-consult" },
-    { routeContext: { startsWith: "mcp:principle_decide" } },
+    { OR: [{ gateKey: null }, { NOT: { gateKey: "profession" } }] },
+    // domainClass is NOT NULL in the schema.
+    { NOT: { domainClass: "kernel-consult" } },
+    { OR: [{ routeContext: null }, { NOT: { routeContext: { startsWith: "mcp:principle_decide" } } }] },
   ];
 }
 
@@ -37,19 +41,19 @@ export function excludedFromOwnerRulingQueue(): Prisma.DecisionInteractionWhereI
  */
 export function ownerRulingQueueWhere(
   organizationProfileIds: readonly string[],
-  // `humanOutcome` is a JSON column, so "unanswered" is Prisma.DbNull rather
-  // than SQL NULL. It is injected so this module stays free of a Prisma runtime
-  // import and the rule lives in exactly one place.
+  // `humanOutcome` is a JSON column, and the in-process rule reads both SQL
+  // NULL and JSON null as unanswered, so callers pass Prisma.AnyNull. It is
+  // injected so this module stays free of a Prisma runtime import and the rule
+  // lives in exactly one place.
   unansweredSentinel: unknown,
 ): Prisma.DecisionInteractionWhereInput {
   return {
-    AND: [humanEscalationWhere()],
+    AND: [humanEscalationWhere(), ...eligibleForOwnerRulingQueue()],
     buildId: null,
     taskRunId: null,
     question: { not: "" },
     humanOutcome: { equals: unansweredSentinel as never },
     profileId: { in: [...organizationProfileIds] },
-    NOT: excludedFromOwnerRulingQueue(),
   };
 }
 
@@ -79,9 +83,10 @@ export function isOwnerRulingQueueRow(
   if (row.buildId !== null || row.taskRunId !== null) return false;
   if (!row.question) return false;
   if (row.humanOutcome !== null && row.humanOutcome !== undefined) return false;
-  if (row.gateKey === "profession") return false;
+  // Explicit NULL branches, matching eligibleForOwnerRulingQueue.
+  if (row.gateKey !== null && row.gateKey === "profession") return false;
   if (row.domainClass === "kernel-consult") return false;
-  if ((row.routeContext ?? "").startsWith("mcp:principle_decide")) return false;
+  if (row.routeContext !== null && row.routeContext.startsWith("mcp:principle_decide")) return false;
   if (!row.profileId || !organizationProfileIds.includes(row.profileId)) return false;
   return true;
 }
@@ -113,21 +118,29 @@ export const OWNER_RULING_OPEN_SELECT = {
   profileId: true, routeContext: true, domainClass: true, gateKey: true, outcomePayload: true,
 } as const;
 
+/** The Prisma null sentinels the write needs, injected like `unansweredSentinel`. */
+export type OwnerRulingNullSentinels = { AnyNull: unknown; JsonNull: unknown };
+
 /**
- * The write-side form of `isOpenForOwnerRuling` for one row (BI-713DF34D): the
- * queue predicate, the row's id, and the outcomePayload it was read with. A
+ * The write-side form of `isOpenForOwnerRuling` for one row read earlier
+ * (BI-713DF34D): the queue predicate, the row's id, and the outcomePayload it
+ * was read with. Pinning the payload makes the write compare-and-set: a
  * retraction rewrites outcomePayload, so a row withdrawn after it was read no
- * longer matches and a conditional update changes nothing.
+ * longer matches. Because the payload is pinned to the snapshot, the
+ * retraction check on the snapshot is the retraction check on the row; a
+ * snapshot already withdrawn matches nothing. outcomePayload is NOT NULL in
+ * the schema, so a null read is JSON null and is compared as such.
  */
 export function ownerRulingOpenWriteWhere(
   row: { id: string; outcomePayload?: unknown },
   organizationProfileIds: readonly string[],
-  dbNull: unknown,
+  nulls: OwnerRulingNullSentinels,
 ): Prisma.DecisionInteractionWhereInput {
-  const payload = row.outcomePayload === null || row.outcomePayload === undefined ? dbNull : row.outcomePayload;
+  if (retractionOf(row.outcomePayload)) return { id: { in: [] } };
+  const payload = row.outcomePayload === null || row.outcomePayload === undefined ? nulls.JsonNull : row.outcomePayload;
   return {
     AND: [
-      ownerRulingQueueWhere(organizationProfileIds, dbNull),
+      ownerRulingQueueWhere(organizationProfileIds, nulls.AnyNull),
       { id: row.id },
       { outcomePayload: { equals: payload as never } },
     ],

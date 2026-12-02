@@ -20,12 +20,13 @@ import { promoteStanceMaterial } from "@/lib/decision-perspective/stance-promoti
 import type { DecisionDomainClass } from "@/lib/decision-perspective/types";
 import { storeWikiPage } from "@/lib/wiki/embeddings";
 import { clusterDecisionReviewRowsSemantic } from "@/lib/decision/review-clustering";
-import { humanCaptureOutcome, humanEscalationWhere } from "@/lib/decision-perspective/human-escalation";
+import { humanCaptureOutcome } from "@/lib/decision-perspective/human-escalation";
 import {
   OWNER_RULING_OPEN_SELECT,
   isOpenForOwnerRuling,
   openForOwnerRuling,
   ownerRulingOpenWriteWhere,
+  ownerRulingQueueWhere,
 } from "@/lib/decision-perspective/owner-ruling-queue";
 import {
   buildStandingStancePage,
@@ -146,14 +147,10 @@ export async function captureOrgDecisionOutcomeAs(
   // filter is gone deliberately: BI-F5F2869D made domain a prior rather than a
   // gate because the same question gets bucketed differently by different
   // callers, and re-imposing the split here would strand the siblings again.
+  // BI-713DF34D: candidates come from the owner queue's own predicate (any
+  // route, as the review page lists them), within this row's profile.
   const clusterCandidates = await prisma.decisionInteraction.findMany({
-    where: {
-      profileId: row.profileId,
-      AND: [humanEscalationWhere()],
-      buildId: null,
-      routeContext: "/coworker-business",
-      humanOutcome: { equals: Prisma.DbNull },
-    },
+    where: { AND: [ownerRulingQueueWhere(organizationProfileIds, Prisma.AnyNull), { profileId: row.profileId }] },
     orderBy: { createdAt: "desc" },
     select: { ...OWNER_RULING_OPEN_SELECT, id: true, interactionId: true },
   });
@@ -187,7 +184,7 @@ export async function captureOrgDecisionOutcomeAs(
       // out of the owner's queue since it was read changes nothing. The count
       // the database returns is the receipt.
       const primary = await tx.decisionInteraction.updateMany({
-        where: ownerRulingOpenWriteWhere(row, organizationProfileIds, Prisma.DbNull),
+        where: ownerRulingOpenWriteWhere(row, organizationProfileIds, Prisma),
         data: {
           chosenOptionId: v.chosenOptionId,
           humanOutcome: {
@@ -231,7 +228,7 @@ export async function captureOrgDecisionOutcomeAs(
       // is not counted.
       for (const sibling of siblings) {
         const closed = await tx.decisionInteraction.updateMany({
-          where: ownerRulingOpenWriteWhere(sibling, organizationProfileIds, Prisma.DbNull),
+          where: ownerRulingOpenWriteWhere(sibling, organizationProfileIds, Prisma),
           data: { humanOutcome: { ...ownerOutcome, type: "clustered-owner-answer", chosenOptionId: null } },
         });
         closedCount += closed.count;

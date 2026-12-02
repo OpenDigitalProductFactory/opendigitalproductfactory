@@ -577,7 +577,15 @@ over `platform-copy-only` and `required-plain-question`):
    moved since it was read changes nothing. If the answered row loses that
    race, nothing is recorded and the owner is told it was already answered or
    withdrawn. The count of questions closed is the sum of the rows the
-   database reports it changed.
+   database reports it changed. The SQL form and the in-process form agree on
+   every row, checked on PostgreSQL by the real Prisma client: nullable
+   columns (`gateKey`, `routeContext`) have explicit NULL branches, because
+   SQL `NOT (col = x)` is not true for a NULL column and would refuse legacy
+   rows the page still offers. An unanswered `humanOutcome` is SQL NULL or
+   JSON null (`AnyNull`), and an `outcomePayload` read as null is compared as
+   JSON null (the column is NOT NULL). The questions one answer can close come
+   from the same queue predicate, any route, within the answered row's
+   profile.
 6. **An explicit choice.** No option is preselected, the recommendation
    included. When options are offered, one must be chosen before the record
    button enables, and the button names it ("Record: Do not allow it").
@@ -622,7 +630,19 @@ option on two lines). With the recorded question in full it starts at 845px,
 below the first viewport. The standing terms stay explicit at the control:
 the checkbox says the answer becomes the standing answer for equivalent
 future questions, published as business policy, and the scope line adds
-"Also equivalent future questions." when it is checked. Human comprehension time is unmeasured until an operator
+"Also equivalent future questions." when it is checked.
+
+Inside the app shell (real ShellLayout, Header, AppRail and breadcrumb around
+the same page content, owner navigation, coworker panel not docked), the
+every-input-bound case fits a desktop screen: at 1440×900 the record button
+ends at 638px on arrival and with an option chosen, and at 658px with the
+standing box checked. The test render drops the shell's `clamp()` page
+padding, so add up to 24px (at most 682px). On a phone it does not fit yet:
+at 390×844 the header ends at 61px and the stacked navigation rail at 214px,
+so the record button ends at about 1127px, below the first screen. Acceptance
+for this change is the route content at 390px and the full shell at desktop;
+the phone shell is BI-12EC3794 (compact the stacked rail or keep Record in
+view). Human comprehension time is unmeasured until an operator
 trial runs.
 
 ### Non-goals
