@@ -90,6 +90,35 @@ do not reset attempts, replay exhausted tasks or invent a caller key.
 
 ## Task-specific operating rules
 
+**Defect prevention is part of completion.** Before closing a classified
+defect or declared break-fix, add a `## Prevention` heading to the item body
+with exactly one of the following entries:
+
+- `Backlog: BI-HARDENING` links to owned, non-retired work in the same scope.
+- `Merged PR: #123` cites an implementation change on the canonical trunk.
+  The squash commit must record `Prevents BI-EXAMPLE` on its own line and must
+  not have been reverted. Use this form only where the reference may be
+  included in that repository.
+- `No prevention: DI-1234567890AB — Reason prevention is not possible` cites
+  the owning decision gate. Use the question
+  `Prevention exception for BI-EXAMPLE: Reason prevention is not possible` and
+  the option ID `no-prevention-possible`. The decided recommendation and
+  recorded choice must both be that option. A recommendation on its own does
+  not permit closure.
+
+This adds no new approval or review to routine repairs. It does not waive
+delivery evidence, independent acceptance where owed, or the break-fix
+post-implementation review. Removing duplicate or obsolete demand is
+retirement, not a fix.
+
+On a confirmed recurrence, record attributed failure evidence on the
+original item after its last completion. Call `update_backlog_item_status`
+with `status: "open"` and that activity's `recurrenceEvidenceId`. The original
+and its recorded linked prevention return to active work together. An
+already-active follow-up keeps its current state. If prevention was a merged
+PR or a decision, that record stays immutable, and the next closure cannot
+reuse it. A distinct failure still gets its own item.
+
 - **Backlog lives in PostgreSQL** (`Epic`, `BacklogItem`) — always query live state before planning or changing backlog work. Use the DPF MCP backlog tools first; a direct-DB fallback must be explicit and stated in the response. → [kernel principle](../professions/portfolio-management/wiki/backlog-lives-in-postgresql.md)
 - **Work enters as a backlog item; plan before you build.** Specs and plans live under `docs/superpowers/`; check for an existing design before writing a new one, and give a plan live backlog coverage before implementing it. Epic overlap is the §1 check applied to the backlog.
 - **Update status in the DB immediately on completing items**, and record execution evidence as canonical-runtime evidence.

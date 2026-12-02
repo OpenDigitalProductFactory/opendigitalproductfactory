@@ -22,7 +22,7 @@ type Row = Record<string, unknown>;
 function fixture(args: { shape?: string; item?: Record<string, unknown>; activities?: Row[] } = {}) {
   const item = {
     id: "row-1", itemId: "BI-1", status: "awaiting-acceptance", workType: "bug",
-    type: "product", source: "user-request", title: "A product fix", body: null,
+    type: "product", source: "user-request", title: "A product fix", body: "## Prevention\n\nBacklog: BI-HARDEN",
     // Product-linked: NOT direct-merge platform work, so the old rule kept it open.
     scopeKind: "platform", archetypeCategories: [], archetypeIds: [], organizationId: "org-1", epicId: null,
     claimedAt: new Date("2026-10-20T07:00:00.000Z"), createdAt: new Date("2026-10-20T06:00:00.000Z"),
@@ -34,7 +34,14 @@ function fixture(args: { shape?: string; item?: Record<string, unknown>; activit
   const stored = (args.activities ?? []).map(row => ({ backlogItemId: item.id, gateKey: null, ...row }));
   const client = {
     $queryRawUnsafe: vi.fn(async () => []),
-    backlogItem: { findFirst: vi.fn(async () => item), findUnique: vi.fn(async () => item), updateMany },
+    backlogItem: {
+      findFirst: vi.fn(async () => item),
+      findUnique: vi.fn(async (query?: { where: { itemId?: string } }) =>
+        query?.where.itemId === "BI-HARDEN"
+          ? { ...item, id: "row-harden", itemId: "BI-HARDEN", status: "open", body: null }
+          : item),
+      updateMany,
+    },
     backlogItemActivity: {
       findMany: vi.fn(async () => stored),
       create: vi.fn(async (input: never) => { creates.push(input); return input; }),
@@ -161,7 +168,7 @@ describe("the terminal transition records a bounded obligation (AC-CFD-1, AC-CFD
   });
 
   it("a customer-reported merged item is done and owes exactly the submitter question", async () => {
-    const { result, payload } = await close({ body: "Reported.\n[origin:ecosystem-upstream-issue:acme/repo#7]" });
+    const { result, payload } = await close({ body: "Reported.\n[origin:ecosystem-upstream-issue:acme/repo#7]\n\n## Prevention\n\nBacklog: BI-HARDEN" });
     expect(result.ok).toBe(true);
     expect(payload).toMatchObject({ to: "done", acceptanceObligation: "pending-submitter-confirmation", customerReported: true });
   });

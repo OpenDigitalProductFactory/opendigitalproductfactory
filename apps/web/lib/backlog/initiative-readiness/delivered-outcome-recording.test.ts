@@ -24,7 +24,7 @@ const allowed: InitiativeReadinessDecision = {
   evaluatedAt: "2026-10-28T08:00:00.000Z",
 };
 
-function fakeDb(casCount = 1) {
+function fakeDb(casCount = 1, overrides: Record<string, unknown> = {}, target: unknown = null) {
   const statements: string[] = [];
   const item = {
     id: "row-1", itemId: "BI-1", status: "in-progress", workType: "feature",
@@ -32,19 +32,22 @@ function fakeDb(casCount = 1) {
     archetypeCategories: [], archetypeIds: [], organizationId: null, epicId: null,
     claimedAt: new Date("2026-10-28T07:00:00.000Z"), createdAt: new Date("2026-10-28T06:00:00.000Z"),
     digitalProductId: null, activeBuild: null, productObjectiveWork: [],
+    ...overrides,
   };
   const tx = {
     $queryRawUnsafe: vi.fn(async () => []),
     $executeRawUnsafe: vi.fn(async (query: string) => { statements.push(query); return 0; }),
     backlogItem: {
       findFirst: vi.fn(async () => item),
-      findUnique: vi.fn(async () => item),
+      findUnique: vi.fn(async (args: { where: { itemId?: string } }) => args.where.itemId ? target : item),
       updateMany: vi.fn(async () => ({ count: casCount })),
     },
     backlogItemActivity: {
       findMany: vi.fn(async () => []),
+      findFirst: vi.fn<() => Promise<{ recordedAt: Date } | null>>().mockResolvedValue(null),
       create: vi.fn(async (args: unknown) => args),
     },
+    decisionInteraction: { findFirst: vi.fn<(args: unknown) => Promise<{ id: string } | null>>().mockResolvedValue(null) },
     authorizationDecisionLog: { create: vi.fn(async (args: unknown) => args) },
   };
   return { tx, statements, db: { $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx) } };
@@ -77,7 +80,12 @@ const dependencies = {
     artifactHints: { hasSpec: false, hasPlan: false }, planArtifact: null, decision: allowed }) as never,
 };
 
-function complete(fake: ReturnType<typeof fakeDb>, recordDeliveredOutcome: (tx: unknown, input: { backlogItemRowId: string; observedAt: Date }) => Promise<unknown>) {
+function complete(
+  fake: ReturnType<typeof fakeDb>,
+  recordDeliveredOutcome: (tx: unknown, input: { backlogItemRowId: string; observedAt: Date }) => Promise<unknown>,
+  resolvePreventionPr?: (input: { itemId: string; pullRequest: number; after: Date | null }) => Promise<string | null>,
+  additionalData?: Record<string, unknown>,
+) {
   return completeBacklogItemTransition({
     db: fake.db as never,
     itemId: "BI-1",
@@ -87,12 +95,103 @@ function complete(fake: ReturnType<typeof fakeDb>, recordDeliveredOutcome: (tx: 
     actor,
     authority,
     evaluatedAt: "2026-10-28T08:00:00.000Z",
-    dependencies,
+    ...(additionalData ? { additionalData } : {}),
+    dependencies: { ...dependencies, ...(resolvePreventionPr ? { resolvePreventionPr } : {}) },
     recordDeliveredOutcome,
   });
 }
 
 describe("delivered outcome recording on the done transition", () => {
+  it("refuses a merged defect with no prevention before changing status or recording delivery", async () => {
+    const fake = fakeDb(1, { workType: "bug" });
+    const recorder = vi.fn(async () => ({ recorded: true }));
+
+    const result = await complete(fake, recorder);
+
+    expect(result).toMatchObject({ ok: false, code: "PREVENTION_EVIDENCE_REQUIRED" });
+    expect(fake.tx.backlogItem.updateMany).not.toHaveBeenCalled();
+    expect(recorder).not.toHaveBeenCalled();
+  });
+
+  it("accepts and records an owned linked prevention before recording the outcome", async () => {
+    const fake = fakeDb(1, { workType: "bug", body: "## Prevention\n\nBacklog: BI-HARDEN" }, {
+      id: "row-2", itemId: "BI-HARDEN", body: null, organizationId: null, scopeKind: "platform", status: "open",
+    });
+    const recorder = vi.fn(async () => undefined);
+    expect((await complete(fake, recorder)).ok).toBe(true);
+    expect(fake.tx.backlogItemActivity.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ kind: "status_change", payload: expect.objectContaining({
+        prevention: { kind: "backlog", itemId: "BI-HARDEN" },
+      }) }),
+    });
+    expect(recorder).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the proposed classification and proposed prevention when an editor closes in the same write", async () => {
+    const target = { id: "row-2", itemId: "BI-HARDEN", body: null, organizationId: null, scopeKind: "platform", status: "open" };
+    const fake = fakeDb(1, {}, target);
+    const record = vi.fn();
+    expect(await complete(fake, record, undefined, { workType: "bug" })).toMatchObject({
+      ok: false, code: "PREVENTION_EVIDENCE_REQUIRED",
+    });
+    expect(record).not.toHaveBeenCalled();
+    expect((await complete(fake, record, undefined, { workType: "bug", body: "## Prevention\n\nBacklog: BI-HARDEN" })).ok).toBe(true);
+  });
+
+  it("requires prevention even on a declared break-fix filed as a non-bug", async () => {
+    const fake = fakeDb();
+    fake.tx.backlogItemActivity.findMany.mockResolvedValue([{ kind: "break_fix_declared" }] as never);
+    expect(await complete(fake, vi.fn())).toMatchObject({ ok: false, code: "PREVENTION_EVIDENCE_REQUIRED" });
+  });
+
+  it("rejects a retired or foreign prevention item even when its ID resolves", async () => {
+    const item = { workType: "bug", body: "## Prevention\n\nBacklog: BI-HARDEN" };
+    const related = { id: "row-2", itemId: "BI-HARDEN", body: null, organizationId: null, scopeKind: "platform", status: "open" };
+    for (const target of [{ ...related, status: "retired" }, { ...related, organizationId: "other-org" }]) {
+      const fake = fakeDb(1, item, target);
+      expect(await complete(fake, vi.fn())).toMatchObject({ ok: false, code: "PREVENTION_EVIDENCE_REQUIRED" });
+      expect(fake.tx.backlogItem.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it("accepts a landed prevention PR and records the immutable squash SHA", async () => {
+    const fake = fakeDb(1, { workType: "bug", body: "## Prevention\n\nMerged PR: #123" });
+    const sha = "a".repeat(40);
+    const read = vi.fn(async () => sha);
+    expect((await complete(fake, vi.fn(), read)).ok).toBe(true);
+    expect(read).toHaveBeenCalledWith({ itemId: "BI-1", pullRequest: 123, after: null });
+    expect(fake.tx.backlogItemActivity.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ kind: "status_change", payload: expect.objectContaining({
+        prevention: { kind: "pull-request", pullRequest: 123, commitSha: sha },
+      }) }),
+    });
+  });
+
+  it("refuses if the named PR did not land prevention for the current attempt", async () => {
+    const fake = fakeDb(1, { workType: "bug", body: "## Prevention\n\nMerged PR: #123" });
+    const after = new Date("2026-10-27T08:00:00.000Z");
+    fake.tx.backlogItemActivity.findFirst.mockResolvedValue({ recordedAt: after });
+    const read = vi.fn(async () => null);
+    expect(await complete(fake, vi.fn(), read)).toMatchObject({ ok: false, code: "PREVENTION_EVIDENCE_REQUIRED" });
+    expect(read).toHaveBeenCalledWith({ itemId: "BI-1", pullRequest: 123, after });
+  });
+
+  it("accepts no-prevention only with a recorded decision for the same item, scope and reason", async () => {
+    const fake = fakeDb(1, { workType: "bug", body: "## Prevention\n\nNo prevention: DI-1234567890AB — Vendor contract precludes changes." });
+    const recorder = vi.fn(async () => undefined);
+    expect(await complete(fake, recorder)).toMatchObject({ ok: false, code: "PREVENTION_EVIDENCE_REQUIRED" });
+    expect(recorder).not.toHaveBeenCalled();
+    fake.tx.decisionInteraction.findFirst.mockResolvedValue({ id: "decision-row" });
+    expect((await complete(fake, recorder)).ok).toBe(true);
+    expect(fake.tx.decisionInteraction.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        interactionId: "DI-1234567890AB", profile: { ownerOrganizationId: null },
+        gateKey: "kernel-consult", escalationRoute: "decided", chosenOptionId: "no-prevention-possible",
+        question: "Prevention exception for BI-1: Vendor contract precludes changes.",
+      }),
+    }));
+  });
+
   it("records the delivered item's outcome inside the transition, behind a savepoint", async () => {
     const fake = fakeDb();
     const recorder = vi.fn(async () => ({ recorded: true }));
