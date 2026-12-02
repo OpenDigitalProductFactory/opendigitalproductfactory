@@ -8,12 +8,9 @@
 // An acknowledgement means only that the intent committed: the effects run
 // afterwards on the effect worker, which reports each result as a command.
 
-import { hasAuthorReview, roomHasAuthorSession, type PrAuthorReviewBinding } from "@/lib/build/pr-author-review";
-import { prisma } from "@dpf/db";
+import { prisma, type Prisma } from "@dpf/db";
+import type { RuntimeCommandAdmission } from "./command-admission";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
-import { resolvePrFollowThroughPosture } from "@/lib/build/pr-follow-through-posture";
-import { lockWorkroomPostureDefault } from "@/lib/work-management/workroom-posture-defaults";
-import { isEligiblePrCustodyRoom, readPrCustodyRecord, repairDispatchCommandId, repairDispatchDeadline, repairReservationKey, type DispatchPhase, type PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { executionHostRef } from "@/lib/agent-toolchain/execution-host-registry";
 import { revalidatePortalContext } from "@/lib/portal-context/invalidation";
 import { publishRecordedWorkCapsuleActivity } from "@/lib/work-capsules/activity-events";
@@ -31,7 +28,7 @@ import { insertEffects, PROTECTED_LAUNCH_EFFECT_KIND, retireEffects, settleEffec
 
 export type RuntimeCommitInput = {
   capsuleId: string; commandId: string; command: RuntimeCommand; actor: WorkCapsuleActor;
-  prAuthorReview?: PrAuthorReviewBinding; prRepair?: PrRepairBinding; expectedRuntimeGeneration?: string;
+  admit?: RuntimeCommandAdmission; expectedRuntimeGeneration?: string;
 };
 
 /** The stored reply, or null when the room does not exist. */
@@ -144,9 +141,6 @@ export class StaleEffectSettlementError extends Error {
 
 class RoomNotFoundError extends Error {}
 
-export class PrRepairAuthorityChangedError extends Error {}
-export class PrRepairReservationExpiredError extends Error {}
-
 type CommitTx = CapsuleDb & {
   workItemMessage: { update(args: unknown): Promise<unknown> };
   $queryRaw<T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -174,61 +168,18 @@ export function createRuntimeCommitter(deps: { db?: unknown; now?: () => Date } 
         target: { kind: "workroom", id: input.capsuleId },
         actor: { userId: input.actor.userId, agentId: input.actor.agentId },
         run: async (receiptTx) => {
-          const tx = receiptTx as unknown as CommitTx & Pick<typeof prisma, "externalEvidenceRecord" | "taskRun">;
+          const tx = receiptTx as unknown as CommitTx;
           const room = await tx.workroom.findUnique({ where: { capsuleId: input.capsuleId }, select: {
-            id: true, workspaceState: true, headSha: true, baseSha: true, executorRef: true, executorKind: true, archivedAt: true, status: true, updatedAt: true, scopeClaims: true,
-            featureBuildId: true, repositoryFullName: true, headBranch: true, baseBranch: true, pullRequestNumber: true, pullRequestUrl: true,
+            id: true, workspaceState: true,
           } });
           if (!room) throw new RoomNotFoundError();
           const before = readStoredRuntimeSession(room.workspaceState);
-          const review = input.prAuthorReview;
-          if (review) {
-            if (room.archivedAt || isTerminalCapsuleStatus(room.status) || room.updatedAt.toISOString() !== review.updatedAt
-              || room.headSha !== review.headSha || room.baseSha !== review.baseSha || room.pullRequestNumber !== review.prNumber
-              || room.pullRequestUrl !== review.prUrl || !roomHasAuthorSession(room)
-              || !input.expectedRuntimeGeneration || before?.generation !== input.expectedRuntimeGeneration
-              || input.command.type !== "turn.request" || input.commandId !== `author-review:${review.headSha}`) {
-              throw new PrRepairAuthorityChangedError("Author review binding changed before turn acceptance");
-            }
-            const platformDefault = await lockWorkroomPostureDefault(tx);
-            if (!resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
-              platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null }).actuationAllowed) {
-              throw new PrRepairAuthorityChangedError("Room posture changed before author turn acceptance");
-            }
-            if (await hasAuthorReview(tx, room.id, input.capsuleId, review.headSha)) {
-              return { reply: { outcome: "review-exists" }, roomRowId: room.id, activityIds: [] };
-            }
-          }
-          const repair = input.prRepair;
-          if (repair && (room.archivedAt || isTerminalCapsuleStatus(room.status)
-            || !isEligiblePrCustodyRoom(room) || room.headSha !== repair.headSha
-            || room.updatedAt.toISOString() !== repair.expectedUpdatedAt
-            || room.repositoryFullName?.toLowerCase() !== repair.repositoryFullName.toLowerCase()
-            || room.headBranch !== repair.headBranch || room.pullRequestNumber !== repair.prNumber
-            || room.pullRequestUrl !== repair.prUrl
-            || readPrCustodyRecord(room.workspaceState)?.accountableOwnerPrincipalId !== repair.accountableOwnerPrincipalId
-            || (input.command.type === "session.open" ? before?.status === "supervised"
-              : input.command.type !== "turn.request" || before?.status !== "supervised"
-                || !input.expectedRuntimeGeneration || before.generation !== input.expectedRuntimeGeneration))) {
-            throw new PrRepairAuthorityChangedError("PR repair custody or runtime state changed before acceptance");
-          }
-          if (repair) {
-            const platformDefault = await lockWorkroomPostureDefault(tx);
-            const posture = resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
-              platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null });
-            if (!posture.actuationAllowed) throw new PrRepairAuthorityChangedError("Workroom posture no longer permits repair actuation");
-            const phase: DispatchPhase = input.commandId === repairDispatchCommandId("startup-retry", repair.headSha)
-              ? "startup-retry" : "initial";
-            const reservation: { recordedAt: Date } | null | undefined = await tx.workroomActivity.findFirst?.({
-              where: repairReservationKey(room.id, repair.headSha, phase), select: { recordedAt: true },
+          if (input.admit) {
+            const reply = await input.admit(receiptTx as unknown as Prisma.TransactionClient, {
+              capsuleId: input.capsuleId, commandId: input.commandId, commandType: input.command.type,
+              session: before, expectedRuntimeGeneration: input.expectedRuntimeGeneration, now: clock,
             });
-            // runReceiptedCommand already holds the room row lock. The delivery
-            // projection uses that same lock before considering expiry final.
-            if (input.commandId !== repairDispatchCommandId(phase, repair.headSha)
-              || (phase === "startup-retry" && input.command.type !== "session.open")
-              || !reservation || !(clock() < repairDispatchDeadline(new Date(reservation.recordedAt)))) {
-              throw new PrRepairReservationExpiredError("PR repair reservation missing or expired before acceptance");
-            }
+            if (reply) return { reply, roomRowId: room.id, activityIds: [] };
           }
           const decision = decideRuntimeCommand({ session: before }, input.commandId, input.command);
           const run = tx;

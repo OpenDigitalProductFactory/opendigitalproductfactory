@@ -2,10 +2,14 @@ import type { PrismaClient } from "@dpf/db";
 import type { GithubPrObservation } from "./github-pr-readiness";
 import { LEGACY_CHANGE_REVIEW_RECEIPT_SCHEMA_VERSION } from "@/lib/change-review/semantic-change-review";
 import { readStoredRuntimeSession } from "@/lib/workroom-runtime/supervised-session";
+import { RuntimeAdmissionRefused, type RuntimeCommandAdmission } from "@/lib/workroom-runtime/command-admission";
+import { isTerminalCapsuleStatus } from "@/lib/work-capsules/work-capsule-branch-identity";
+import { lockWorkroomPostureDefault } from "@/lib/work-management/workroom-posture-defaults";
+import { resolvePrFollowThroughPosture } from "./pr-follow-through-posture";
 
 type ReviewDb = Pick<PrismaClient, "taskRun" | "externalEvidenceRecord">;
 
-export type PrAuthorReviewBinding = { headSha: string; baseSha: string; prNumber: number; prUrl: string; updatedAt: string };
+type PrAuthorReviewBinding = { headSha: string; baseSha: string; prNumber: number; prUrl: string; updatedAt: string };
 
 export async function hasAuthorReview(db: ReviewDb, roomId: string, capsuleId: string, headSha: string) {
   // A negative or inconclusive receipt still belongs to the review recovery path.
@@ -41,6 +45,29 @@ export function roomHasAuthorSession(room: Pick<AuthorRoom, "workspaceState" | "
     && (room.executorRef === session.threadId || room.executorRef === `${room.executorKind}-${session.threadId}`));
 }
 
+/** Runs under the same room lock as command acceptance and outbox insertion. */
+export function admitPrAuthorReview(binding: PrAuthorReviewBinding): RuntimeCommandAdmission {
+  return async (tx, input) => {
+    const room = await tx.workroom.findUnique({ where: { capsuleId: input.capsuleId }, select: {
+      id: true, archivedAt: true, status: true, updatedAt: true, headSha: true, baseSha: true,
+      pullRequestNumber: true, pullRequestUrl: true, executorKind: true, executorRef: true, workspaceState: true, scopeClaims: true,
+    } });
+    if (!room || room.archivedAt || isTerminalCapsuleStatus(room.status) || room.updatedAt.toISOString() !== binding.updatedAt
+      || room.headSha !== binding.headSha || room.baseSha !== binding.baseSha || room.pullRequestNumber !== binding.prNumber
+      || room.pullRequestUrl !== binding.prUrl || !roomHasAuthorSession(room)
+      || !input.expectedRuntimeGeneration || input.session?.generation !== input.expectedRuntimeGeneration
+      || input.commandType !== "turn.request" || input.commandId !== `author-review:${binding.headSha}`) {
+      throw new RuntimeAdmissionRefused("repair_authority_changed", "Author review binding changed before turn acceptance");
+    }
+    const platformDefault = await lockWorkroomPostureDefault(tx);
+    if (!resolvePrFollowThroughPosture({ scopeClaims: room.scopeClaims, executorKind: room.executorKind,
+      platformDefaultActionBoundary: platformDefault?.actionBoundary ?? null }).actuationAllowed) {
+      throw new RuntimeAdmissionRefused("repair_authority_changed", "Room posture changed before author turn acceptance");
+    }
+    if (await hasAuthorReview(tx, room.id, input.capsuleId, binding.headSha)) return { outcome: "review-exists" };
+  };
+}
+
 /** Returns the head requiring room attention, or null when no author handoff is owed. */
 export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClient, "workroomActivity" | "workroomEffect">,
   room: AuthorRoom & { executorKind: string | null }, pr: GithubPrObservation): Promise<string | null> {
@@ -66,7 +93,7 @@ export async function requestMissingAuthorReview(db: ReviewDb & Pick<PrismaClien
     return effect && ["failed", "retired", "cancelled"].includes(effect.status) ? headSha : null;
   }
   const result = await runtime.turn({ capsuleId: room.capsuleId, commandId,
-    prAuthorReview: { headSha, baseSha, prNumber: pr.number, prUrl: pr.url, updatedAt: room.updatedAt.toISOString() },
+    admit: admitPrAuthorReview({ headSha, baseSha, prNumber: pr.number, prUrl: pr.url, updatedAt: room.updatedAt.toISOString() }),
     prompt: `PR #${pr.number} needs your failure analysis. Confirm the Workroom and PR still have head ${headSha}. If no code-change review exists or is in flight, submit review_semantic_change with your failure analysis, verification evidence and artifactSource ${JSON.stringify({ baseSha, headSha })}. Do not change source or open another session.` });
   return result.success ? null : headSha;
 }

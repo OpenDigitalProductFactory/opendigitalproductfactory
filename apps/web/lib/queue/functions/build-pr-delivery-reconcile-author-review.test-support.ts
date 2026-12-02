@@ -29,7 +29,7 @@ export function registerAuthorReviewTests({ mocks, room, observation, runBuildPr
       mocks.reviewTurn.mockResolvedValue({ success: true });
       await runBuildPrDeliveryReconcile();
       expect(mocks.reviewTurn).toHaveBeenCalledWith(expect.objectContaining({
-        capsuleId: "WC-X", commandId: `author-review:${head}`,
+        capsuleId: "WC-X", commandId: `author-review:${head}`, admit: expect.any(Function),
         prompt: expect.stringContaining("review_semantic_change"),
       }));
       expect(mocks.reviewTurn.mock.calls[0]![0].prompt).toContain("artifactSource");

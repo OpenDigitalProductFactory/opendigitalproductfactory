@@ -6,6 +6,7 @@
 // verification mode (pr-ci-verify.ts) reuses exactly these without importing
 // the FeatureBuild gauntlet path, which closes an import cycle through the MCP
 // tool registry. pr-ci-repair.ts re-exports everything here; behaviour is unchanged.
+import { admitPrRepair } from "./pr-repair-admission";
 import { isRecord } from "@/lib/shared/coerce";
 import type { RuntimeProvider } from "@/lib/executor-drivers/types";
 import { isEligiblePrCustodyRoom, notDispatchedPrefix, repairDispatchDeadline, repairReservationKey, type DispatchPhase, type PrRepairBinding } from "./pr-custody-contract";
@@ -308,11 +309,11 @@ export function productionWorkroomRepairDeps(github: PrCiRepairGithub | undefine
         connectionId: input.connectionId,
         actor: input.actor,
         prompt: input.prompt,
-        prRepair: input.prRepair, repairCommandId: input.repairCommandId,
+        admit: admitPrRepair(input.prRepair), commandId: input.repairCommandId,
       });
     },
     async sendTurn(input) {
-      return (await runtime()).turn({ capsuleId: input.capsuleId, prompt: input.prompt, steer: false, prRepair: input.prRepair, commandId: input.repairCommandId });
+      return (await runtime()).turn({ capsuleId: input.capsuleId, prompt: input.prompt, steer: false, admit: admitPrRepair(input.prRepair), commandId: input.repairCommandId });
     },
     async recordActivity(input) {
       const activity = await (await db()).workroomActivity.create({
