@@ -33,6 +33,9 @@ import {
   classifyGateOutcome,
 } from "./sandbox-freshness.mjs";
 
+import { classifyGateExit } from "./gate-exit-classification.mjs";
+import { classifySlotRecord } from "./pregate-status.mjs";
+
 const GATE_ARGV = ["/usr/bin/node", "/repo/scripts/gate-worktree.mjs", "--branch", "fix/x"];
 
 test("host-runner pins are inserted before the child separator without changing child argv", () => {
@@ -522,6 +525,52 @@ for (const [label, stopCode] of [["cancelled", EXIT_WAIT_CANCELLED], ["source-dr
     assert.equal(result.attempts, 1);
     assert.equal(attempts, 1);
     assert.equal(result.outcome.evidence, "unrun");
+  });
+}
+
+for (const [code, detail, remedy] of [
+  [12, "local-ci-source-objects-missing: " + "a".repeat(40), /(?:restore|hydrate|fetch).*lane/i],
+  [13, "local-ci-foreign-scratch: DPF_WORKTREE_BASE", /DPF_WORKTREE_BASE/],
+]) {
+  test(`persistent source refusal ${code} stops the resumer after one attempt with no verdict`, async () => {
+    let starts = 0;
+    const result = await resumeUntilAdmitted({
+      random: () => 1,
+      gateArgv: ["/repo/scripts/gate-worktree.mjs"],
+      intervalMs: 10,
+      deadlineMs: 3_600_000,
+      env: {},
+      now: () => 0,
+      sleepFn: async () => { throw new Error("persistent source refusal must not retry"); },
+      spawnFn: () => {
+        starts += 1;
+        return { once(e, h) { if (e === "exit") queueMicrotask(() => h(code)); } };
+      },
+    });
+    assert.equal(starts, 1);
+    assert.equal(result.attempts, 1);
+    assert.equal(result.code, code);
+    assert.equal(result.outcome.evidence, "inconclusive");
+
+    const outcome = classifyGateOutcome({ gateExitCode: code, gateOutput: detail });
+    assert.equal(outcome.status, "blocked_control_plane_starvation");
+    assert.equal(outcome.productEvidence, false);
+    assert.match(outcome.summary, remedy);
+    if (code === 12) assert.ok(outcome.summary.includes("a".repeat(40)), outcome.summary);
+
+    const dispatch = classifyGateExit({ code, output: detail });
+    assert.equal(dispatch.verdict, "none");
+    assert.equal(dispatch.retry, false);
+
+    const headSha = "b".repeat(40);
+    const status = classifySlotRecord({
+      state: { sha: headSha, branch: "fix/topic", status: outcome.status, failureReason: outcome.summary },
+      headSha,
+      headBranch: "fix/topic",
+    });
+    assert.equal(status.verdict, "INCONCLUSIVE");
+    assert.match(status.reason, remedy);
+    if (code === 12) assert.ok(status.reason.includes("a".repeat(40)), status.reason);
   });
 }
 

@@ -88,22 +88,24 @@ test("offline accepted-base operation requires an explicit flag", () => {
   assert.doesNotMatch(run.plan, /--fetch-base/);
 });
 
-test("refuses missing accepted source objects before touching the slot workspace", (t) => {
+function partialSourceFixture(t, { mergeBaseOnly = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "dpf-local-ci-partial-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const seed = join(dir, "seed");
   const store = join(dir, "store");
   const lane = join(dir, "lane");
-  const probe = join(dir, "checkout-probe");
-  const slotBase = join(dir, "slots");
+  const slots = join(dir, "slots");
+  const scratch = join(slots, ".local-ci-runner");
   const metadataFile = join(dir, "metadata.json");
-  const env = { ...process.env,
+  const traceFile = join(dir, "git-trace.jsonl");
+  const env = {
+    ...process.env,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: join(dir, "no-global-git-config"),
     GIT_CONFIG_COUNT: "0",
     GIT_NO_LAZY_FETCH: "1",
     DPF2_CI_SLOT_LOCK: join(dir, "no-dpf2-reservation"),
-    DPF_WORKTREE_BASE: slotBase,
+    DPF_WORKTREE_BASE: slots,
     DPF_LOCAL_CI_METADATA_FILE: metadataFile,
   };
   const runGit = (cwd, ...args) => spawnSync("git", args, { cwd, env, encoding: "utf8" });
@@ -121,47 +123,163 @@ test("refuses missing accepted source objects before touching the slot workspace
   ok(seed, "add", "source.txt");
   ok(seed, "commit", "-m", "historic");
   const historicalBlob = ok(seed, "rev-parse", "HEAD:source.txt");
-  writeFileSync(join(seed, "source.txt"), "lane baseline content\n");
-  ok(seed, "commit", "-am", "lane baseline");
+  writeFileSync(join(seed, "source.txt"), "common baseline content\n");
+  ok(seed, "commit", "-am", "common baseline");
   const laneBase = ok(seed, "rev-parse", "HEAD");
-  const laneBlob = ok(seed, "rev-parse", "HEAD:source.txt");
+  const mergeBlob = ok(seed, "rev-parse", "HEAD:source.txt");
+  if (mergeBaseOnly) {
+    ok(seed, "switch", "-c", "candidate");
+    writeFileSync(join(seed, "source.txt"), "candidate-only content\n");
+    ok(seed, "commit", "-am", "candidate");
+  }
+  const candidate = ok(seed, "rev-parse", "HEAD");
+  const candidateBlob = ok(seed, "rev-parse", "HEAD:source.txt");
+  ok(seed, "switch", "main");
   ok(dir, "clone", "--no-checkout", "--filter=blob:none", pathToFileURL(seed).href, store);
-  ok(store, "fetch", "--no-tags", "--no-write-fetch-head", "origin", laneBlob);
-  ok(store, "worktree", "add", "-b", "candidate", lane, laneBase);
-  ok(store, "worktree", "add", "--detach", probe, laneBase);
+  ok(store, "config", "user.name", "Checkout Fixture");
+  ok(store, "config", "user.email", "fixture@example.invalid");
+  ok(store, "fetch", "--no-tags", "--no-write-fetch-head", "origin", candidateBlob);
+  ok(store, "worktree", "add", "-b", "candidate", lane, candidate);
 
   writeFileSync(join(seed, "source.txt"), "new accepted content\n");
   ok(seed, "commit", "-am", "new accepted base");
   const accepted = ok(seed, "rev-parse", "HEAD");
-  const missing = ok(seed, "rev-parse", "HEAD:source.txt");
+  const acceptedBlob = ok(seed, "rev-parse", "HEAD:source.txt");
   ok(lane, "fetch", "--no-tags", "origin", "main");
   assert.equal(ok(lane, "rev-parse", "origin/main"), accepted);
+  if (mergeBaseOnly) ok(lane, "fetch", "--no-tags", "--no-write-fetch-head", "origin", acceptedBlob);
+  const missing = mergeBaseOnly ? mergeBlob : acceptedBlob;
+  const probe = join(dir, "probe");
+  ok(store, "worktree", "add", "--detach", probe, mergeBaseOnly ? accepted : candidate);
+  const unguarded = mergeBaseOnly
+    ? runGit(probe, "merge", "--no-edit", candidate)
+    : runGit(probe, "checkout", "--detach", accepted);
+  assert.equal(unguarded.status, 128, unguarded.stderr);
+  assert.match(unguarded.stderr, new RegExp(missing));
+  t.diagnostic(`unguarded ${mergeBaseOnly ? "merge" : "checkout"} exited 128 for ${missing}`);
   assert.equal(runGit(lane, "cat-file", "-e", missing).status, 1);
   assert.equal(runGit(lane, "cat-file", "-e", historicalBlob).status, 1);
-  // The unguarded checkout used by the gate is the actual failure, not a
-  // mocked Git error. The independent probe never changes the candidate.
-  const checkout = runGit(probe, "checkout", "--detach", accepted);
-  assert.equal(checkout.status, 128, checkout.stderr);
-  assert.match(checkout.stderr, new RegExp(missing));
-  t.diagnostic(`unguarded checkout exited ${checkout.status}: ${checkout.stderr.trim()}`);
 
-  const gate = spawnSync(process.execPath, [cli, "--candidate", "candidate"], { cwd: lane, env, encoding: "utf8" });
-  const output = `${gate.stdout}\n${gate.stderr}`;
-  assert.match(output, /local-ci-source-objects-missing/, output);
-  assert.equal(gate.status, EXIT_RUNNER_PREREQUISITE_UNAVAILABLE, output);
-  assert.ok(output.includes(missing), output);
-  assert.doesNotMatch(output, new RegExp(historicalBlob));
-  const receipt = JSON.parse(readFileSync(metadataFile, "utf8"));
-  assert.deepEqual(receipt.sourcePreflight.missingObjectIds, [missing]);
-  assert.equal(receipt.candidateSha, laneBase);
-  assert.equal(receipt.baseSha, accepted);
+  const gate = ({ args = [], extraEnv = {} } = {}) => {
+    const { GIT_NO_LAZY_FETCH: _fixtureOnly, ...gateEnv } = env;
+    const result = spawnSync(process.execPath, [cli, "--candidate", "candidate", ...args], {
+      cwd: lane, env: { ...gateEnv, GIT_TRACE2_EVENT: traceFile, ...extraEnv }, encoding: "utf8",
+    });
+    const output = `${result.stdout}\n${result.stderr}`;
+    const fetches = readFileSync(traceFile, "utf8").trim().split("\n").map(JSON.parse)
+      .filter((event) => event.event === "start" && event.argv.includes("fetch"));
+    return { ...result, output, fetches };
+  };
+  const assertLaneUnchanged = () => {
+    assert.equal(ok(lane, "rev-parse", "HEAD"), candidate);
+    assert.equal(ok(lane, "status", "--porcelain"), "");
+    assert.equal(ok(store, "rev-parse", "refs/heads/main"), laneBase);
+    assert.equal(runGit(lane, "cat-file", "-e", historicalBlob).status, 1);
+  };
+  return { dir, store, lane, slots, scratch, metadataFile, candidate, accepted, missing,
+    runGit, ok, gate, assertLaneUnchanged };
+}
+
+for (const mergeBaseOnly of [false, true]) {
+  test(`explicitly hydrates a missing ${mergeBaseOnly ? "merge-base" : "accepted"} blob without lazy fetching`, (t) => {
+    const f = partialSourceFixture(t, { mergeBaseOnly });
+    const result = f.gate();
+    // No package manifest: the real runner must pass source preflight and set
+    // up scratch, then stop before PNPM, Docker or test execution.
+    assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 0, result.output);
+    assert.match(result.output, /ENOENT.*package\.json/);
+    assert.equal(f.ok(f.scratch, "rev-parse", "HEAD"), f.accepted);
+    assert.equal(result.fetches.length, 2, JSON.stringify(result.fetches));
+    const [refresh, hydration] = result.fetches;
+    assert.ok(refresh.argv.includes("main"));
+    assert.ok(hydration.argv.includes("--stdin"));
+    for (const fetch of result.fetches) assert.doesNotMatch(fetch.sid, /\//, JSON.stringify(fetch));
+    f.assertLaneUnchanged();
+  });
+}
+
+test("an offline runner reports the missing object and leaves scratch uncreated", (t) => {
+  const f = partialSourceFixture(t);
+  const result = f.gate({ args: ["--offline-accepted-base"] });
+  assert.equal(result.status, EXIT_RUNNER_PREREQUISITE_UNAVAILABLE, result.output);
+  assert.match(result.output, /local-ci-source-objects-unavailable/);
+  assert.ok(result.output.includes(f.missing));
+  assert.deepEqual(result.fetches, []);
+  assert.equal(existsSync(f.slots), false);
+  assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 1);
+  f.assertLaneUnchanged();
+});
+
+test("a successful but incomplete explicit fetch gives a persistent source refusal", {
+  skip: process.platform === "win32" ? "Git executable shim requires a POSIX shell" : false,
+}, (t) => {
+  const f = partialSourceFixture(t);
+  const bin = join(f.dir, "bin");
+  const receivedIds = join(f.dir, "received-ids");
+  mkdirSync(bin);
+  const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" });
+  assert.equal(realGit.status, 0, realGit.stderr);
+  writeFileSync(join(bin, "git"), [
+    "#!/bin/sh",
+    'if [ "$1" = fetch ]; then',
+    '  for arg do',
+    '    if [ "$arg" = --stdin ]; then',
+    '      cat > "$FIXTURE_RECEIVED_IDS"',
+    '      exit 0',
+    '    fi',
+    '  done',
+    'fi',
+    'exec "$FIXTURE_REAL_GIT" "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const result = f.gate({ extraEnv: {
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    FIXTURE_RECEIVED_IDS: receivedIds,
+    FIXTURE_REAL_GIT: realGit.stdout.trim(),
+  } });
+  // The fixture received the exact explicit request but made no object
+  // available despite success, so a second local read must refuse it.
+  assert.equal(result.status, 12, result.output);
+  assert.match(result.output, /local-ci-source-objects-missing/);
+  assert.ok(result.output.includes(f.missing));
+  assert.deepEqual(readFileSync(receivedIds, "utf8").trim().split(/\r?\n/), [f.missing]);
+  const receipt = JSON.parse(readFileSync(f.metadataFile, "utf8"));
+  assert.deepEqual(receipt.sourcePreflight.missingObjectIds, [f.missing]);
+  assert.equal(receipt.candidateSha, f.candidate);
+  assert.equal(receipt.baseSha, f.accepted);
   assert.equal(receipt.execution, undefined);
-  assert.equal(existsSync(slotBase), false);
-  assert.equal(ok(lane, "rev-parse", "HEAD"), laneBase);
-  assert.equal(ok(lane, "status", "--porcelain"), "");
-  assert.equal(ok(store, "rev-parse", "refs/heads/main"), laneBase);
-  assert.equal(runGit(lane, "cat-file", "-e", missing).status, 1);
-  assert.equal(runGit(lane, "cat-file", "-e", historicalBlob).status, 1);
+  assert.equal(existsSync(f.slots), false);
+  assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 1);
+  f.assertLaneUnchanged();
+});
+
+test("a populated common root never receives lane-only object hydration", (t) => {
+  const f = partialSourceFixture(t);
+  f.ok(f.store, "reset", "--hard", "main");
+  const result = f.gate();
+  assert.equal(result.status, 12, result.output);
+  assert.match(result.output, /local-ci-source-objects-missing.*(?:separate|independent|isolated) lane/i);
+  assert.ok(result.output.includes(f.missing));
+  assert.equal(existsSync(f.slots), false);
+  assert.equal(result.fetches.filter(({ argv }) => argv.includes("--stdin")).length, 0);
+  assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 1);
+  f.assertLaneUnchanged();
+});
+
+test("foreign scratch ownership refuses without fetching objects or touching the foreign checkout", (t) => {
+  const f = partialSourceFixture(t);
+  mkdirSync(f.slots);
+  f.ok(f.slots, "init", "-b", "main", f.scratch);
+  const sentinel = join(f.scratch, "foreign-untracked.txt");
+  writeFileSync(sentinel, "untouched\n");
+  const result = f.gate();
+  assert.equal(result.status, 13, result.output);
+  assert.match(result.output, /local-ci-foreign-scratch.*DPF_WORKTREE_BASE/);
+  assert.equal(readFileSync(sentinel, "utf8"), "untouched\n");
+  assert.equal(f.ok(f.scratch, "status", "--porcelain"), "?? foreign-untracked.txt");
+  assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 1);
+  assert.equal(result.fetches.filter(({ argv }) => argv.includes("--stdin")).length, 0);
+  f.assertLaneUnchanged();
 });
 
 test("child local-integration invocation uses only the runner-owned test database", () => {
@@ -187,6 +305,7 @@ test("child local-integration invocation uses only the runner-owned test databas
   });
 
   assert.ok(withOwnedDb.args.includes("--migrate-deploy"));
+  assert.equal(withOwnedDb.env.GIT_NO_LAZY_FETCH, "1");
   assert.equal(withOwnedDb.env.DPF_LOCAL_CI_TEST_WORKERS, "2");
   assert.equal(
     withOwnedDb.env.DATABASE_URL,
