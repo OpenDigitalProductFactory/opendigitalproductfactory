@@ -2141,21 +2141,68 @@ test("a gate launch sweeps observer records leaked by a killed run (BI-2C7F51BA)
   }
 });
 
-for (const [code, detail, remedy] of [
-  [12, "local-ci-source-objects-missing: " + "a".repeat(40), /a{40}/],
-  [13, "local-ci-foreign-scratch: DPF_WORKTREE_BASE", /DPF_WORKTREE_BASE/],
+const singleMissingId = "a".repeat(40);
+const missingIdOverflow = Array.from({ length: 11 }, (_, i) => (i + 1).toString(16).padStart(40, "0"));
+
+for (const { code, name, detail, missingIds, checkSummary } of [
+  {
+    code: 12,
+    name: "governed gate preserves persistent source child exit 12 with a lane-store remedy",
+    detail: `local-ci-source-objects-missing: ${singleMissingId}`,
+    missingIds: [singleMissingId],
+    checkSummary(summary, surface) {
+      assert.match(summary, /(?:restore|hydrate|fetch).*lane/i, surface);
+      assert.ok(summary.includes(singleMissingId), surface);
+    },
+  },
+  {
+    code: 13,
+    name: "governed gate preserves persistent source child exit 13 with a scratch-location remedy",
+    detail: "local-ci-foreign-scratch",
+    checkSummary(summary, surface) {
+      assert.match(summary, /DPF_WORKTREE_BASE/, surface);
+    },
+  },
+  {
+    code: 12,
+    name: "governed gate bounds missing IDs in persisted status and evidence",
+    detail: `local-ci-source-objects-missing: ${missingIdOverflow.join(" ")}`,
+    missingIds: missingIdOverflow,
+    checkSummary(summary, surface) {
+      assert.match(summary, /\b11\b/, surface);
+      assert.match(summary, /dpf-local-ci-metadata\.json/, surface);
+      assert.deepEqual(summary.match(/\b[a-f0-9]{40}\b/g) ?? [], missingIdOverflow.slice(0, 10), surface);
+      assert.ok(!summary.includes(missingIdOverflow[10]), surface);
+    },
+  },
 ]) {
-  test(`governed gate preserves persistent source child exit ${code} through lease finalization`, async (t) => {
+  test(name, async (t) => {
     const worktree = makeTempWorktree();
     t.after(() => rmSync(worktree, { recursive: true, force: true }));
     const branch = "fix/source-refusal-fixture";
     const branchResult = spawnSync("git", ["switch", "-c", branch], { cwd: worktree, encoding: "utf8" });
     assert.equal(branchResult.status, 0, branchResult.stderr);
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" });
+    assert.equal(headResult.status, 0, headResult.stderr);
     const childScript = join(worktree, ".git", "source-refusal-fixture.mjs");
     // Give the existing supervisor time to observe the owned root before it
-    // exits. The fake refusal creates no descendants or stage receipts.
-    writeFileSync(childScript, `await new Promise((resolve) => setTimeout(resolve, 600));
-console.error(${JSON.stringify(detail)}); process.exit(${code});\n`);
+    // exits. Emit source facts only, no remedy prose or metadata locator.
+    // The fake refusal creates no descendants or stage receipts.
+    const facts = missingIds ? {
+      schemaVersion: 3,
+      candidateSha: headResult.stdout.trim(),
+      sourcePreflight: { missingObjectIds: missingIds },
+    } : null;
+    writeFileSync(childScript, `import { writeFileSync } from "node:fs";
+await new Promise((resolve) => setTimeout(resolve, 600));
+const facts = ${JSON.stringify(facts)};
+if (facts) {
+  writeFileSync(process.env.DPF_LOCAL_CI_METADATA_FILE, JSON.stringify({
+    ...facts, runLeaseId: process.env.DPF_NONPROD_LEASE_ID, completedAt: new Date().toISOString(),
+  }));
+}
+console.error(${JSON.stringify(detail)});
+process.exit(${code});\n`);
     const lease = { leaseId: `NPEL-SOURCE-${code}`, expiresAt: new Date(Date.now() + 90_000).toISOString() };
     const transport = await startGateFixtureMcp(({ name }) => {
       if (name === "claim_nonprod_environment_lease") {
@@ -2182,13 +2229,13 @@ console.error(${JSON.stringify(detail)}); process.exit(${code});\n`);
       const state = JSON.parse(readFileSync(stateFile, "utf8"));
       assert.deepEqual({
         exit: result.code, status: state.status, childExitCode: state.childExitCode,
-        failureReasonMatches: remedy.test(state.failureReason ?? ""),
       }, {
-        exit: code, status: "blocked_control_plane_starvation", childExitCode: code, failureReasonMatches: true,
+        exit: code, status: "blocked_control_plane_starvation", childExitCode: code,
       }, result.output);
+      checkSummary(state.failureReason ?? "", "gate state failureReason");
       const receipt = transport.calls.find(({ name }) => name === "record_local_integration_result")?.args;
       assert.equal(receipt?.status, "blocked_control_plane_starvation");
-      assert.match(receipt?.summary ?? "", remedy);
+      checkSummary(receipt?.summary ?? "", "published evidence summary");
     } finally {
       await transport.close();
     }
