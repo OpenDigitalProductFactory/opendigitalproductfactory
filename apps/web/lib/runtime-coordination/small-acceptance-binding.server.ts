@@ -1,7 +1,7 @@
 import type { Prisma } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
 import { isDirectMergePlatformWork } from "@/lib/backlog/initiative-readiness/backlog-completion-evaluation";
-import { mergeSignalRoots } from "@/lib/backlog/initiative-readiness/merge-delivery-signal";
+import { repositoryReadRoots } from "@/lib/backlog/initiative-readiness/merge-delivery-signal";
 import { BACKLOG_COMPLETION_ITEM_SELECT } from "@/lib/backlog/initiative-readiness/backlog-completion-evaluation";
 import { readBoundEditPaths, readBoundWorkShapeRef } from "@/lib/backlog/initiative-readiness/bound-work-shape";
 import { assessDeliverySensitivity } from "@/lib/backlog/initiative-readiness/delivery-sensitivity";
@@ -40,7 +40,7 @@ export async function loadSmallAcceptanceContext(args: {
   if (!closure || closure.id !== args.closureId || payload?.to !== "done" || payload.closureBasis !== "canonical-deployment"
     || !isRecord(payload.deployment)) throw new Error("The exact current canonical closure is required.");
   const original = payload.deployment;
-  const deployment = await resolveBacklogDeploymentClosure({ itemId: item.itemId, workType: item.workType, roots: mergeSignalRoots(), db });
+  const deployment = await resolveBacklogDeploymentClosure({ itemId: item.itemId, workType: item.workType, roots: repositoryReadRoots(), db });
   if (deployment.kind !== "deployed" || deployment.repositoryFullName !== room.repositoryFullName
     || deployment.headSha !== room.headSha || deployment.pullRequestNumber !== room.pullRequestNumber
     || deployment.headSha !== original.headSha || deployment.mergeCommitSha !== original.mergeCommitSha

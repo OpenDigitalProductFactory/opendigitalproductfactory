@@ -65,6 +65,7 @@ A refusal leaves the run log, not recoverable artifacts.
 | Branches + commits after install-dir rm | GitHub `origin` IS the source of truth; clone fresh | `git clone https://github.com/OpenDigitalProductFactory/opendigitalproductfactory $DPF_DIR` |
 | Docker images | Pull-on-demand from registries | `docker compose pull` or `install-dpf.{ps1,sh}` |
 | Docker volumes (any) | NOT recoverable from Docker layer — the daily backup IS the durable copy | See dump-restore rows above |
+| Merge-read mirror (`dpf_merge_read` volume, `/merge-read`) | Not backed up. It holds commit and tree history for the configured trunk, not the source checkout or its work branches | The next governed completion refresh binds a new empty mirror to the configured trunk. If the existing mirror belongs to another repository, follow [Merge-read mirror recovery](#merge-read-mirror-recovery). |
 | Map region packs (`map_data` volume, `/var/lib/dpf/maps`) | Not backed up: packs are public OpenStreetMap-derived files, re-obtainable from their source | Re-copy each `<pack-id>.pmtiles` and `<pack-id>.manifest.json` into the volume; maps draw without a street layer until then |
 | Tool config / installer state | `install-state.json` in install dir | If lost: re-run `install-dpf.{ps1,sh}`; it's idempotent |
 | Failed platform upgrade / bad seed apply / migration damage | `$DPF_BACKUPS_HOST_PATH/self-upgrade/<runId>/recovery-point.json` binds the Postgres and uploads backups. Historical points recorded only the Postgres member | Preserve both members and rehearse their recovery together. The Upgrade Center rollback remains unavailable until BI-EDE6D56A |
@@ -95,6 +96,17 @@ rehearsal because it can write to live data.
 **Key principle:** if you can't find your loss in this table, that means there's no automatic recovery for it. Stop and ask for help BEFORE doing anything destructive — the action you take next may be the difference between a 1-hour and 6-hour recovery.
 
 ---
+
+### Merge-read mirror recovery
+
+Use this procedure when completion reports `mirror-repository-mismatch` after a managed repository change.
+
+1. Confirm the managed repository in platform settings. The merge signal accepts a credential-free HTTPS repository URL only. Never put credentials in the URL or mount a source checkout in place of the mirror.
+2. In the installation's existing Compose project, identify the exact volume labeled `com.docker.compose.volume=dpf_merge_read`. Verify its `com.docker.compose.project` label matches this installation. This is a derived mirror, not a company-data volume.
+3. During an authorized maintenance window, stop and remove only the portal and portal-init containers using that mount. Remove only the identified mirror volume, then bring the portal back through the same Compose project. Compose recreates the empty volume and portal-init initializes a bare repository. Do not use `docker compose down -v`, volume prune, or `git remote set-url` on the populated mirror.
+4. Retry the governed completion. Its refresh binds the ref-free mirror to the configured repository and fetches `origin/main`. Confirm that ref resolves in `/merge-read` and that the completion is evaluated against the expected trunk.
+
+If the repository is private, anonymous Git cannot fetch it. The refresh reports `refresh-failed` and, without trunk evidence, the merge signal stays unknown. Use the existing governed delivery-evidence path instead of adding credentials to the mirror.
 
 ## 2. Decision tree — "my portal won't start"
 

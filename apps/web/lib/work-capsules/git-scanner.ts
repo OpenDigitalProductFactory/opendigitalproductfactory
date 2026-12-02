@@ -122,6 +122,22 @@ export type TrunkRefreshResult =
   | { status: "refreshed" }
   | { status: "failed"; error: string };
 
+/** The merge mirror uses only its own Git config, with no inherited auth prompts. */
+export function anonymousTrunkGitEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_SSL_NO_VERIFY"]) {
+    delete env[key];
+  }
+  return {
+    ...env,
+    HOME: lazyOs().tmpdir(),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_ALLOW_PROTOCOL: "https",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
 /**
  * Bring `origin/main` in a local clone up to date (BI-DC2758DE, founder decision
  * on DI-B26D16D64C62: a scheduled refresh plus one before completion).
@@ -139,7 +155,7 @@ export type TrunkRefreshResult =
  */
 export async function refreshTrunkRef(
   repoRoot: string,
-  options: { timeoutMs?: number; remote?: string; branch?: string } = {},
+  options: { timeoutMs?: number; remote?: string; branch?: string; anonymousHttps?: boolean } = {},
 ): Promise<TrunkRefreshResult> {
   const remote = options.remote ?? "origin";
   const branch = options.branch ?? "main";
@@ -150,6 +166,11 @@ export async function refreshTrunkRef(
     await execFileAsync(
       "git",
       trustedGitArgs(repoRoot, [
+        ...(options.anonymousHttps ? [
+          "-c", "credential.helper=", "-c", "core.askPass=", "-c", "http.extraHeader=",
+          "-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
+          "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+        ] : []),
         "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
         remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
       ]),
@@ -159,11 +180,13 @@ export async function refreshTrunkRef(
         ...asOwner,
         // The owner cannot read root's HOME, and git fails on an unreadable
         // global config. A scratch HOME keeps the fetch independent of both.
-        env: { ...process.env, HOME: lazyOs().tmpdir(), GIT_TERMINAL_PROMPT: "0" },
+        env: options.anonymousHttps ? anonymousTrunkGitEnvironment()
+          : { ...process.env, HOME: lazyOs().tmpdir(), GIT_TERMINAL_PROMPT: "0" },
       },
     );
     return { status: "refreshed" };
   } catch (error) {
+    if (options.anonymousHttps) return { status: "failed", error: "Anonymous HTTPS trunk fetch failed." };
     const stderr = (error as { stderr?: unknown } | null)?.stderr;
     const message = typeof stderr === "string" && stderr.trim()
       ? stderr.trim()
@@ -260,7 +283,7 @@ export async function isReachableFromTrunk(
     await execFileAsync(
       "git",
       trustedGitArgs(repoRoot, ["merge-base", "--is-ancestor", headSha, trunkRef]),
-      { timeout: 5000, windowsHide: true },
+      { timeout: 5000, windowsHide: true, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } },
     );
     return true; // exit 0 → headSha is reachable from trunk (merged)
   } catch (err) {

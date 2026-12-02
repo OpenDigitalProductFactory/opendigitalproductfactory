@@ -82,7 +82,10 @@ export async function completeBacklogItemTransition(args: {
   let prevention: VerifiedDefectPrevention | null = null;
   // BI-DC2758DE: refresh the trunk the merge signal reads before the
   // transaction opens; the signal itself never touches the network.
-  if (!args.dependencies?.resolveMergeDelivery) await refreshMergeSignalTrunk();
+  const refresh = !args.dependencies?.resolveMergeDelivery ? await refreshMergeSignalTrunk() : undefined;
+  const dependencies = refresh?.kind === "signal-unavailable"
+    ? { ...args.dependencies, mergeSignalRefreshReason: refresh.reason }
+    : args.dependencies;
   const currentDesign = await (args.dependencies?.prepareCurrentDesign ?? prepareCurrentDesignObservation)({
     itemId: args.itemId, db: db as never,
   });
@@ -118,7 +121,7 @@ export async function completeBacklogItemTransition(args: {
         rawManifest: args.completionEvidence,
         transitionObject: { kind: "backlog-item", id: lockedItem.id, expectedVersion: args.expectedStatus, targetState: "done" },
         evaluatedAt,
-        ...(args.dependencies ? { dependencies: args.dependencies } : {}),
+        ...(dependencies ? { dependencies } : {}),
       });
       // Body criteria are scoped facts, not a spec-approval or acceptance receipt.
       // Mint only on the existing authorized mutation; read projections stay pure.
@@ -135,7 +138,7 @@ export async function completeBacklogItemTransition(args: {
           currentDesign: await currentDesign.admissionGuard(tx as never),
           rawManifest: args.completionEvidence,
           transitionObject: { kind: "backlog-item", id: lockedItem.id, expectedVersion: args.expectedStatus, targetState: "done" },
-          evaluatedAt, ...(args.dependencies ? { dependencies: args.dependencies } : {}) });
+          evaluatedAt, ...(dependencies ? { dependencies } : {}) });
       }
       deployment = evaluated.deployment;
       acceptanceState = evaluated.acceptanceState;

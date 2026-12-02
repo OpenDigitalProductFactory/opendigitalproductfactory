@@ -32,10 +32,11 @@ import {
 } from "./deployment-closure";
 import { projectBacklogItemReadiness, readinessShapeFromWorkShape, type InitiativeReadinessActivity } from "./entry-adapter";
 import {
-  defaultResolveMergeDelivery,
-  mergeSignalRoots,
+  resolveMergeDeliveryFromDb,
+  repositoryReadRoots,
   mergeSignalUnavailableReason,
   type MergeDeliverySignal,
+  type MergeSignalRefreshFailure,
   type ResolveMergeDelivery,
 } from "./merge-delivery-signal";
 import {
@@ -121,6 +122,7 @@ export type BacklogCompletionDependencies = {
   reconcileObjectives?: typeof reconcileInitiativeObjectives;
   projectReadiness?: typeof projectBacklogItemReadiness;
   resolveMergeDelivery?: ResolveMergeDelivery;
+  mergeSignalRefreshReason?: MergeSignalRefreshFailure;
   resolveHasDesignSpec?: ResolveHasDesignSpec;
   resolveDeploymentClosure?: (args: { itemId: string; workType: string | null; roots: string[] }) => Promise<DeploymentClosureResult>;
 };
@@ -403,16 +405,15 @@ export async function evaluateBacklogItemCompletion(args: {
   const directMerge = !aggregate && deliveryClosesItem(item);
   const deploymentResult = directMerge
     ? await (deps.resolveDeploymentClosure ?? resolveBacklogDeploymentClosure)({
-      itemId: item.itemId, workType: item.workType, roots: mergeSignalRoots(),
+      itemId: item.itemId, workType: item.workType, roots: repositoryReadRoots(),
     }) : null;
   const deployment = deploymentResult?.kind === "deployed"
     && reconciliation.state !== "conflict" && reconciliation.state !== "malformed"
     ? deploymentResult : null;
-  const mergedThroughGates = await (deps.resolveMergeDelivery ?? defaultResolveMergeDelivery)({
-    itemRowId: item.id,
-    itemId: item.itemId,
-    workType: item.workType,
-  });
+  const mergeArgs = { itemRowId: item.id, itemId: item.itemId, workType: item.workType };
+  const mergedThroughGates = await (deps.resolveMergeDelivery
+    ? deps.resolveMergeDelivery(mergeArgs)
+    : resolveMergeDeliveryFromDb(db as unknown as Parameters<typeof resolveMergeDeliveryFromDb>[0], mergeArgs));
   const hasDesignSpec = await (deps.resolveHasDesignSpec ?? defaultResolveHasDesignSpec)({ itemId: item.itemId });
   // EP-4614F35E (kernel DI-54AECB341524), widened by BI-B1B44777: recognize a
   // merge through the code gates (CI + merge queue + PR review) as completing
@@ -431,7 +432,7 @@ export async function evaluateBacklogItemCompletion(args: {
   // tell", not "this did not merge", on the requirements the signal would have
   // satisfied.
   const mergeSignalBlindSpot = !deployment && mergedThroughGates === "signal-unavailable" && directMerge;
-  const mergeSignalReasons = mergeSignalBlindSpot ? [mergeSignalUnavailableReason(mergeSignalRoots())] : [];
+  const mergeSignalReasons = mergeSignalBlindSpot ? [mergeSignalUnavailableReason(deps.mergeSignalRefreshReason)] : [];
   // A merge through branch protection is authoritative delivery evidence and
   // supersedes a missing/hand-built manifest (BI-B04A0203).
   const currentFailures = currentFailuresOf(completion);

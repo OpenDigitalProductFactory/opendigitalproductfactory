@@ -289,6 +289,7 @@
             "/var/run/docker.sock:/var/run/docker.sock",
             "browser_evidence:/evidence:ro",
             "dpf-source-code:/workspace",
+            "dpf_merge_read:/merge-read",
             "map_data:/var/lib/dpf/maps",
             "sandbox_workspace:/sandbox-workspace"
           ]
@@ -315,7 +316,8 @@
           "targetClassification": "ephemeral-lifecycle",
           "volumes": [
             "${DPF_STATE_DIR:-${HOME}/.dpf}:/dpf-state:ro",
-            "dpf-source-code:/workspace"
+            "dpf-source-code:/workspace",
+            "dpf_merge_read:/merge-read"
           ]
         },
         {
@@ -1136,7 +1138,7 @@
       ]
     }
   ],
-  "catalogHash": "c41a8c22e60fb47c03a82468f29c700d90bfd511980c8b3d0aaf7a3801762120",
+  "catalogHash": "60da89b6b2893fb067eb6c1208092ecb38a94418bcfc888aed5dc5b4a6d8c50e",
   "catalogVersion": 1,
   "substrateManifestVersion": 2
 }

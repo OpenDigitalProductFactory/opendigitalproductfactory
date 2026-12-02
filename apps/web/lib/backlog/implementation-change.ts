@@ -40,6 +40,7 @@ export async function readImplementationChange(root: string, head: string, base?
   if (!SHA.test(head) || (base !== undefined && !SHA.test(base))) return null;
   const git = (args: string[]) => exec("git", trustedGitArgs(root, args), {
     timeout: 5000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
   });
   try {
     if (!base) {

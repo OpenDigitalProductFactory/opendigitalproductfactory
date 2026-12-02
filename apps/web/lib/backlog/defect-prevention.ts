@@ -5,7 +5,7 @@ import { DEFECT_PREVENTION_REVIEW, NO_DEFECT_PREVENTION } from "@/lib/decision/d
 import type { TerminalActor } from "./initiative-readiness/terminal-transition-repository";
 import { readImplementationChange } from "./implementation-change";
 import { peerOwnedStatusRefusal } from "./peer-owned-item";
-import { mergeSignalRoots, readTrunkPullRequestCommit } from "./initiative-readiness/merge-delivery-signal";
+import { mergeSignalRoots, readTrunkPullRequestCommit, type MergeSignalConfigDb } from "./initiative-readiness/merge-delivery-signal";
 
 const ITEM_ID = "BI-[A-Z0-9]+(?:-[A-Z0-9]+)*";
 const DECISION_ID = "DI-[A-F0-9]{12}";
@@ -68,8 +68,8 @@ export async function resolveLandedPrevention(input: {
   itemId: string;
   pullRequest: number;
   after: Date | null;
-}): Promise<string | null> {
-  for (const root of mergeSignalRoots()) {
+}, db?: MergeSignalConfigDb): Promise<string | null> {
+  for (const root of await mergeSignalRoots(db)) {
     const commit = await readTrunkPullRequestCommit(root, input.pullRequest);
     if (!commit || (input.after && commit.committedAt <= input.after)) continue;
     // Exact declaration on the immutable squash. A PR number or the fix PR
@@ -81,7 +81,7 @@ export async function resolveLandedPrevention(input: {
 }
 
 export async function resolveDefectPrevention(args: {
-  db: Pick<Prisma.TransactionClient, "backlogItem" | "backlogItemActivity" | "decisionInteraction" | "agent">;
+  db: Pick<Prisma.TransactionClient, "backlogItem" | "backlogItemActivity" | "decisionInteraction" | "agent"> & MergeSignalConfigDb;
   item: PreventionItem & { createdAt: Date };
   resolvePr?: typeof resolveLandedPrevention;
   closingActor?: TerminalActor;
@@ -113,9 +113,8 @@ export async function resolveDefectPrevention(args: {
   }
 
   if (reference.kind === "pull-request") {
-    const commitSha = await (args.resolvePr ?? resolveLandedPrevention)({
-      itemId: item.itemId, pullRequest: reference.pullRequest, after: recurrence?.recordedAt ?? null,
-    });
+    const input = { itemId: item.itemId, pullRequest: reference.pullRequest, after: recurrence?.recordedAt ?? null };
+    const commitSha = await (args.resolvePr ? args.resolvePr(input) : resolveLandedPrevention(input, db));
     return commitSha ? { ...reference, commitSha } : null;
   }
 

@@ -105,6 +105,6 @@ describe("the merged delivery commit (BI-CE661173)", () => {
     await expect(resolveMergedDeliveryCommitFromDb(db, { itemRowId: "row", itemId: "BI-NOTHERE1", workType: "bug", roomPullRequests: [] }, { roots: [root] }))
       .resolves.toEqual({ kind: "not-found" });
     await expect(resolveMergedDeliveryCommitFromDb(db, { itemRowId: "row", itemId: "BI-AAAA1111", workType: "bug", roomPullRequests: [] }, { roots: [path.join(root, "missing")] }))
-      .resolves.toEqual({ kind: "signal-unavailable" });
+      .resolves.toEqual({ kind: "signal-unavailable", reason: "mirror-unavailable" });
   });
 });

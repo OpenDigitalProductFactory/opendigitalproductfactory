@@ -105,14 +105,14 @@ export async function isFeatureBuildDeployed(buildId: string): Promise<boolean> 
 async function isFeatureBuildDeliveryProven(buildId: string): Promise<boolean> {
   const build = await prisma.featureBuild.findUnique({ where: { buildId }, select: { id: true } });
   if (!build) return false;
-  const [{ resolveFeatureBuildDeploymentClosure }, { mergeSignalRoots }] = await Promise.all([
+  const [{ resolveFeatureBuildDeploymentClosure }, { repositoryReadRoots }] = await Promise.all([
     import("@/lib/backlog/initiative-readiness/deployment-closure"),
     import("@/lib/backlog/initiative-readiness/merge-delivery-signal"),
   ]);
   const proof = await resolveFeatureBuildDeploymentClosure({
     featureBuildRowId: build.id,
     workType: null,
-    roots: mergeSignalRoots(),
+    roots: repositoryReadRoots(),
   });
   return proof.kind === "deployed";
 }

@@ -59,6 +59,22 @@ else
   echo "  -- No host profile provided, skipping"
 fi
 
+# The mount is private to portal-init and the portal. Only initialize the
+# empty store here. The portal binds its origin to current managed repository
+# configuration at the first completion refresh, never at startup.
+prepare_merge_read_mirror() (
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+  cd /merge-read || exit 1
+  if [ -z "$(ls -A .)" ]; then
+    git init --quiet --bare . || exit 1
+  fi
+  [ "$(git --git-dir=. rev-parse --is-bare-repository --is-shallow-repository)" = "$(printf 'true\nfalse')" ]
+)
+
+if [ -d /merge-read ] && ! prepare_merge_read_mirror; then
+  echo "  WARN Merge-read mirror unavailable; backlog completion cannot infer delivery from the trunk on this start."
+fi
+
 echo "[5/5] Bootstrapping source volume..."
 WORKSPACE=/workspace
 IMAGE_VERSION=$(cat /app/.dpf-image-version 2>/dev/null | tr -cd '[:alnum:]._-')
