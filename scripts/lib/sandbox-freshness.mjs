@@ -580,8 +580,8 @@ export function missingGitObjectIds(stderr) {
   return [...new Set(Array.from(ids, (match) => match[1].toLowerCase()))].sort();
 }
 
-function sourceRefusalSummary(code, ids, gateOutput, metadataName) {
-  const remedy = sourcePreflightRemedy(code);
+function sourceRefusalSummary(code, ids, gateOutput, metadataName, reason) {
+  const remedy = sourcePreflightRemedy(code, reason);
   if (code === GATE_EXIT.FOREIGN_SCRATCH) {
     return `local-CI blocked before grading: the scratch workspace does not belong to the candidate Git store. ${remedy}.`;
   }
@@ -600,14 +600,14 @@ function sourceRefusalSummary(code, ids, gateOutput, metadataName) {
 
 export function classifyGateOutcome({
   freshnessVerdict, gateExitCode, mergeConflict = null, gateOutput = "", receivedSignal = "",
-  missingSourceObjectIds = null, sourceMetadataName = "",
+  missingSourceObjectIds = null, sourceMetadataName = "", sourceRefusalReason = "",
 }) {
   if (sourcePreflightRemedy(gateExitCode)) {
     return {
       status: "blocked_control_plane_starvation",
       gatePassed: false,
       productEvidence: false,
-      summary: sourceRefusalSummary(gateExitCode, missingSourceObjectIds, gateOutput, sourceMetadataName),
+      summary: sourceRefusalSummary(gateExitCode, missingSourceObjectIds, gateOutput, sourceMetadataName, sourceRefusalReason),
     };
   }
   if (gateExitCode === GATE_EXIT.DPF2_RESERVATION_TIMEOUT) {

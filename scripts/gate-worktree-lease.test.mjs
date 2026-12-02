@@ -2144,7 +2144,7 @@ test("a gate launch sweeps observer records leaked by a killed run (BI-2C7F51BA)
 const singleMissingId = "a".repeat(40);
 const missingIdOverflow = Array.from({ length: 11 }, (_, i) => (i + 1).toString(16).padStart(40, "0"));
 
-for (const { code, name, detail, missingIds, checkSummary } of [
+for (const { code, name, detail, missingIds, refusalReason, checkSummary } of [
   {
     code: 12,
     name: "governed gate preserves persistent source child exit 12 with a lane-store remedy",
@@ -2152,6 +2152,18 @@ for (const { code, name, detail, missingIds, checkSummary } of [
     missingIds: [singleMissingId],
     checkSummary(summary, surface) {
       assert.match(summary, /(?:restore|hydrate|fetch).*lane/i, surface);
+      assert.ok(summary.includes(singleMissingId), surface);
+    },
+  },
+  {
+    code: 12,
+    name: "governed gate tells a shared-root lane to move rather than hydrate that store",
+    detail: `local-ci-source-objects-missing: ${singleMissingId}`,
+    missingIds: [singleMissingId],
+    refusalReason: "lane-store-not-independent",
+    checkSummary(summary, surface) {
+      assert.match(summary, /move .*to an independent lane store/i, surface);
+      assert.doesNotMatch(summary, /restore .* in the independent lane store/i, surface);
       assert.ok(summary.includes(singleMissingId), surface);
     },
   },
@@ -2191,7 +2203,7 @@ for (const { code, name, detail, missingIds, checkSummary } of [
     const facts = missingIds ? {
       schemaVersion: 3,
       candidateSha: headResult.stdout.trim(),
-      sourcePreflight: { missingObjectIds: missingIds },
+      sourcePreflight: { missingObjectIds: missingIds, ...(refusalReason ? { reason: refusalReason } : {}) },
     } : null;
     writeFileSync(childScript, `import { writeFileSync } from "node:fs";
 await new Promise((resolve) => setTimeout(resolve, 600));

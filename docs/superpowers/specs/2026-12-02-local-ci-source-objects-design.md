@@ -1,3 +1,7 @@
+---
+status: active
+---
+
 # Hydrate the pinned local CI source before checkout
 
 BI-94F9B107. Delivery Engine v2, one atomic fix.

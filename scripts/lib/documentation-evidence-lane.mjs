@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mcpCall } from "./mcp-client.mjs";
 import { readGitDiffDigest } from "./semantic-review-gate.mjs";
 import { classifyDocsOnlyDiff } from "./ci-evidence-plan.mjs";
+import { missingGitObjectIds } from "./sandbox-freshness.mjs";
 import {
   createLocalCiPassEvidenceValidity,
   writeLocalCiGateState,
@@ -67,14 +68,17 @@ const TREE_SHA = /^[0-9a-f]{40}$/i;
 
 /**
  * BI-45553400 / BI-1F11D17A. `git merge-tree --write-tree` exits non-zero for
- * a conflict and also for a missing object. Only the conflict text is a
- * merge conflict. Anything else is "we could not build an integration tree",
- * which a resumed gate still reports as source drift.
+ * a conflict and also for a missing object. Prove missing object IDs
+ * separately so a verified, pinned candidate can resume for slot hydration.
  */
 export function classifyMergeTreeResult({ status, stdout = "", stderr = "" } = {}) {
   const tree = String(stdout || "").trim().split(/\s+/)[0] || "";
   if (status === 0 && TREE_SHA.test(tree)) return { kind: "clean", tree };
   const text = `${stdout || ""}\n${stderr || ""}`;
+  if (status === 128) {
+    const missingObjects = missingGitObjectIds(text);
+    if (missingObjects.length) return { kind: "missing-source", missingObjects };
+  }
   if (status !== 0 && status !== null && status !== undefined && /conflict/i.test(text)) {
     const paths = [];
     for (const match of text.matchAll(/Merge conflict in (\S+)/g)) paths.push(match[1]);
@@ -97,14 +101,14 @@ export function resolveIntegrationTree({
     stderr: mergeStderr,
   });
   if (classified.kind === "clean") return { kind: "merged", ref: classified.tree };
-  if (classified.kind === "conflict") return { kind: "conflict", paths: classified.paths };
+  if (classified.kind === "conflict" || classified.kind === "missing-source") return classified;
   return { kind: "unavailable" };
 }
 
 /**
  * What the gate should do with a pre-admission result. A merge conflict stops
- * as status conflict for every invocation. A resumed gate that lost its
- * identity for any other reason still stops as source drift.
+ * as status conflict for every invocation. Missing objects can go to an
+ * already-pinned resume only. All other identity loss stays fail-closed.
  */
 export function preAdmissionDisposition(documentationResult, { resumed = false } = {}) {
   if (documentationResult?.mergeConflict) {
@@ -113,6 +117,9 @@ export function preAdmissionDisposition(documentationResult, { resumed = false }
       exitCode: 10,
       mergeConflict: documentationResult.mergeConflict,
     };
+  }
+  if (resumed && documentationResult?.missingSourceObjects?.length) {
+    return { action: "resume-source-preflight" };
   }
   if (resumed && !documentationResult?.gateIdentity) {
     return { action: "source-drift", reasons: ["gate-identity-unavailable"] };
@@ -197,6 +204,9 @@ export async function runPreAdmissionDocumentationLane({
       handled: false,
       mergeConflict: { baseRef: "origin/main", paths: integration.paths ?? [] },
     };
+  }
+  if (integration.kind === "missing-source") {
+    return { handled: false, missingSourceObjects: integration.missingObjects };
   }
   if (integration.kind !== "ancestor" && integration.kind !== "merged") return { handled: false };
   const integrationRef = integration.ref;

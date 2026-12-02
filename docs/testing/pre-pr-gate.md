@@ -801,12 +801,17 @@ fetches in the child.
 If a fetch succeeds but objects remain missing, or the store is not eligible
 for lane-only hydration, the gate stops with exit 12 and no product verdict.
 Read `pregate:status` for the count and first ten IDs, and use the slot metadata
-file for the complete known list. Restore those objects from the admitted
-lane's own promisor remote into its independent Git store before starting
-another gate. Do not hydrate the shared primary checkout on the lane's
-behalf. A missing tree can hide descendants until the tree is restored.
+file for the complete known list. If this lane shares the primary checkout's
+store, move it into an independent lane store before running the gate again.
+Otherwise restore the missing objects from that lane's own promisor remote.
+A missing tree can hide descendants until the tree is restored.
 Offline mode or an unreachable promisor remote stops with exit 8 before
 checkout. Retry once the lane can reach its remote.
+
+On resume, a missing blob in the pre-admission merge probe is not a changed
+candidate. The gate looks up the existing pinned lease and resumes that
+claim without fetching. Only the admitted runner hydrates. It cannot publish
+a product verdict for an integration identity different from the queued key.
 
 If scratch belongs to another Git store or cannot be verified, the gate stops
 with exit 13 before cleaning it. Leave that workspace untouched and set

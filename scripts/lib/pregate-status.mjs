@@ -382,7 +382,7 @@ function classifyUnpassedRecord({ state, metadata, base, headSha, candidateSha, 
       remedy,
     };
   }
-  const sourceRemedy = sourcePreflightRemedy(state?.childExitCode);
+  const sourceRemedy = sourcePreflightRemedy(state?.childExitCode, state?.recovery?.sourcePreflightReason);
   if (status === "blocked_control_plane_starvation" && sourceRemedy) {
     return {
       ...base,

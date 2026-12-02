@@ -160,7 +160,8 @@ export const POLICY_GUARD_PROFILES = Object.freeze({
       // regress - without it every re-claim forks another waiter. Registered
       // here rather than in ci-policy-test-inventory-allowlist.txt, where it
       // would never run.
-      node("--test", "scripts/lib/durable-wait-resumer.test.mjs"),
+      // The source-refusal cases assert the live GATE_EXIT registry.
+      conformanceTest("scripts/lib/durable-wait-resumer.test.mjs"),
       // A resumed gate stays on its source and a cancelled wait stays cancelled.
       node("--test", "scripts/lib/gate-resume-pin.test.mjs"),
       // BI-EB864226: every queued replacement advances the parent's current pin.

@@ -40,8 +40,11 @@ export const GATE_EXIT = Object.freeze({
   INTERRUPTED: 130,
 });
 
-export function sourcePreflightRemedy(code) {
+export function sourcePreflightRemedy(code, reason) {
   if (code === GATE_EXIT.SOURCE_OBJECTS_MISSING) {
+    if (reason === "lane-store-not-independent") {
+      return "Move this lane to an independent lane store before starting another gate";
+    }
     return "Restore the missing objects in the independent lane store before starting another gate";
   }
   if (code === GATE_EXIT.FOREIGN_SCRATCH) {

@@ -724,7 +724,7 @@ async function main() {
   }
 
   if (await waitForDpf2Reservation() !== "clear") process.exit(GATE_EXIT.DPF2_RESERVATION_TIMEOUT);
-  const refuseSource = (code, kind, missingObjectIds = [], why = "") => {
+  const refuseSource = (code, kind, missingObjectIds = [], why = "", reason = "") => {
     mkdirSync(dirname(metadataFile), { recursive: true });
     writeFileSync(metadataFile, `${JSON.stringify({
       schemaVersion: 3,
@@ -733,13 +733,13 @@ async function main() {
       baseRef,
       baseSha,
       baseFreshness,
-      sourcePreflight: { kind, missingObjectIds },
+      sourcePreflight: { kind, missingObjectIds, ...(reason ? { reason } : {}) },
       runLeaseId: env.DPF_NONPROD_LEASE_ID || null,
       completedAt: new Date().toISOString(),
     }, null, 2)}\n`);
     const preview = sourceObjectPreview(missingObjectIds);
     const ids = preview.missingObjectCount ? `${preview.missingObjectIds.join(" ")}. ` : "";
-    die(`${kind}: ${ids}${why} ${sourcePreflightRemedy(code)}. See ${metadataFile} for the full list.`.trim(), code);
+    die(`${kind}: ${ids}${why} ${sourcePreflightRemedy(code, reason)}. See ${metadataFile} for the full list.`.trim(), code);
   };
   const scratch = inspectScratchSource(workspace, gitCommonDir, candidateGitDir);
   if (!scratch.owned) {
@@ -750,8 +750,8 @@ async function main() {
     refuseSource(GATE_EXIT.FOREIGN_SCRATCH, "local-ci-foreign-scratch", [],
       "The scratch path is outside this slot's cleanup boundary.");
   }
-  const persistentMissing = (ids, why) => refuseSource(
-    GATE_EXIT.SOURCE_OBJECTS_MISSING, "local-ci-source-objects-missing", ids, why,
+  const persistentMissing = (ids, why, reason) => refuseSource(
+    GATE_EXIT.SOURCE_OBJECTS_MISSING, "local-ci-source-objects-missing", ids, why, reason,
   );
   const refuseLateMissing = (result) => {
     const ids = missingGitObjectIds(result.stderr);
@@ -771,7 +771,7 @@ async function main() {
         "Offline mode cannot hydrate objects. Retry online after confirming the lane store.");
     }
     if (!independentPromisorStore({ root, gitCommonDir, candidateGitDir, repoTop })) {
-      persistentMissing(source.missing, "Use a separate independent lane store for object hydration.");
+      persistentMissing(source.missing, "This is not an independent lane store.", "lane-store-not-independent");
     }
     const fetch = git(["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
       "--refmap=", "--filter=blob:none", "origin", "--stdin"], repoTop,

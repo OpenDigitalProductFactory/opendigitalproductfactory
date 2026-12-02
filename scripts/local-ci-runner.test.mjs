@@ -315,6 +315,7 @@ test("a populated common root never receives lane-only object hydration", (t) =>
   assert.equal(result.status, 12, result.output);
   assert.match(result.output, /local-ci-source-objects-missing.*(?:separate|independent|isolated) lane/i);
   assert.ok(result.output.includes(f.missing));
+  assert.equal(JSON.parse(readFileSync(f.metadataFile, "utf8")).sourcePreflight.reason, "lane-store-not-independent");
   assert.equal(existsSync(f.slots), false);
   assert.equal(result.fetches.filter(({ argv }) => argv.includes("--stdin")).length, 0);
   assert.equal(f.runGit(f.lane, "cat-file", "-e", f.missing).status, 1);
