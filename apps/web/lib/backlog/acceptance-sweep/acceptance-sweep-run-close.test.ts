@@ -221,7 +221,7 @@ describe("runAcceptanceSweep — closing under the operator pre-authorisation", 
     expect(p.close).toHaveBeenCalledTimes(2);
   });
 
-  it("does not fall back to broad closing for a stored empty bounded set", async () => {
+  it("refuses a stored empty bounded set as malformed, without falling back to broad closing", async () => {
     const grant = boundedRecord([], 2);
     const p = ports({ a0000001: evaluation("allowed") }, {
       resolveCloseAuthorisation: () => resolveStoredGrant(async () => grant),
@@ -230,7 +230,58 @@ describe("runAcceptanceSweep — closing under the operator pre-authorisation", 
     const summary = await runAcceptanceSweep(p, CONFIG);
 
     expect(p.close).not.toHaveBeenCalled();
-    expect(summary.closing).toMatchObject({ enabled: false, closed: [] });
+    expect(summary.closing).toMatchObject({
+      enabled: false, disabledReason: "malformed", closed: [],
+      because: expect.stringMatching(/(?:at least one|no (?:backlog )?item IDs|empty)/i),
+    });
+  });
+
+  it("keeps the original per-run limit after reading a refreshed grant with the same eligible IDs", async () => {
+    const ids = ["a0000001", "a0000002", "a0000003"];
+    const [first, second, excess] = ids.map((id) => item(id).itemId);
+    const initial = boundedRecord([first, second, excess], 2);
+    const replacement = { ...initial, setAt: "2026-10-06T05:00:01.000Z", maxClosuresPerRun: 3 };
+    let current = initial;
+    let lastReadAt: string | null = null;
+    const resolveCurrent = () => resolveStoredGrant(async () => {
+      lastReadAt = current.setAt;
+      return current;
+    });
+    // Seed only the run-start projection, so the red isolates the missing
+    // refresh from recognition of a stored bounded grant at startup.
+    const snapshot = {
+      ...ENABLED, scope: initial.scope, allowedItemIds: initial.allowedItemIds,
+      authorizingDecisionId: initial.authorizingDecisionId, limit: initial.maxClosuresPerRun,
+    };
+    const transitions: Array<{ itemId: string; grantReadAt: string | null }> = [];
+    const complete = async ({ itemId }: { itemId: string }) => {
+      transitions.push({ itemId, grantReadAt: lastReadAt });
+      if (itemId === first) current = replacement;
+      return { ok: true as const, value: undefined, decision: decision("allowed"), authorityDecisionId: "DI-B00000000002" };
+    };
+    const p = ports(
+      Object.fromEntries(ids.map((id) => [id, evaluation("allowed")])),
+      {
+        resolveCloseAuthorisation: () => current === initial ? Promise.resolve(snapshot) : resolveCurrent(),
+        close: (entry, readiness, authorisation) => {
+          const input = {
+            item: entry, decision: readiness, authorisation, agentId: CONFIG.recordedByAgentId, now: NOW,
+            db: { backlogItem: { findUnique: async () => ({ status: "awaiting-acceptance", organizationId: null }) } },
+            resolveCloseAuthorisation: resolveCurrent,
+            complete,
+          };
+          return closeAllowedAcceptanceItem(input);
+        },
+      },
+    );
+
+    const summary = await runAcceptanceSweep(p, CONFIG);
+
+    // The second transition is still inside the original limit, so it must
+    // read the replacement. The third must defer despite the replacement's cap.
+    expect(summary.closing).toMatchObject({ limit: 2, attempted: 2, closed: [first, second], deferredByLimit: [excess] });
+    expect(transitions).toHaveLength(2);
+    expect(transitions[1]).toEqual({ itemId: second, grantReadAt: replacement.setAt });
   });
 
   it.each(["revoked", "narrowed"] as const)("stops closing removed IDs when the persisted grant is %s mid-run", async (change) => {

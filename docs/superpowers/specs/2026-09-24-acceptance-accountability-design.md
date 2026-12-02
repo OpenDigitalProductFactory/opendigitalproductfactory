@@ -238,15 +238,18 @@ exact canonical backlog IDs (`allowedItemIds`) and the authorizing decision ID
 set requires a new grant, and revocation preserves both fields for readback.
 At write time an empty set, duplicate IDs, a blank or unknown decision ID, or
 a set that differs from the decision's set is refused without replacing the
-record. A malformed persisted bounded grant cannot run. Older readers must
-also refuse the unrecognized scope. No such grant falls back to
+record. A malformed persisted bounded grant cannot run. An empty persisted
+set is reported as malformed with a reason that identifies the empty allowlist.
+Older readers must also refuse the unrecognized scope. No such grant falls back to
 `close-when-gate-allows`.
 
 The governed grant path reads the decision from its owning store and verifies
 the approved action's exact set for the current installation and actor. Set
 equality is independent of order. A subset, superset or differently named
 item does not match. A caller-supplied ID or the text of a ruling is not
-authority (BI-27701D0B).
+authority (BI-27701D0B). The grant action test uses a synthetic
+`outcomePayload.acceptanceSweepClose` binding. That fixture does not show
+that any live ruling, including DI-7E7AF27395D3, carries the binding.
 
 The sweep refuses a gate-allowed candidate outside the set before spending a
 closure attempt. Immediately before each governed transition, the close path
