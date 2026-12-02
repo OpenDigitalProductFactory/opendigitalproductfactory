@@ -1,5 +1,5 @@
 ---
-status: draft
+status: ready
 backlog: BI-8E42D349
 source-base: e5d13a17d6f43d79f731ae029360ff61ea17293d
 ---
@@ -29,7 +29,11 @@ Atomic for BI-8E42D349. None of the three phases has a safe independent pilot ou
 | AC-PILOT-3 | OBJ-2 | An authenticated receiving read checks the current conversation, one directed relation, both Workroom grants, document grant, current revision and accepted outcome again at resolution. Discovery returns only display metadata and an opaque reference. Replaced, withdrawn, revoked, foreign or ambiguous results resolve as absent. |
 | AC-PILOT-4 | OBJ-2 | The reader explicitly chooses to insert editable text into the latest matching draft once. Refocus and withdrawal preserve the draft, and the joined sequence sends zero messages. |
 
-The native coverage receipt must bind this immutable plan and current governed scope. This draft supplies the traceability table, not a receipt. No implementation starts on a draft or a source claim alone.
+DPF recorded the atomic mapping in coverage receipt `cmx6k0pc90ddr0emltaodcsb9` under approved scope baseline `baseline-8c89caab-0650-4e7c-998a-c82f1ecb4932`. That receipt binds the previous plan blob `c7aef4ca` at `d0689542`. This revision preserves the mapped deliverables, dependencies, objectives, and acceptance statements. DPF records and validates coverage for the current blob separately. The predecessor receipt is historical evidence, not current-blob approval. This plan is ready for independent review. Code admission remains a separate Workroom decision.
+
+Review responses for this revision:
+
+- `IF-C054E4F616F4008C` and `IF-7B0586EC081E8DA8` concern the draft state and missing coverage reference. The frontmatter now marks the plan ready, and this section records the existing baseline and coverage receipt with its immutable scope. The independent reviewer decides whether the findings are resolved.
 
 ## Publication decision
 
