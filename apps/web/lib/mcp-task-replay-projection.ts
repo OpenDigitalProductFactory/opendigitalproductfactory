@@ -109,15 +109,19 @@ export function projectRemoteTaskReplay(input: {
     };
   }
   // Historical wait details remain audit evidence, not permission to revive a
-  // terminal task. Explicit recovery must reserve a new dispatch first.
-  if (["failed", "canceled", "rejected", "archived"].includes(input.existing.status)) {
+  // terminal task. Cancellation retains its execution-uncertain wait reason,
+  // but is still canceled and nonresumable.
+  const executionUncertain = hasExecutionUncertainty(input.existing.progressPayload);
+  const status = input.existing.status;
+  if (["failed", "canceled", "rejected", "archived"].includes(status)
+    && !(status === "canceled" && executionUncertain)) {
     return { kind: "result", result: {
       taskRunId: input.existing.taskRunId, status: input.existing.status,
       idempotentReplay: true, requiresApproval: false, resumable: false,
       progressPayload: input.existing.progressPayload, a2aMetadata: input.existing.a2aMetadata,
     } };
   }
-  if (hasExecutionUncertainty(input.existing.progressPayload)) {
+  if (executionUncertain) {
     return { kind: "result", result: {
       taskRunId: input.existing.taskRunId, status: input.existing.status,
       idempotentReplay: true, requiresApproval: false, resumable: false,
