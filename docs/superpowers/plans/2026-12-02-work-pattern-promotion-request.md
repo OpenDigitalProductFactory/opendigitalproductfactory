@@ -1,20 +1,20 @@
 ---
-status: draft
+status: active
 ---
 
 # Plan for BI-1D24C838 — TAK promotion request and scoped read
 
-The [design](../specs/2026-12-02-work-pattern-promotion-request-design.md) carries the scope of record for submission. Workroom WC-B444A29A. Base: `e5d13a17d6f43d79f731ae029360ff61ea17293d`. No work in the BI-8E81999D writer's ideate files.
+This plan is ready for independent plan review. The [approved design](../specs/2026-12-02-work-pattern-promotion-request-design.md) carries the scope of record under `baseline-4b364d92-eeb9-44b8-af11-2d7fe91bdf0b`. Workroom WC-B444A29A. Base `e5d13a17d6f43d79f731ae029360ff61ea17293d`. No work in the BI-8E81999D writer's ideate files.
 
 ## Readiness and dependencies
 
-- Research receipt `initiative-e97a08ca-eb94-4d10-b62d-0564263ac699`, route decision DI-3B6C29BD2D83. `IRD-504A340704A7` is the implementation refusal at effective large/high after claiming the central grant map. Resolve the baseline and independent reviews; do not classify away the trigger or treat the initial small recommendation as admission.
-- Publish the design and plan artifacts only after coordinator release. Read back the new Workroom head. Record the canonical design, obtain the independent approvals the gate issues, bind plan coverage to the approved scope and artifact, obtain independent plan review, and read back an allowed implementation claim.
+- Research receipt `initiative-6717023c-c372-41cd-8706-1eb511a7fce6` is bound to the approved design. Route decision DI-3B6C29BD2D83. Keep the effective large/high classification for the central grant map. The earlier small recommendation does not authorize implementation.
+- Design spec, spec approval and architecture review passed. The approved spec is not changed by this plan amendment. Use the exact current plan coverage and independent review procedure below. Start implementation only after the Workroom's implementation claim is allowed.
 - A room must already have an admitted holder of `registry_write` to route to. This is a deployment dependency to read back, not permission to change grants or include the holder's sensitive context. TAK's existing qualification/activation and BI-8E81999D remain separate.
 
 ## One atomic deliverable
 
-The requester-to-owner path needs a read, a request, and proof that neither can confer authority. They are phased verification of one acceptance journey, not three independently shippable deliverables. Atomic coverage subject BI-1D24C838; requirements AC-READ, AC-ROUTE, AC-ISOLATE; contracts OBJ-READ, OBJ-ROUTE, OBJ-ISOLATE and existing Workroom message/TAK binding ownership in the design; flows FLOW-READ, FLOW-REQUEST, FLOW-NON-EFFECT; verification RED-ROUTE, GREEN-READ, GREEN-ROUTE, GREEN-AUTHORITY.
+The requester-to-owner path needs a read, a request, and proof that neither can confer authority. They are phases of one acceptance journey, not three independently shippable deliverables. Atomic coverage subject BI-1D24C838 uses objectives OBJ-READ, OBJ-ROUTE, OBJ-ISOLATE, the Workroom message and TAK binding contracts, flows FLOW-READ, FLOW-REQUEST, FLOW-NON-EFFECT, and verification criteria AC-READ, AC-ROUTE, AC-ISOLATE. The execution evidence comes from RED-ROUTE, GREEN-READ, GREEN-ROUTE and GREEN-AUTHORITY below.
 
 The requesting room can receive scoped readback of binding status and evidence or an attributable refusal.
 
@@ -34,4 +34,6 @@ Rollback is a normal revert of the adapters. Recorded coordination history stays
 
 ## Backlog coverage
 
-Pending. The canonical coverage writer needs the coordinator-released immutable plan commit and the approved scope baseline. No coverage receipt is claimed here.
+Atomic coverage receipt `cmx6mvngw12l70eml1t070ksa` was independently read back as valid against predecessor commit `e638e3eb157476800f83145014d524d1a4b517d0` and its plan blob `dddd297ed6b4f379c67ccfe8737e9073ac69af0e`. The immutable predecessor still called itself a draft and described coverage as pending, producing findings `IF-66879C379A8578D8` and `IF-75E04DB7525974B0`. This amendment makes the plan review-ready and records the coverage lineage. The predecessor receipt is not evidence for different bytes.
+
+For the authoritative receipt on this revision, read the coordinator-released commit back from origin and bind that full SHA to WC-B444A29A. Call `record_plan_backlog_coverage` for BI-1D24C838 with the atomic deliverable and reference sets above, this repository-relative plan path, and the `repo-blob-at-commit` locator containing the full published SHA, exact plan blob ID and `OpenDigitalProductFactory/opendigitalproductfactory`. Read back the returned ID with `check_plan_backlog_coverage` for the same item and plan path. The governed receipt, not a copy of its ID in a new revision of the Markdown, proves coverage for this immutable plan. Submit only the current issuer-provided `plan-review` packet unchanged. An eligible independent reviewer's governed receipt settles the two findings against these exact bytes.
