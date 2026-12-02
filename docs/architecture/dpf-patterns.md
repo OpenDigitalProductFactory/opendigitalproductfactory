@@ -106,8 +106,10 @@ Coordinator decision custody is distinct from the Workroom claim lease.
 The Workroom owns the current coordinator generation. Its appointment writer
 checks and advances that generation under the existing command receipt lock
 in the same transaction as the role and policy updates. An account handover
-binds the generation it planned. A same-person rollover can advance custody
-without rewriting the person's roles. The generation is a fence, not a permit.
+binds the generation it planned. Initial ownership and direct role writes
+advance the generation when active coordinator membership changes, under the
+same Workroom row lock. A same-person rollover can advance custody without
+rewriting the person's roles. The generation is a fence, not a permit.
 
 Address a child result to the coordinator role, not the thread that originally
 spawned the child. When the protected receiver supplies verified original-report

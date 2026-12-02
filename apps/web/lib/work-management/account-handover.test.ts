@@ -117,6 +117,11 @@ describe("planAccountHandover", () => {
 });
 
 describe("handoverDigest", () => {
+  it("invalidates approval after a generation advance even if the owner is unchanged", () => {
+    const entry = { kind: "room" as const, id: "r1", ref: "WC-1", toUserId: "u", toPrincipalRef: "PRN-u",
+      source: "portfolio" as const, coordinatorGeneration: 8 };
+    expect(handoverDigest([entry], "s")).not.toBe(handoverDigest([{ ...entry, coordinatorGeneration: 9 }], "s"));
+  });
   it("does not depend on the order the items were read in", () => {
     const a = { kind: "room" as const, id: "r1", ref: "WC-1", toUserId: "u", toPrincipalRef: "PRN-u", source: "portfolio" as const };
     const b = { kind: "build" as const, id: "b1", ref: "FB-1", toUserId: "u", toPrincipalRef: "PRN-u", source: "portfolio" as const };

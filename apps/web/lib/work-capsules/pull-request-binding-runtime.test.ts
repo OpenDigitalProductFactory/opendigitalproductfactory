@@ -5,7 +5,7 @@ import { reconcileInventoryPullRequestBindings } from "./pull-request-binding-ru
 
 const mocks = vi.hoisted(() => ({
   run: vi.fn(), snapshots: vi.fn(), rooms: vi.fn(), roomFindFirst: vi.fn(),
-  roomCreate: vi.fn(), update: vi.fn(), journal: vi.fn(), relationCreateMany: vi.fn(),
+  roomCreate: vi.fn(), update: vi.fn(), advanceCustody: vi.fn(), lock: vi.fn(), journal: vi.fn(), relationCreateMany: vi.fn(),
   transaction: vi.fn(), storefrontConfig: vi.fn(), organization: vi.fn(), platformDevConfig: vi.fn(),
   principalAlias: vi.fn(), user: vi.fn(), participants: vi.fn(), participantCreate: vi.fn(), participantUpdate: vi.fn(),
 }));
@@ -62,7 +62,8 @@ beforeEach(() => {
   mocks.participants.mockResolvedValue([]);
   mocks.platformDevConfig.mockResolvedValue({ upstreamRemoteUrl: `https://github.com/${repository}.git` });
   mocks.transaction.mockImplementation(async (fn) => fn({
-    workroom: { findFirst: mocks.roomFindFirst, create: mocks.roomCreate, updateMany: mocks.update },
+    $queryRaw: mocks.lock,
+    workroom: { findFirst: mocks.roomFindFirst, create: mocks.roomCreate, updateMany: mocks.update, update: mocks.advanceCustody },
     workroomActivity: { create: mocks.journal },
     workroomRelation: { createMany: mocks.relationCreateMany },
     principalAlias: { findFirst: mocks.principalAlias },

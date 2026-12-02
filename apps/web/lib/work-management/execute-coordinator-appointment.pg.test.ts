@@ -51,7 +51,7 @@ async function waitForBothDatabaseWaiters(pool: Pool, names: string[]) {
 describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () => {
   it.each([
     { scenario: "V-RED-1: retains exactly one active coordinator when two replacements race", recover: false },
-    { scenario: "AC-4: reconnects to retained custody and report receipts without replaying wakes", recover: true },
+    { scenario: "restart fixture: reconnects to the stored generation and applies wake policy to fixture report states", recover: true },
   ])("$scenario", async ({ recover }) => {
     const schema = `dpf_appointment_test_${randomUUID().replaceAll("-", "")}`;
     const options = `-c search_path=${schema} -c lock_timeout=7000`;
@@ -132,15 +132,15 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
       expect(coordinators, `active coordinators: ${coordinators.join(", ")}`).toHaveLength(1);
       if (!recover) return;
 
-      // Model the already-admitted receiver records. C3 owns production intake;
-      // this case proves the routing seam can reconstruct its inputs after restart.
+      // Synthetic wake inputs, not receiver records or dispatch receipts. C3
+      // owns intake and AC-4's production receipt/restart verification.
       await pool.query(`CREATE TABLE "WorkItemMessage" ("messageId" text PRIMARY KEY, "structuredPayload" jsonb NOT NULL)`);
-      for (const [messageId, state, dispatchOutcome] of [
+      for (const [messageId, state, fixtureDispatchState] of [
         ["pending-child", "pending", "not-dispatched"],
         ["consumed-child", "woken", "settled"],
         ["uncertain-child", "pending", "unknown"],
       ]) {
-        await pool.query('INSERT INTO "WorkItemMessage" VALUES ($1, $2)', [messageId, { dispatchOutcome, addressing: {
+        await pool.query('INSERT INTO "WorkItemMessage" VALUES ($1, $2)', [messageId, { fixtureDispatchState, addressing: {
           agents: ["PRN-incumbent"], roles: ["coordinator"], sessions: [], hop: 0, senderGaid: null,
           actingUserId: "fixture-user", wake: { state, at: "2026-12-02T00:00:00.000Z" },
         } }]);
@@ -152,7 +152,7 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
           'SELECT "coordinatorDecisionGeneration" FROM "WorkCapsule" WHERE id = \'room\'',
         )).rows[0]!.coordinatorDecisionGeneration;
         expect(saved).toBe(1);
-        const messages = await recovered.query<{ messageId: string; structuredPayload: { dispatchOutcome: string } }>(
+        const messages = await recovered.query<{ messageId: string; structuredPayload: { fixtureDispatchState: string } }>(
           'SELECT "messageId", "structuredPayload" FROM "WorkItemMessage" ORDER BY "messageId"',
         );
         const restored = Object.fromEntries(messages.rows.map(({ messageId, structuredPayload }) => {
@@ -161,7 +161,7 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
             coordinatorAgentIds: coordinators, executor: null, wakesLastHour: 0,
             coordinatorReport: { expectedGeneration: saved, currentGeneration: saved, originalId: messageId,
               admittedOriginalId: messageId, alreadyConsumed: addressing.wake.state === "woken",
-              settlementUnknown: structuredPayload.dispatchOutcome === "unknown" },
+              settlementUnknown: structuredPayload.fixtureDispatchState === "unknown" },
           })];
         }));
         expect(restored["pending-child"]).toMatchObject({ kind: "wake", agents: coordinators });

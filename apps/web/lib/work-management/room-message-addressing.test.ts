@@ -79,18 +79,22 @@ describe("planRoomWake", () => {
     originalId?: string | null;
     admittedOriginalId?: string | null;
     alreadyConsumed?: boolean;
+    settlementUnknown?: boolean;
+    coordinatorAgentIds?: string[];
+    coordinatorRoleAgents?: string[];
   } = {}) {
     const testInput = {
       ...base,
       addressing: addressing({ agents: ["AGT-OLD"], roles: ["coordinator"] }),
-      roleAgents: { coordinator: ["AGT-NEXT"] },
-      coordinatorAgentIds: ["AGT-NEXT"],
+      roleAgents: { coordinator: input.coordinatorRoleAgents ?? ["AGT-NEXT"] },
+      coordinatorAgentIds: input.coordinatorAgentIds ?? ["AGT-NEXT"],
       coordinatorReport: {
         expectedGeneration: input.expectedGeneration ?? 8,
         currentGeneration: 8,
         originalId: input.originalId === undefined ? "ORIGINAL-1" : input.originalId,
         admittedOriginalId: input.admittedOriginalId === undefined ? "ORIGINAL-1" : input.admittedOriginalId,
         alreadyConsumed: input.alreadyConsumed === true,
+        settlementUnknown: input.settlementUnknown === true,
       },
     };
     return planRoomWake(testInput);
@@ -99,6 +103,23 @@ describe("planRoomWake", () => {
   it("AC-2: a predecessor cannot dispatch a child report after the generation changes", () => {
     expect(coordinatorReport({ expectedGeneration: 7 })).toMatchObject({
       kind: "hold", code: "stale_coordinator_generation",
+    });
+  });
+
+  it.each([
+    { ids: [] }, { ids: ["AGT-NEXT", "AGT-OTHER"] }, { ids: ["AGT-FORMER"] },
+  ])(
+    "holds a matched report without unique current role custody ($ids)",
+    ({ ids: coordinatorAgentIds }) => {
+      expect(coordinatorReport({ coordinatorAgentIds })).toMatchObject({
+        kind: "hold", code: "coordinator_custody_unavailable",
+      });
+    },
+  );
+
+  it("holds an unsettled dispatch even if a consumed flag is present", () => {
+    expect(coordinatorReport({ alreadyConsumed: true, settlementUnknown: true })).toMatchObject({
+      kind: "hold", code: "child_report_settlement_unknown",
     });
   });
 

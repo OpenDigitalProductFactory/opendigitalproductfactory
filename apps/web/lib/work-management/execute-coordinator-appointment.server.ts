@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { prisma, type Prisma } from "@dpf/db";
 
 import { err, ok, type ActionResult } from "@/lib/shared/action-result";
-import { commandPayloadBinding, ReplayedCommandRejection, runReceiptedCommand, type ReceiptDb } from "@/lib/work-capsules/command-receipts";
+import { CommandIdConflictError, commandPayloadBinding, ReplayedCommandRejection, runReceiptedCommand, type ReceiptDb } from "@/lib/work-capsules/command-receipts";
 
 import { COORDINATOR_ROLES, planCoordinatorAppointment, rolesAfterStandDown } from "./appoint-room-coordinator";
 import { persistWorkroomParticipantAssignment } from "./room-participant-assignment.server";
@@ -70,6 +70,7 @@ export async function executeCoordinatorAppointment(input: CoordinatorAppointmen
         ? { code: error.code, message: error.message } : null,
     });
   } catch (error) {
+    if (error instanceof CommandIdConflictError) return err(`${error.code}: ${error.message}`);
     if (error instanceof AppointmentRefusal || error instanceof ReplayedCommandRejection) return err(error.message);
     throw error;
   }

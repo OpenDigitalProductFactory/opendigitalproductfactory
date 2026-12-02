@@ -91,3 +91,25 @@ it("AC-1: only one replacement from the same expected generation commits", async
   expect(mocks.generation).toHaveBeenCalledTimes(1);
   expect(mocks.persist).toHaveBeenCalledTimes(1);
 });
+
+it("holds a same-person roll unless the target is the single current coordinator", async () => {
+  mocks.participants.mockResolvedValueOnce([{ id: "old", principalId: "human-old", roles: ["coordinator"] }])
+    .mockResolvedValueOnce([{ principal: { principalId: "PRN-old" } }]);
+  const result = await executeCoordinatorAppointment({
+    capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
+    expectedGeneration: 0, commandId: "roll-not-incumbent", kind: "session-roll",
+  });
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining("coordinator_role_changed") });
+  expect(mocks.generation).not.toHaveBeenCalled();
+  expect(mocks.persist).not.toHaveBeenCalled();
+});
+
+it("returns a typed refusal when a receipted command id is reused for a different appointment", async () => {
+  const input = { capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
+    expectedGeneration: 0, commandId: "appointment-reuse" };
+  expect(await executeCoordinatorAppointment(input)).toMatchObject({ ok: true });
+  mocks.receipt.mockResolvedValue(mocks.activityCreate.mock.calls.at(-1)?.[0].data);
+  await expect(executeCoordinatorAppointment({ ...input, principalRef: "PRN-other" }))
+    .resolves.toMatchObject({ ok: false, error: expect.stringMatching(/^command_id_conflict:/) });
+  expect(mocks.generation).toHaveBeenCalledTimes(1);
+});
