@@ -1,0 +1,97 @@
+# BI-685E77B6 research gate: sandbox egress deny-by-default (AC-2)
+
+Author: research sub-agent (Claude Opus 5.5, Mac), for coordinator thread mcp:launch:4509c822…
+Read 2026-12-02 (UTC 14:07–14:40). Read-only: `/Users/markbodman/dpf` with `GIT_NO_LAZY_FETCH=1`, no fetch.
+Refs read: `origin/main` = `a8999cfa72f5`; `origin/feat/sandbox-containment-profile` = `d29353ea8f36` (merge base `3f7b744a2459`).
+Item profile: feature. Epic EP-E8E8E6D1. Spec `docs/superpowers/specs/2026-10-21-agent-sandbox-containment-and-grader-integrity-design.md` (AC-2 at line 156).
+
+## 1. Current state
+
+### On the held branch (`origin/feat/sandbox-containment-profile`, local remote-tracking ref only, two commits, 2026-10-28)
+
+- `3640d31de4e7` wires AC-1 (cap_drop ALL + six caps, no-new-privileges, `config/sandbox/seccomp.json`, read-only root, capped exec tmpfs). AC-2 is **staged, not wired**.
+- `d29353ea8f36` moves provisioned engines to `/opt/dpf-engines/provisioned` so the read-only root does not break provisioning.
+- AC-2 material already there:
+  - `config/sandbox/egress-allowlist.txt:13-29`: 12 anchored ERE host rules (registry.npmjs.org, github.com, codeload.github.com, objects.githubusercontent.com, binaries.prisma.sh, api.anthropic.com, api.openai.com, auth.openai.com, chatgpt.com, api.x.ai, host.docker.internal, model-runner.docker.internal).
+  - `config/sandbox/tinyproxy.conf:3-15`: `FilterDefaultDeny Yes`, `FilterType ere`, `ConnectPort 443` and `80` only, `FilterURLs Off`.
+  - `scripts/installer/sandbox-containment-contract.test.mjs:112-135`: pins the exact host list, anchoring, deny-default and the two CONNECT ports.
+  - `config/sandbox/README.md:101-124`: a hand-run verification, 12 checks. The sandbox sat on a Docker `--internal` network with tinyproxy as the only way out. Direct egress was unroutable. npm, git over HTTPS, `pnpm add` and Node fetch with `NODE_USE_ENV_PROXY=1` went through. example.com, 1.1.1.1, pypi.org, github.com.evil.example and CONNECT :8443 were refused with 403. Compose peers were reached by name, and the preview port was reached through a socat relay. Unwired work is listed at `README.md:115-124`: proxy and relay services, pinned images, service-classification and resource-budget entries, `portal`/`sandbox-postgres` joining the internal network, and confirming that the Grok and OpenCode binaries honour `HTTPS_PROXY`.
+- The branch is now **636 commits behind** `origin/main`. On 2026-11-11 (BI-709F018E body) it already conflicted in `Dockerfile`, `scripts/installer/install-release-assets.test.mjs` and `scripts/lib/ci-policy-guards.mjs`.
+
+### On `origin/main` (`a8999cfa72f5`)
+
+- **No containment profile is merged.** `git merge-base --is-ancestor 3640d31de4e7 origin/main` is false. `config/sandbox/` and the contract test are absent. The `sandbox` service (`docker-compose.yml:567-640`) has only `init`, `pids_limit: 4096`, `cpus: "4.0"`, the published port `127.0.0.1:3035:3000` (`:594`) and `host.docker.internal:host-gateway` (`:620`), on the default compose network. Egress is unrestricted, as the spec states at `:120-123`.
+- **A second path creates sandboxes outside compose.** `apps/web/lib/build/sandbox/sandbox.ts:64-94` (`buildSandboxCreateArgs`) runs `docker create` with a per-build bridge network (`createSandboxNetwork`, `:652-656`) and `-p <hostPort>:3000`. It has no containment flags, and its comment says "No --network=none: sandbox needs npm registry access". `providers/local-docker-provider.ts:24,43-48` reaches it with `networkPolicy: "namespaced"`. Compose-only wiring does not contain this path. AC-2 has to cover it or retire it, per the absorption rule.
+- The trailer machinery exists. `scripts/lib/pr-trailer-contract.mjs:7-16` lists the canonical PR trailers, and `scripts/check-convergence-impact.mjs` runs a narrow surface registry and requires a trailer (`ci-policy-guards.mjs:1225-1227`). No egress-review trailer exists yet.
+
+### Predecessor BI-709F018E (AC-1): **not done**
+
+Status is open, held as a branch with no PR. Its body (updated 2026-11-11) lists what still blocks a PR: rebase and its conflicts; a full preflight on the rebased head; proof that `seccomp.json` reaches existing installs on both the fresh-install path and `request_self_upgrade`; and the feature plan gates (research, plan with coverage, plan review). An independent spec-approval receipt is also owed. The operator approved the design on 2026-11-03 (BI-ACF83A15).
+
+### Gap between the staged AC-2 work and AC-2 as written
+
+1. **No review trailer.** The contract test fails on any change to the allowlist, but the same commit can edit the expected list and pass. AC-2 says a widening must also carry a review trailer.
+2. **The portal MCP endpoint is not scoped.** AC-2 names "the portal MCP endpoint". The staged design puts `portal` on the sandbox's internal network and lets the sandbox reach it directly through `NO_PROXY`, which exposes every portal port and path to the sandbox, not only MCP.
+3. **`host.docker.internal` is too wide.** With `FilterURLs Off` the filter matches the host only. `ConnectPort` limits CONNECT to 443/80, but plain-HTTP forwarding to that host on other ports is not limited. To verify: send a plain-HTTP request through tinyproxy to `host.docker.internal:<non-80 port>`. The 12-check record did not test that case. Every HTTP service on the host would then be reachable from an agent. The spec's own reference, Claude Code sandboxing, warns that an entry without a port allows every port.
+4. **Broad exfiltration paths.** `github.com`/`codeload`/`objects.githubusercontent.com` let an agent push to any repository or fetch any code. `chatgpt.com` is the whole site. Claude Code's sandbox documentation names "github.com" as an exfiltration path and warns about domain fronting. The spec's stage scoping addresses this: registries open during install, closed during verification (`spec:200-207`).
+5. **Second creation path** (above).
+
+## 2. Design exploration
+
+| # | Implementation | Mechanism | Standard or convention it follows | Fit for DPF |
+|---|---|---|---|---|
+| A | **Anthropic Claude Code sandboxing / `@anthropic-ai/sandbox-runtime`** ([code.claude.com/docs/en/sandboxing](https://code.claude.com/docs/en/sandboxing), [github.com/anthropic-experimental/sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime), [anthropic.com/engineering/claude-code-sandboxing](https://anthropic.com/engineering/claude-code-sandboxing); read 2026-12-02) | The process runs with no direct route out. An HTTP proxy and a SOCKS5 proxy outside the sandbox check each hostname against allow and deny lists, which start empty. TLS is not terminated. Domain fronting and broad domains such as github.com are documented as exfiltration risks. An entry with no port allows every port on that host. | Deny-by-default with allow-by-exception (NIST SP 800-53 SC-7(5)). Proxy-mediated egress. | Same shape as the staged design: a hostname proxy outside the boundary, with no direct route. Uses OS primitives (bubblewrap, seatbelt) instead of a Docker network, which does not suit a compose service that already has a container boundary. |
+| B | **OpenAI Codex cloud agent internet access** ([developers.openai.com/codex/cloud/agent-internet](https://developers.openai.com/codex/cloud/agent-internet), now redirecting to learn.chatgpt.com/docs/cloud/internet-access; read 2026-12-02 through search results) | Off by default during the agent phase, with the setup phase still networked. Presets are None, Common dependencies and All, plus a custom domain allowlist. An optional HTTP-method restriction allows only GET, HEAD and OPTIONS. | Phase-scoped deny-by-default. | Supports the spec's stage scoping (install phase open, agent phase narrow). Method restriction is a cheap second control against exfiltration, but it needs TLS inspection to enforce on HTTPS. |
+| C | **GitHub Copilot coding agent firewall** ([docs.github.com/…/customize-the-agent-firewall](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-firewall), [copilot-allowlist-reference](https://docs.github.com/en/enterprise-cloud@latest/copilot/reference/copilot-allowlist-reference); read 2026-12-02 through search results) | A built-in recommended allowlist (OS package repositories, browser download hosts) plus a custom allowlist. It covers only processes started through the agent's Bash tool, not MCP servers or setup steps. GitHub says it is not a comprehensive security solution. | A vendor-maintained recommended list plus a reviewed custom list. | Supports a checked-in, reviewed list. Copilot's scope gap (MCP and setup steps bypass the firewall) is what DPF must avoid. DPF should enforce at the network layer for the whole container, including `docker exec` sessions. |
+| D | **Docker `internal` network + forward proxy (tinyproxy / Squid)** ([docs.docker.com/reference/compose-file/networks](https://docs.docker.com/reference/compose-file/networks/): "`internal`, when set to `true`, lets you create an externally isolated network"; [github.com/tinyproxy/tinyproxy/releases](https://github.com/tinyproxy/tinyproxy/releases): latest 1.11.3, and 1.11.2 fixed the UAF CVE-2023-49606, CVSS 9.8, [NVD](https://nvd.nist.gov/vuln/detail/cve-2023-49606); [Squid SslPeekAndSplice](https://wiki.squid-cache.org/Features/SslPeekAndSplice): SNI allowlist by peek and splice with no MITM; read 2026-12-02) | The workload network has no gateway. A dual-homed proxy is the only route out. Tinyproxy filters by host regex with default deny. Squid can pair host with port (`dstdomain` + `port` ACLs) and check SNI against the CONNECT host. | Network segmentation and a single egress choke point (NIST SP 800-190 risk "unbounded network access from containers", §3.4.2 with countermeasure §4.4.2, cited from memory and not re-read today; NIST SP 800-53 SC-7(5) deny by default). | Already prototyped and verified on the branch (12 checks). Portable to Docker Desktop on Mac and Windows, which lack eBPF and Kata, as the spec states at `:200-204`. |
+| (ref) | StepSecurity harden-runner `egress-policy: block` ([github.com/step-security/harden-runner](https://github.com/step-security/harden-runner); read 2026-12-02) | A domain allowlist for CI runners. The README documents only audit mode, and block mode for self-hosted runners is Enterprise-only. | | Rejected as a dependency because it is GitHub-runner specific. It confirms the audit-then-block rollout pattern. |
+
+### What DPF adopts
+
+- **D as the boundary.** Use a compose `internal: true` network for `sandbox`, with a dual-homed egress proxy as the only route out. It is already verified on the branch, works on every Docker Desktop host DPF supports, and needs no added capabilities in `sandbox` (which keeps cap_drop ALL).
+- **Deny-by-default, hostname allowlist, no TLS interception** (as in A). The proxy never holds a CA, so agent provider credentials are never decrypted by DPF infrastructure.
+- **Host and port, not just host** (a lesson from A's documented caveat). Each rule names host:port. Where that matters (`host.docker.internal`, the model runner), the entry is the exact port or is removed in favour of a compose peer. If tinyproxy cannot express port-scoped plain-HTTP rules, swap it for **Squid** (`dstdomain` + `Safe_ports`, splice-only SNI check). Decide this in slice 1 from the plain-HTTP test, not in advance.
+- **A reviewed list plus a review trailer** (C's model, DPF-enforced). The contract test pins the list. A new `Egress-Allowlist-Review:` trailer in `scripts/lib/pr-trailer-contract.mjs` is required by a narrow gate patterned on `check-convergence-impact.mjs` whenever `config/sandbox/egress-allowlist.txt`, the proxy configuration or the sandbox network block changes. The trailer names an independent review receipt, so an edit to the list and the test in the same commit no longer passes alone.
+- **Portal reachable only at MCP.** The sandbox never joins the portal's default network. It reaches the portal MCP endpoint through the proxy, under a path-scoped rule for plain HTTP, or through a one-port relay to `portal:3000/api/mcp`. `sandbox-postgres` alone joins the internal network.
+- **Stage scoping later (B).** Install-phase registries stay open and the verification phase is narrower. It is a follow-on slice, not part of the first wiring.
+
+### What DPF rejects
+
+- **iptables/ipset in the container** (the Claude Code devcontainer `init-firewall.sh` pattern). It needs `NET_ADMIN`/`NET_RAW` in the workload, which undoes AC-1's cap_drop. Domain-to-IP sets are also brittle behind CDNs.
+- **eBPF / Cilium FQDN policy and Kata/Firecracker** for now. Docker Desktop on Mac and Windows cannot run them (spec `:200-204`). AC-9 (BI-88E85F49) measures the options later.
+- **TLS-intercepting proxy** (Squid bump, method filtering on HTTPS). It needs a CA trusted inside the sandbox and decrypts provider credentials. HTTP-method restriction (B) is therefore rejected for HTTPS.
+- **A per-tool allowlist** (Copilot's Bash-only scope). DPF enforces at the network layer for every process in the container.
+- **A new service registry or policy store.** Use the existing compose files, the service-classification and resource-budget registries, and the PR-trailer contract.
+
+## 3. Slice sequence to AC-2
+
+Each slice is about an hour, in its own lane, with a failing test first.
+
+0. **Prerequisite (BI-709F018E, separate item).** Rebase AC-1 onto main and land it. AC-2 slices 2–4 depend on it because the compose `sandbox` block and the contract test file come from it. Slice 1 does not.
+1. **Slice 1, first (about 1 h): pin the egress policy and the review trailer, with no runtime change.**
+   - Files: `config/sandbox/egress-allowlist.txt`, cherry-picked from the branch and narrowed to host:port. `scripts/lib/pr-trailer-contract.mjs`, adding `egressAllowlistReview: "Egress-Allowlist-Review"`. New `scripts/check-egress-allowlist-review.mjs` and `.test.mjs`, patterned on `check-convergence-impact.mjs` and reusing its git and changed-file helpers rather than writing a new parser. One guard line in `scripts/lib/ci-policy-guards.mjs`.
+   - Acceptance test (`node --test scripts/check-egress-allowlist-review.test.mjs`): a fixture diff that adds a host to the allowlist with no trailer fails. The same diff with `Egress-Allowlist-Review: <receipt-id>` passes. A diff that removes a host passes with no trailer, since narrowing needs no review. A diff that touches nothing in `config/sandbox/` is not applicable. Anchoring and port-scope assertions on the list.
+   - Why first: it satisfies AC-2's second clause on main without waiting for the rebase. It does not touch compose or start containers. Later slices land under the gate.
+2. **Slice 2: egress proxy service and internal network (compose), plus a runtime proof.**
+   - Files: `docker-compose.yml` (`sandbox-egress` service on a digest-pinned image; network `sandbox-internal` with `internal: true`; `sandbox` and `sandbox-postgres` on it; `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY=sandbox-postgres`/`NODE_USE_ENV_PROXY=1` on `sandbox`). The proxy configuration ships in the release bundle the same way `seccomp.json` does. Registry entries in service classification and resource budgets. The contract test extends to the network block.
+   - Acceptance: the contract test plus a scripted runtime probe on a disposable DEV install (Windows DEV .214 is the S2e host). Direct egress is unroutable. Allowlisted hosts work. Non-allowlisted hosts, plain-HTTP non-allowlisted ports, and `github.com.evil.example` get 403. Claude, Codex, Grok and OpenCode CLIs each complete one `--version` and auth check through the proxy, which closes README `:123-124`.
+3. **Slice 3: preview relay and the portal MCP path.**
+   - Files: `docker-compose.yml` (a `sandbox-preview-relay` socat service on the default network and `sandbox-internal`, publishing `127.0.0.1:3035` → `sandbox:3000`, plus pool slots `3037`/`3038`), `resolve-sandbox-url.ts` if the preview host changes, and the portal MCP route rule.
+   - Acceptance: an existing preview UX test (`run_ux_test` on the sandbox URL) passes. The sandbox reaches `portal` only at the MCP path, and other portal paths and ports are refused.
+   - Slices 2 and 3 must **ship in one PR**. An internal network cannot publish ports, so slice 2 alone breaks previews on every install. They are developed and reviewed as two slices.
+4. **Slice 4: retire or contain the `docker create` path.** `sandbox.ts:64-94` and `local-docker-provider.ts`: either attach `--network sandbox-internal` and the proxy environment and assert it in a unit test of `buildSandboxCreateArgs`, or retire the provider if it has no live consumer. Decide this from a usage check at slice start.
+5. **Slice 5 (follow-on, not AC-2 blocking): stage-scoped allowlists** (install open, verify narrow) and blocked-egress telemetry. Every 403 is logged as an observation, which addresses the missing-observability gap reported for Codex.
+
+## 4. What this means for S2e (BI-7906C73E live recovery)
+
+BI-7906C73E evidence `cmx64mf1z29gu0epkuve6o1wg` says live recovery stays closed "pending enforced egress BI-685E77B6 and Windows DEV serving 3.214". AC-HR-2 requires every reachable effect to be enumerated, and with unrestricted egress the reachable-effect set is unbounded. **The slice that unblocks S2e is slices 2+3, landed as one PR on main and running on Windows DEV .214**, with the runtime probe from slice 2 recorded there. Enforced means the sandbox actually runs on the internal network. A pinned list (slice 1) does not change the reachable set by itself, and neither does a merged config that the install does not run. Slice 4 is also needed before S2e if the recovery path dispatches through `local-docker-provider`. Otherwise it can follow. On the critical path: BI-709F018E rebase and land → slice 1 (can run in parallel now) → slices 2+3 PR → DEV .214 converge (`request_self_upgrade`) and probe → S2e.
+
+## Recommendation
+
+Adopt the already-verified internal-network-plus-forward-proxy design (D) and keep the boundary at the network layer, outside the container. Correct three gaps before it ships: rules scoped to host and port, so `host.docker.internal` does not open the whole host; the portal reachable only at its MCP endpoint; and an `Egress-Allowlist-Review:` trailer gate patterned on the Convergence-Impact gate, so a widening cannot pass just by editing the test. Start with slice 1, the trailer gate and pinned list, which is independent of the stale branch. Rebase AC-1 (BI-709F018E) in parallel, because slices 2+3 (proxy, internal network and preview relay, one PR) depend on it, and their runtime proof on Windows DEV .214 is what unblocks S2e. If tinyproxy cannot scope plain HTTP by port, use Squid, decided by slice 2's probe. No TLS interception, no in-container firewall, no new policy store.
+
+## Open questions for the design or plan step (not blocking research)
+
+- Is `local-docker-provider` (`docker create`) a live dispatch path on any install? This decides slice 4's position.
+- Which model-runner and host ports do OpenCode and LLM_BASE_URL actually use? This decides the exact `host.docker.internal`/`model-runner.docker.internal` entries.
+- Does Codex with a ChatGPT sign-in need all of `chatgpt.com` or only `chatgpt.com:443` (the backend API)? Without TLS inspection the path cannot be narrowed, so this stays a reviewed residual risk.
