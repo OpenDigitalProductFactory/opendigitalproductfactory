@@ -137,6 +137,8 @@ export interface WorkClaimRequestV1 {
   requesterWorkroomId: string;
   repositoryFullName: string;
   headBranch: string;
+  /** Opaque ID of the claim that opened this generation. Older peers omit it. */
+  claimGeneration?: string;
   /** Required with `release`. */
   releaseReason?: WorkClaimReleaseReason;
 }
@@ -171,6 +173,9 @@ function validateWorkClaimRequestV1(value: unknown): string[] {
   }
   if (!isNonEmptyString(value.headBranch, 250) || !isGitBranchName(String(value.headBranch))) {
     violations.push("workClaim.headBranch:invalid");
+  }
+  if (value.claimGeneration !== undefined && !isNonEmptyString(value.claimGeneration, 120)) {
+    violations.push("workClaim.claimGeneration:invalid");
   }
   if (value.action === "release") {
     if (!(WORK_CLAIM_RELEASE_REASONS as readonly unknown[]).includes(value.releaseReason)) {

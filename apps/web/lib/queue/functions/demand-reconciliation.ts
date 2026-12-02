@@ -36,6 +36,13 @@ export const demandReconciliationScheduled = jobs.createFunction(
       const { syncPeerRuntimeTargets } = await import("@/lib/federation/operational-posture-peer-targets");
       return syncPeerRuntimeTargets();
     });
+    // Renew each claim this installation holds at an item's home, and release
+    // the ones whose Workroom has ended (BI-30EDDB7F). Queued in the outbox,
+    // before the demand step drains it. An already settled scope is never renewed.
+    const workClaims = await step.run("reconcile-federated-work-claims", async () => {
+      const { runFederatedWorkClaimReconciliation } = await import("@/lib/federation/work-claim-exchange.server");
+      return runFederatedWorkClaimReconciliation();
+    });
     const demand = await step.run("reconcile-federated-demand", async () => {
       const { runDemandReconciliation } = await import("@/lib/federation/demand-reconciliation");
       return runDemandReconciliation();
@@ -52,13 +59,6 @@ export const demandReconciliationScheduled = jobs.createFunction(
     const aiUsage = await step.run("sync-peer-ai-usage", async () => {
       const { runPeerAiUsageSync } = await import("@/lib/federation/ai-usage-sync");
       return runPeerAiUsageSync();
-    });
-    // Renew each claim this installation holds at an item's home, and release
-    // the ones whose Workroom has ended (BI-30EDDB7F). Queued in the outbox,
-    // so a home that cannot be reached receives them when it returns.
-    const workClaims = await step.run("reconcile-federated-work-claims", async () => {
-      const { runFederatedWorkClaimReconciliation } = await import("@/lib/federation/work-claim-exchange.server");
-      return runFederatedWorkClaimReconciliation();
     });
     // Keep the peer ledger and link set honest on the same cadence: one link per
     // peer, and the teardown-surviving ledger current (EP-ZERO-CONFIG-FEDERATION).
