@@ -190,6 +190,13 @@ export async function adoptWorktreeTool(
     db: workCapsuleDb(),
     bindingReader: prisma as unknown as BacklogBindingReader,
     resolveActor: actor,
+    authorizeBaseRebind: async (tx, workroomId, resolvedActor) => {
+      const { resolveCanonicalWorkroomActorAccess } = await import("@/lib/work-management/workroom-agent-access.server");
+      const { decision } = await resolveCanonicalWorkroomActorAccess({
+        actor: resolvedActor, workroomId, requested: "action",
+      }, tx as never);
+      return decision.level === "action";
+    },
   });
 }
 
