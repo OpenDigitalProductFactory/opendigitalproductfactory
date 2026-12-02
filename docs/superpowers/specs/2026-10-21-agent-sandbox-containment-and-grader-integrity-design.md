@@ -150,9 +150,15 @@ computed where the agent can write is not evidence.**
 
 ## Acceptance
 
+WWMD DI-C05E2F7326F1 splits AC-1 into two delivery phases. `AC-1-P1`
+is the phase 1 acceptance for BI-709F018E. The original `AC-1` is
+the full acceptance, owed in phase 2 by BI-7A5E8E04. Passing phase 1
+does not pass full AC-1, AC-2, or the cross-build isolation criteria.
+
 | ID | Objectives | Statement |
 | --- | --- | --- |
 | AC-1 | OBJ-1 | The `sandbox` service runs with checked-in seccomp and AppArmor (or SELinux) profiles, `cap_drop: [ALL]` plus only capabilities a build is shown to need, `no-new-privileges`, and a read-only root whose writable mounts are the workspace volume and a per-build tmp. |
+| AC-1-P1 | OBJ-1 | The `sandbox` service runs with a checked-in seccomp profile, `cap_drop: [ALL]` plus the six build-required capabilities, `no-new-privileges`, and a read-only root. It uses the workspace volume, bounded service tmpfs at `/tmp`, `/root`, and `/home/node`, and a separate persistent volume for provisioned engines at `/opt/dpf-engines/provisioned`. Verify build and engine compatibility, rejection of writes to the root filesystem, enforcement of the tmpfs cap, and delivery of the seccomp file through fresh install and self-upgrade. |
 | AC-2 | OBJ-1 | Sandbox egress is denied by default and allowed only to a checked-in allowlist (package registries, configured model provider endpoints, the portal MCP endpoint); a contract test fails if the allowlist widens without a review trailer. |
 | AC-3 | OBJ-1 | Each build's captured output, scratch disk and memory are capped so an unbounded writer (`yes > f`) fails that build and leaves other slots and the host unaffected, reproduced by a test. |
 | AC-4 | OBJ-2 | Agent runners exec into the leased `SandboxHandle`'s container; a test fails if a runner targets `SANDBOX_CONTAINER` directly while a lease is held. |
@@ -195,8 +201,37 @@ the per-build boundary.
 
 Follow the promoter probe's precedent, sized for a build:
 
-- Checked-in seccomp and AppArmor profiles for `sandbox`, `cap_drop: ALL`,
-  `security_opt: no-new-privileges`, a read-only root and tmpfs for `/tmp`.
+**AC-1 phase 1 (BI-709F018E).** Carry the profile held at
+`d29353ea8f360510f62c4e1e9cc5d0da5178be6e`. The service drops all
+capabilities and adds back only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
+`SETUID`, `SETGID`, and `KILL`. It enforces no-new-privileges and
+the checked-in seccomp profile and mounts the image root read-only.
+
+| Writable mount | Purpose and limit |
+| --- | --- |
+| `/workspace` | The named workspace volume keeps build trees writable. This phase does not make the volume a per-build isolation boundary. |
+| `/tmp` (2 GiB) | Container-level executable tmpfs for existing runner scripts and scratch. The cap bounds this mount, not each build or total writable storage. |
+| `/root` (512 MiB), `/home/node` (2 GiB) | Separate executable tmpfs mounts let the entrypoint restore the image's seeded homes and tools use their caches. Both are cleared on container restart. They limit writes to those mounts, but are not reset between builds and are not a per-build confidentiality boundary. |
+| `/opt/dpf-engines/provisioned` | The named `sandbox_engines` volume lets runtime provisioning write to its own prefix while the image toolchain and `/usr/local` stay read-only. It persists across recreates. The home and scratch tmpfs caps do not bound engine-volume growth, and the volume is not an integrity or isolation boundary between builds. |
+
+The held source has no checked-in AppArmor or SELinux profile. A host
+default is not a substitute, and phase 1 does not claim egress enforcement.
+The [held profile's verification record](https://github.com/OpenDigitalProductFactory/opendigitalproductfactory/blob/d29353ea8f360510f62c4e1e9cc5d0da5178be6e/config/sandbox/README.md)
+describes historical container checks. Those checks are not acceptance for
+a rebased or installed release. Verify the actual managed service on a
+fresh install and on the canonical self-upgrade path before release.
+
+**AC-1 phase 2 (BI-7A5E8E04).** Keep the phase 1 capability,
+no-new-privileges, seccomp, and read-only-root controls. Load and verify
+a checked-in AppArmor or SELinux policy on the supported target. Narrow
+workload-writable storage to the workspace volume and size-capped,
+per-build scratch. Replace or constrain the phase 1 home and engine
+writable paths so they are no longer extra workload-writable surfaces,
+without breaking image boot or engine provisioning. Host defaults,
+unsupported LSM hosts, and container restart alone cannot establish
+this acceptance. Coordinate compatibility with AC-2 (BI-685E77B6)
+without shifting egress enforcement into AC-1.
+
 - Egress: put the sandbox on an internal network whose only way out is a
   forward proxy with a hostname allowlist. A proxy is the portable equivalent
   of DSec's eBPF allowlists and works on Docker Desktop, which lacks the kernel
@@ -284,7 +319,9 @@ Each phase ships independently. The phases as designed (filed items are in
 | 1 | Remove world-readable provider credential from shared sandbox `/tmp` | break-fix | AC-5 |
 | 1 | Per-build `TMPDIR`; exec-layer output cap | medium | AC-3 |
 | 1b | Design: slot container threaded through build-branch, sandbox MCP tools and gauntlet | large | AC-4 |
-| 2 | Sandbox containment profile: seccomp, AppArmor, cap-drop, read-only root, egress allowlist proxy | large | AC-1, AC-2 |
+| 2 | BI-709F018E: held sandbox profile (AC-1 phase 1) | large | AC-1-P1, AC-3 scratch caps |
+| 2 | BI-7A5E8E04: checked-in LSM profile and narrower writable storage (AC-1 phase 2) | large | Full AC-1 |
+| 2 | BI-685E77B6: egress allowlist proxy, preview relay and network changes | large | AC-2 |
 | 3 | Grader integrity: run guards and test harness from the base commit; flag grader-touching diffs | large | AC-6, AC-7 |
 | 4 | Idle sandbox lease reclamation; durable build execution on by default | medium | AC-8 |
 | 5 | Benchmark runc vs gVisor vs Kata/Firecracker on build workloads | small | AC-9 |
@@ -302,7 +339,8 @@ the live backlog).
 | BI-BD13E7BA | Merged #6671, observe-only until `DPF_SANDBOX_LEASE_RECLAIM_ENABLED=1` | AC-8 |
 | BI-08B48B7D | Merged #6672 (base-commit guards, flagging) | AC-6, AC-7 part |
 | BI-4BD69AF1 | Open: base-commit test config, guards importing `packages/`, blocking review gate | AC-6, AC-7 |
-| BI-709F018E | Held on `feat/sandbox-containment-profile`, not a PR | AC-1, AC-3 caps |
+| BI-709F018E | Held on `feat/sandbox-containment-profile`, not a PR | AC-1-P1, AC-3 scratch caps |
+| BI-7A5E8E04 | Follow-up filed 2026-12-02, after phase 1 (DI-C05E2F7326F1) | Full AC-1 |
 | BI-685E77B6 | Open: egress proxy, preview relay, network changes | AC-2 |
 | BI-06296ADA | Open: own design | AC-4 |
 | BI-88E85F49 | Open | AC-9 |
@@ -319,7 +357,9 @@ is shown to reach existing installs on both the install and
 `request_self_upgrade` paths. The operator approved this design on
 2026-11-03 (BI-ACF83A15). The platform's spec-approval receipt is written only
 by an independent reviewer, so that receipt is still owed; the operator's
-approval is recorded on Workroom WC-12CC7312. PR #6736 and the
+approval is recorded on Workroom WC-12CC7312. That approval predates
+the AC-1 phasing amendment. The exact amended artifact for BI-709F018E
+is pending independent design, spec and architecture review. PR #6736 and the
 outcome rationales on DI-F8DE54E35B46 and DI-442B30F49FEB cite BI-49FC54E4 for
 spec approval; that id is the WWMD retrospective, and BI-ACF83A15 is the
 approval.
