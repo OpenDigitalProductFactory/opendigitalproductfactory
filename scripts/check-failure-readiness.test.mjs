@@ -26,9 +26,27 @@ test("merge-group checks cover all earlier queued source changes", () => {
 test("PR checks bind to the source commit rather than the synthetic merge commit", () => {
   assert.deepEqual(reviewHeads({ pull_request: { head: { sha } } }), [sha]);
 });
-test("provider outage never becomes approval", async () => {
-  await assert.rejects(checkFailureReadiness({ event: { pull_request: { head: { sha } } }, repository: "owner/repo", token: "test", publisher: "platform-publisher",
-    fetchImpl: async () => ({ ok: false, status: 503 }) }), /no approval inferred/);
+test("provider outage is typed inconclusive, never an approval or retry", async () => {
+  let calls = 0;
+  const result = await checkFailureReadiness({ event: { pull_request: { head: { sha } } }, repository: "owner/repo", token: "test", publisher: "platform-publisher",
+    fetchImpl: async () => { calls++; return new Response(null, { status: 503 }); } });
+  assert.equal(result.outcome, "inconclusive");
+  assert.equal(result.code, "github-transport");
+  assert.match(result.reason, /503.*no approval inferred/);
+  assert.equal(calls, 1);
+});
+
+test("fetch rejection and response-body disconnect are typed without logging exception data", async () => {
+  for (const fetchImpl of [async () => { throw new TypeError("private-fetch-error"); },
+    async () => ({ ok: true, json: async () => { throw new TypeError("private-body-error"); } })]) {
+    const result = await checkFailureReadiness({
+      event: { pull_request: { head: { sha } } }, repository: "owner/repo", token: "test",
+      publisher: "platform-publisher", fetchImpl,
+    });
+    assert.equal(result.outcome, "inconclusive");
+    assert.equal(result.code, "github-transport");
+    assert.doesNotMatch(result.reason, /private-/);
+  }
 });
 
 const deniedRead = (response, token = "diagnostic-token") => checkFailureReadiness({
@@ -52,14 +70,72 @@ test("HTTP refusal preserves permission message and request ID without inferring
   assert.equal(calls, 1, "diagnostics must not retry or make another request");
 });
 
-test("HTTP rate refusal preserves the observed rate and retry metadata", async () => {
-  await assert.rejects(deniedRead(new Response(JSON.stringify({ message: "API rate limit exceeded for installation" }), {
+test("a 403 permission denial stays a rejection even when the quota is exhausted", async () => {
+  await assert.rejects(deniedRead(Response.json({ message: "Resource not accessible by integration" }, {
+    status: 403, headers: { "x-ratelimit-remaining": "0", "retry-after": "60" },
+  })), /403.*Resource not accessible by integration.*x-ratelimit-remaining=0/);
+});
+
+test("HTTP rate refusal is typed inconclusive and preserves bounded observed metadata", async () => {
+  const result = await deniedRead(new Response(JSON.stringify({ message: "API rate limit exceeded for installation" }), {
     status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1794440000", "retry-after": "60" },
-  })), error => {
-    assert.match(error.message, /API rate limit exceeded for installation/);
-    for (const value of ["x-ratelimit-remaining=0", "x-ratelimit-reset=1794440000", "retry-after=60"]) assert.ok(error.message.includes(value));
-    return true;
+  }));
+  assert.equal(result.outcome, "inconclusive");
+  assert.equal(result.code, "github-rate-limit");
+  assert.match(result.reason, /API rate limit exceeded for installation/);
+  for (const value of ["x-ratelimit-remaining=0", "x-ratelimit-reset=1794440000", "retry-after=60"]) assert.ok(result.reason.includes(value));
+  const tooMany = await deniedRead(new Response(null, { status: 429 }));
+  assert.equal(tooMany.code, "github-rate-limit");
+});
+
+test("HTTP 200 GraphQL rate error is inconclusive before queue processing", async () => {
+  let calls = 0;
+  const result = await checkFailureReadiness({
+    event: { merge_group: { head_sha: "group", base_ref: "refs/heads/main" } },
+    repository: "owner/repo", token: "test", publisher: "platform-publisher",
+    fetchImpl: async () => { calls++; return Response.json({ errors: [{ type: "RATE_LIMITED" }] }); },
   });
+  assert.equal(result.outcome, "inconclusive");
+  assert.equal(result.code, "github-rate-limit");
+  assert.equal(calls, 1);
+});
+
+test("merge groups read source statuses in bounded batches and reject a wrong creator", async () => {
+  const heads = Array.from({ length: 125 }, (_, i) => i.toString(16).padStart(40, "0"));
+  const entries = heads.map((headRefOid, i) => ({
+    position: i + 1, headCommit: { oid: `group-${i}` }, pullRequest: { headRefOid },
+  }));
+  for (const wrongCreator of [false, true]) {
+    const calls = [], requested = [];
+    const run = checkFailureReadiness({
+      event: { merge_group: { head_sha: "group-123", base_ref: "refs/heads/main" } },
+      repository: "owner/repo", token: "test", publisher: "platform-publisher",
+      fetchImpl: async (url, init) => {
+        calls.push(init.method);
+        assert.match(url, /\/graphql$/);
+        const { query, variables } = JSON.parse(init.body);
+        if (query.includes("mergeQueue(")) {
+          const nodes = variables.cursor ? entries.slice(100) : entries.slice(0, 100);
+          return Response.json({ data: { repository: { mergeQueue: { entries: {
+            nodes, pageInfo: { hasNextPage: variables.cursor === null, endCursor: "cursor" },
+          } } } } });
+        }
+        assert.match(query, /context\(name:/);
+        const batch = Object.entries(variables).filter(([key]) => /^oid\d+$/.test(key)).map(([, oid]) => oid);
+        assert.ok(batch.length <= 50);
+        requested.push(...batch);
+        return Response.json({ data: { repository: Object.fromEntries(batch.map((oid, i) => [`commit${i}`, {
+          oid, status: { context: { context: "dpf/failure-readiness", state: "SUCCESS",
+            creator: { login: wrongCreator && oid === heads[123] ? "other" : "platform-publisher" },
+            createdAt: new Date().toISOString() } },
+        }])) } });
+      },
+    });
+    if (wrongCreator) await assert.rejects(run, /not issued by the configured platform publisher/);
+    else assert.equal((await run).outcome, "pass");
+    assert.deepEqual(calls, Array(5).fill("POST"), "two queue pages and three status batches");
+    assert.deepEqual(requested, heads.slice(0, 124), "all and only the exact source heads through the target");
+  }
 });
 
 test("HTTP diagnostics redact credentials before clipping, sanitize lines and ignore extra fields", async () => {
@@ -89,7 +165,7 @@ test("short HTTP diagnostics redact recognized credentials in both message and a
 
 test("missing, malformed, oversized and unreadable HTTP bodies still fail closed", async () => {
   const unreadable = new ReadableStream({ start(controller) { controller.error(new Error("private-read-error")); } });
-  for (const response of [{ ok: false, status: 503 }, new Response("not-json", { status: 403 }),
+  for (const response of [{ ok: false, status: 403 }, new Response("not-json", { status: 403 }),
     new Response(JSON.stringify({ message: "x".repeat(9000) }), { status: 403 }), new Response(unreadable, { status: 403 })]) {
     await assert.rejects(deniedRead(response), error => {
       assert.match(error.message, /no approval inferred/);
@@ -196,19 +272,88 @@ test("evidence is read from the creator-bearing LIST endpoint, never the combine
   assert.match(requested[0], /\/commits\/[0-9a-f]{40}\/statuses\?/, "must call /statuses (list), which returns creator");
   assert.doesNotMatch(requested[0], /\/status\?/, "must not call /status (combined), which omits creator");
 });
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { parse } from "yaml";
 
-test("the actual workflow cannot turn missing publisher configuration into success", () => {
-  const source = readFileSync(new URL("../.github/workflows/failure-readiness.yml", import.meta.url), "utf8");
-  const step = source.replace(/\r\n/g, "\n").split("- name: Verify platform failure evidence for every source change")[1];
-  const block = step?.split("        run: |\n")[1]?.split(/\n      - /)[0];
-  assert.ok(block, "workflow must have an executable verification step");
-  const command = block.split("\n").map(line => line.replace(/^          /, "")).join("\n");
-  const result = spawnSync(process.env.DPF_TEST_BASH ?? "bash", ["-e", "-c", command], {
-    cwd: new URL("..", import.meta.url), encoding: "utf8",
-    env: { ...process.env, DPF_REVIEW_STATUS_PUBLISHER: "", GH_TOKEN: "" },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 2, `unconfigured must remain inconclusive/nonzero: ${result.stdout} ${result.stderr}`);
+const workflowUrl = new URL("../.github/workflows/failure-readiness.yml", import.meta.url);
+const policyUrl = new URL("../config/merge-readiness-policy.json", import.meta.url);
+
+function runNamedWorkflowCheck({ status = 200, body = [], publisher = "platform-publisher", headers }) {
+  const workflow = parse(readFileSync(workflowUrl, "utf8"));
+  const policy = JSON.parse(readFileSync(policyUrl, "utf8"));
+  assert.ok(workflow.on.pull_request === null || typeof workflow.on.pull_request === "object", "pull_request trigger is missing");
+  assert.ok(workflow.on.merge_group === null || typeof workflow.on.merge_group === "object", "merge_group trigger is missing");
+  const jobs = Object.values(workflow.jobs).filter(job => job.name === "Failure Readiness");
+  assert.equal(jobs.length, 1, "one named Failure Readiness verdict");
+  const [job] = jobs;
+  assert.ok(policy.requiredContexts.includes(job.name), "the test exercises the context the policy can require");
+  // GitHub treats a skipped job as success even when branch protection requires it.
+  // Don't execute a dead shell block and mistake its result for the required check.
+  assert.equal(job.if, undefined, "the protected verdict job must run unconditionally");
+  assert.equal(job.needs, undefined, "a skipped dependency must not suppress the verdict");
+  assert.equal(job["continue-on-error"], undefined, "nonzero must not be softened");
+
+  const [step] = job.steps.filter(step => step.name === "Verify platform failure evidence for every source change");
+  assert.equal(typeof step?.run, "string", "the named job must execute its own verifier");
+  assert.equal(step.if, undefined, "the verifier step must run unconditionally");
+  assert.equal(step["continue-on-error"], undefined, "the verifier's nonzero must stay nonzero");
+
+  const temp = mkdtempSync(join(tmpdir(), "dpf-readiness-workflow-"));
+  const event = join(temp, "event.json");
+  const summary = join(temp, "summary.md");
+  writeFileSync(event, JSON.stringify({ pull_request: { head: { sha } } }));
+  writeFileSync(summary, "");
+  const response = JSON.stringify({ status, headers });
+  const injectedFetch = `globalThis.fetch = async () => Response.json(${JSON.stringify(body)}, ${response})`;
+  try {
+    const result = spawnSync(process.env.DPF_TEST_BASH ?? "bash", ["-e", "-c", step.run], {
+      cwd: new URL("..", import.meta.url), encoding: "utf8",
+      env: { ...process.env, DPF_REVIEW_STATUS_PUBLISHER: publisher, GH_TOKEN: "workflow-fixture-token",
+        GITHUB_REPOSITORY: "owner/repo", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary,
+        NODE_OPTIONS: `--import=data:text/javascript;base64,${Buffer.from(injectedFetch).toString("base64")}` },
+    });
+    assert.ifError(result.error);
+    return { ...result, summary: readFileSync(summary, "utf8") };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+test("the named required check runs and holds on typed rate limits and transport errors", () => {
+  const cases = [
+    { status: 403, body: { message: "API rate limit exceeded for installation" }, headers: { "x-ratelimit-remaining": "0" }, code: "github-rate-limit" },
+    { status: 503, body: { message: "Service unavailable" }, code: "github-transport" },
+  ];
+  for (const fixture of cases) {
+    const result = runNamedWorkflowCheck(fixture);
+    assert.equal(result.status, 3, result.stdout + result.stderr);
+    assert.ok(result.stderr.includes(`INCONCLUSIVE (${fixture.code})`), result.stderr);
+    assert.match(result.summary, /inconclusive.*No approval inferred/i);
+    assert.doesNotMatch(result.stdout + result.stderr, /evidence verified/);
+  }
+});
+
+test("the named check rejects missing, failed or denied evidence and preserves unconfigured exit 2", () => {
+  const cases = [
+    [{}, 1, /evidence is missing/],
+    [{ body: [{ ...status, state: "failure", created_at: new Date().toISOString() }] }, 1, /has not passed/],
+    [{ status: 403, body: { message: "Resource not accessible by integration" }, headers: { "x-ratelimit-remaining": "0" } }, 1, /not accessible/],
+    [{ publisher: "" }, 2, /no trusted status publisher configured/i],
+  ];
+  for (const [fixture, exit, diagnostic] of cases) {
+    const result = runNamedWorkflowCheck(fixture);
+    assert.equal(result.status, exit, result.stdout + result.stderr);
+    assert.match(result.stderr, diagnostic);
+    assert.doesNotMatch(result.stderr, /INCONCLUSIVE \(github-rate-limit\)/);
+  }
+});
+
+test("the named check passes on current trusted evidence", () => {
+  const result = runNamedWorkflowCheck({ body: [{ ...status, created_at: new Date().toISOString() }] });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /evidence verified/);
+  assert.equal(result.summary, "");
 });
