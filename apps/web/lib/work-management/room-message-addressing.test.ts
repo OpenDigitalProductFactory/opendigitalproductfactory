@@ -74,6 +74,53 @@ describe("computeRoomMessageHop", () => {
 });
 
 describe("planRoomWake", () => {
+  function coordinatorReport(input: {
+    expectedGeneration?: number;
+    originalId?: string | null;
+    admittedOriginalId?: string | null;
+    alreadyConsumed?: boolean;
+  } = {}) {
+    const testInput = {
+      ...base,
+      addressing: addressing({ agents: ["AGT-OLD"], roles: ["coordinator"] }),
+      roleAgents: { coordinator: ["AGT-NEXT"] },
+      coordinatorAgentIds: ["AGT-NEXT"],
+      coordinatorReport: {
+        expectedGeneration: input.expectedGeneration ?? 8,
+        currentGeneration: 8,
+        originalId: input.originalId === undefined ? "ORIGINAL-1" : input.originalId,
+        admittedOriginalId: input.admittedOriginalId === undefined ? "ORIGINAL-1" : input.admittedOriginalId,
+        alreadyConsumed: input.alreadyConsumed === true,
+      },
+    };
+    return planRoomWake(testInput);
+  }
+
+  it("AC-2: a predecessor cannot dispatch a child report after the generation changes", () => {
+    expect(coordinatorReport({ expectedGeneration: 7 })).toMatchObject({
+      kind: "hold", code: "stale_coordinator_generation",
+    });
+  });
+
+  it("AC-3: three in-flight originals target only the successor and their consumed copies do not wake again", () => {
+    const originals = ["ORIGINAL-1", "ORIGINAL-2", "ORIGINAL-3"];
+    const wakes = originals.map((id) => coordinatorReport({ originalId: id, admittedOriginalId: id }));
+    expect(wakes).toEqual(originals.map(() => expect.objectContaining({ kind: "wake", agents: ["AGT-NEXT"] })));
+    for (const id of originals) {
+      expect(coordinatorReport({ originalId: id, admittedOriginalId: id, alreadyConsumed: true }))
+        .toMatchObject({ kind: "none", code: "duplicate_child_report" });
+    }
+  });
+
+  it.each([[null, "ORIGINAL-1"], ["ORIGINAL-1", null], ["WRAPPER-ID", "ORIGINAL-1"]])(
+    "AC-5: holds original %s against admitted original %s without waking anyone",
+    (originalId, admittedOriginalId) => {
+      expect(coordinatorReport({ originalId, admittedOriginalId })).toMatchObject({
+        kind: "hold", code: "child_report_provenance_unverified",
+      });
+    },
+  );
+
   it("wakes the addressed coworkers, never the sender", () => {
     const plan = planRoomWake({ ...base, addressing: addressing({ agents: ["AGT-A", "AGT-B"] }) });
     expect(plan).toMatchObject({ kind: "wake", agents: ["AGT-B"], reason: "addressed" });
