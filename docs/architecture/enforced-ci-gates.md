@@ -5,8 +5,11 @@ The full mechanics of DPF's surface-agnostic enforced CI gates, relocated out of
 All gates are surface-agnostic across Claude Code, Codex, Grok, and Build Studio because every change lands via PR (AGENTS.md §4) and each gate reads the evidence, not which surface produced it (§17, `governance-approves-evidence-not-provenance`).
 
 Failure Readiness HTTP errors retain bounded redacted response diagnostics
-(BI-9ED0B273); they remain refusals before verdict validation. The capture adds
-no retry, permission or approval. See the
+(BI-9ED0B273). Rate limits and transient evidence-read failures report typed
+inconclusive results with a separate exit code and run summary (BI-482A5D5E).
+The named verdict stays non-success, even when it is advisory. A skip could
+satisfy branch protection if the check is required. The read adds no retry,
+permission or approval. See the
 [failure analysis and recovery contract](failure-analysis-and-recovery.md)
 for limits and allowed metadata.
 

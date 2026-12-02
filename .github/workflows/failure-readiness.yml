@@ -13,22 +13,30 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      # Exit 2 is "cannot run" (no trusted publisher configured), not a verdict.
-      # Preserve that nonzero outcome: GitHub treats a successful job as readiness.
-      # Configuration recovery belongs to the platform owner, not each PR author.
       - name: Verify platform failure evidence for every source change
         env:
           GH_TOKEN: ${{ github.token }}
           DPF_REVIEW_STATUS_PUBLISHER: ${{ vars.DPF_REVIEW_STATUS_PUBLISHER }}
         run: |
-          set +e
-          node scripts/check-failure-readiness.mjs
-          code=$?
-          if [ "$code" -eq 2 ]; then
-            echo "::notice title=Failure Readiness not configured::This gate cannot evaluate until DPF_REVIEW_STATUS_PUBLISHER is set; it is not asserting the change is safe."
-            exit "$code"
+          if node scripts/check-failure-readiness.mjs; then
+            exit 0
+          else
+            code=$?
           fi
+          case "$code" in
+            2)
+              echo "::notice title=Failure Readiness not configured::Set DPF_REVIEW_STATUS_PUBLISHER to evaluate the change."
+              ;;
+            3)
+              # GitHub accepts skipped and neutral conclusions for required checks.
+              # Inconclusive evidence cannot satisfy this context.
+              echo "::notice title=Failure Readiness inconclusive::GitHub evidence could not be read. No approval inferred."
+              echo "### Failure Readiness: inconclusive. GitHub evidence was unavailable. No approval inferred." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
           exit "$code"
