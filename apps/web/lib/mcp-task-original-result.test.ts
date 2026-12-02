@@ -87,6 +87,21 @@ describe("original review read-only evidence collection", () => {
     });
   });
 
+  it.each(["writer audited", "dispatch not claimed", "writer rejected", "capacity deferred"])(
+    "does not project a missing writer observation when %s", async condition => {
+      const value = structuredClone(row);
+      if (condition === "writer audited") db.writers.mockResolvedValue([{ ...writer, success: false, result: { success: false } }]);
+      if (condition === "dispatch not claimed") value.progressPayload.dispatch.state = "requested";
+      if (condition === "writer rejected") Object.assign(value.progressPayload.terminalWriterWait, { writerRejection: rejection });
+      if (condition === "capacity deferred") Object.assign(value.progressPayload.terminalWriterWait, { capacityDeferred: "capacity" });
+      db.task.mockResolvedValue(value);
+
+      const result = await readOriginalReviewResult(input);
+      expect(result).toMatchObject({ classification: "unknown", readOnly: true, replayAllowed: false });
+      expect(result).not.toHaveProperty("terminalWriterWaitObservation");
+    },
+  );
+
   it("does not report a writer wait whose observation predates its claimed generation", async () => {
     const value = structuredClone(row);
     value.progressPayload.terminalWriterWait.observedAt = new Date(start.getTime() - 1).toISOString();

@@ -33,6 +33,8 @@ vi.mock("./execution-adapter-registry", () => ({
 }));
 
 // Mock child_process
+const captureReviewLaunch = vi.hoisted(() => vi.fn(async (_request: unknown, _adapter: string, sandbox: string) => sandbox));
+vi.mock("./native-review-closure.server", () => ({ captureSharedNativeReviewLaunch: captureReviewLaunch }));
 const mockSpawn = vi.fn();
 const mockExecAsync = vi.fn();
 vi.mock("@/lib/shared/lazy-node", () => ({
@@ -143,6 +145,20 @@ function createMockProcess(stdout: string, exitCode = 0) {
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
+
+it("fails closed on a native review capture failure before auth, home or CLI preparation", async () => {
+  vi.clearAllMocks();
+  captureReviewLaunch.mockRejectedValueOnce(new Error("native-review-launch-capture-failed"));
+  mockGetProviderBearerToken.mockRejectedValue(new Error("auth must not be resolved"));
+  await expect(cliAdapter.execute(makeRequest())).rejects.toMatchObject({ name: "NativeCliExecutionUncertainError" });
+  expect(captureReviewLaunch).toHaveBeenCalledOnce();
+  expect(mockExecAsync).not.toHaveBeenCalled();
+  expect(mockSpawn).not.toHaveBeenCalled();
+  expect(mockGetProviderBearerToken).not.toHaveBeenCalled();
+  expect(mockGetDecryptedCredential).not.toHaveBeenCalled();
+  expect(mockCreateMcpSessionToken).not.toHaveBeenCalled();
+  expect(mockWriteSandboxFile).not.toHaveBeenCalled();
+});
 
 describe("cliAdapter", () => {
   it("does not return partial native output as success after a failed child", async () => {

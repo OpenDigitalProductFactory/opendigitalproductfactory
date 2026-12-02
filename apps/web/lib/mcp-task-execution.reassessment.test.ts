@@ -34,7 +34,13 @@ vi.mock("@/lib/tak/native-mcp-executions", () => ({ foldNativeMcpExecutions: vi.
 vi.mock("@/lib/tak/task-records", () => ({ createTaskMessage: vi.fn() }));
 vi.mock("./mcp/external-approval-location-lookup", () => ({ withTaskRunApprovalLocation: vi.fn(async value => value) }));
 
+vi.mock("./routing/native-review-closure.server", async importOriginal => {
+  const actual = await importOriginal<typeof import("./routing/native-review-closure.server")>();
+  return { ...actual, withNativeReviewLaunchCapture: vi.fn(actual.withNativeReviewLaunchCapture) };
+});
+
 import { executeRemoteTaskAttempt } from "./mcp-task-execution";
+import { withNativeReviewLaunchCapture } from "./routing/native-review-closure.server";
 import { ReassessmentExecutionError } from "./routing/reassessment-execution-scope";
 import type { RemoteTaskSubmitParams } from "./mcp-task-submit-params";
 
@@ -96,6 +102,7 @@ describe("persisted reassessment worker boundary", () => {
     await run();
     expect(state.events).toEqual(["scope-open", "agent", "tools", "loop"]);
     expect(capture).toHaveBeenCalledOnce(); expect(autonomous.execute).toHaveBeenCalledOnce();
+    expect(withNativeReviewLaunchCapture).not.toHaveBeenCalled();
     expect(capture).toHaveBeenCalledWith(expect.objectContaining({ taskRunRecordId: "run-record", taskRunId: "TR-REASSESSMENT",
       userId: "human", agentId: parsed.agentId, binding, requestDigest: fence.requestDigest, executionFence: fence,
       a2aMetadata: admitted().a2aMetadata, progressPayload }), expect.any(Function));

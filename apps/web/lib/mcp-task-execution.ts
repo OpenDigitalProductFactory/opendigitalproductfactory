@@ -1,5 +1,6 @@
 import { engagementVisualDeliveryRecorder, type EngagementVisualEvidence } from "./coworker-service-catalog/engagement-visual-evidence";
 import { withInferenceAuthorityCheck } from "./routing/governed-inference-deadline";
+import { withNativeReviewLaunchCapture } from "./routing/native-review-closure.server";
 import { EXECUTION_UNCERTAIN_MESSAGE, executionUncertaintyFromError, hasExecutionUncertainty } from "./shared/execution-uncertainty";
 import { reservationIdentity, dispatchIdentity, settleRemoteTask } from "./mcp-task-attempt-state";
 import { captureTaskExecutionFence, sameTaskExecutionFence, taskExecutionEligible } from "./shared/task-execution-fence";
@@ -276,13 +277,17 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       }),
     );
 
+    const runWithLaunchCapture = () => parsed.initiativeReviewBinding && dispatchClaim && !reassessmentExecution
+      ? withNativeReviewLaunchCapture({ taskRunId: run.taskRunId, taskRunRecordId: run.id, userId: token.userId,
+        agentId: resolvedAgentId, binding: parsed.initiativeReviewBinding, executionFence: taskExecutionFence ?? null }, runLoop)
+      : runLoop();
     const result = await (parsed.engagementBinding ? withInferenceAuthorityCheck(async () => {
       const { validateEngagementTask } = await import("./coworker-service-catalog/engagement-fulfillment");
       await validateEngagementTask({ binding: parsed.engagementBinding!, token, taskRunId: run.taskRunId, authorityScope: parsed.authorityScope ?? [], requireAssociation: true, request: parsed });
       const current = await prisma.taskRun.findUnique({ where: { taskRunId: run.taskRunId }, select: { status: true, progressPayload: true, a2aMetadata: true } });
       return current?.status === "working" && !hasExecutionUncertainty(current.progressPayload) && sameTaskExecutionFence(taskExecutionFence,
         captureTaskExecutionFence(current.progressPayload, (current.a2aMetadata as Record<string, unknown> | null)?.requestDigest));
-    }, runLoop) : runLoop());
+    }, runWithLaunchCapture) : runWithLaunchCapture());
 
     // BI-2E479619: a CLI adapter runs the governed tools natively, so the
     // loop's records can miss them. Fold this attempt's native rows (deduped
