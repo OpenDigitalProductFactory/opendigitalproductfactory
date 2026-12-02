@@ -353,6 +353,14 @@ unavailable marker only if the unchanged response cap permits; otherwise retain
 the complete base result. Base overflow still refuses. No inventory result or
 receipt authorizes replay or historical effect settlement.
 
+The reader may also include a bounded `terminalWriterWaitObservation` when
+the missing-writer checkpoint falls inside the exact recorded dispatch
+generation and no writer audit is visible for it. This describes why the
+worker parked, including after a generic cancellation. It is not proof that
+the native launch, descendants or external effects settled, and it never
+authorizes another execution. Canonical receipts and the existing result cap
+retain precedence.
+
 [Historical implementation observations and calibration](../../history/2026-10-16-review-settlement-investigation.md#october-19-bounded-source-recovery-original-proof-inventory)
 retain the prior receipt IDs, test details and response-size example.
 

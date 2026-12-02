@@ -18,7 +18,7 @@ import { remoteReviewSensitivity } from "./mcp-task-review-sensitivity";
 import { prisma, type Prisma } from "@dpf/db";
 import { terminalWriterDispatchContractForProvider } from "@/lib/routing/execution-plan";
 import { loadInitiativeReviewOutcome, loadTaskInitiativeReviewOutcome, reconcilePersistedReviewStatus } from "./mcp-task-review-outcome";
-import { foldNativeMcpExecutions } from "@/lib/tak/native-mcp-executions";
+import { foldNativeMcpExecutions, runsPlatformToolsNatively } from "@/lib/tak/native-mcp-executions";
 import { resolveCanonicalAgentId } from "@dpf/db/agent-identity";
 import { prepareRemoteReviewAttempt } from "./mcp-task-reassessment-preparation";
 import {
@@ -288,10 +288,11 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
     // loop's records can miss them. Fold this attempt's native rows (deduped
     // against any the loop already folded) so the writer check, a writer
     // refusal and executedToolCount all read the same calls.
+    const providerId = (result as { providerId?: string }).providerId;
     if (terminalToolPolicy) {
       await foldNativeMcpExecutions({
         taskRunId: run.taskRunId,
-        providerId: (result as { providerId?: string }).providerId,
+        providerId,
         sinceMs: attemptStartedMs,
         records: (result.executedTools ??= []),
       });
@@ -379,9 +380,7 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       && !terminalWriterSucceeded
       && terminalWriterApprovalEnvelopeId === null;
     // BI-C35576A9: record the actual provider's contract, undefined if none ran.
-    const terminalWriterContract = terminalWriterDispatchContractForProvider(
-      (result as { providerId?: string }).providerId,
-    );
+    const terminalWriterContract = terminalWriterDispatchContractForProvider(providerId);
     // BI-8B8731EE: a resource wait is NOT a writer-contract failure, and this
     // branch would otherwise swallow it. `terminalWriterMissing` is true for any
     // governed route that executed no tools, which is exactly what a capacity
@@ -529,7 +528,13 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
       const capacityDeferred = result.failure?.kind === "terminal-writer-missing"
         ? result.failure.deferredBy
         : undefined;
-      const escalation = !writerRejection && !capacityDeferred && terminalWriterRetryIsExhausted(terminalWriterAttempt)
+      // A claimed native review can have effects after the outer turn returns.
+      // Neither a dispatch contract nor a missing writer attests that it ended.
+      const observedAt = new Date().toISOString();
+      const missingNativeClosure = Boolean(parsed.initiativeReviewBinding && dispatchClaim
+        && runsPlatformToolsNatively(providerId) && terminalWriterExecutions.length === 0 && !capacityDeferred);
+      const uncertainty = missingNativeClosure ? { ...executionUncertaintyFromError({ providerId }), observedAt } : null;
+      const escalation = !uncertainty && !writerRejection && !capacityDeferred && terminalWriterRetryIsExhausted(terminalWriterAttempt)
         ? createTerminalWriterEscalation({
             writerToolName: terminalToolPolicy.writerToolName,
             attempt: terminalWriterAttempt,
@@ -545,13 +550,14 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
             summary: terminalWriterFailureMessage,
             riskClass: parsed.riskClass,
             executedToolCount: result.executedTools?.length ?? 0,
+            ...(uncertainty ? { executionUncertainty: uncertainty } : {}),
             terminalWriterWait: {
               schemaVersion: 1,
               kind: "missing-terminal-writer",
               writerToolName: terminalToolPolicy.writerToolName,
               resumeMode: "same-taskrun",
               attempt: terminalWriterAttempt,
-              observedAt: new Date().toISOString(),
+              observedAt,
               ...(terminalWriterContract ? { dispatchContract: terminalWriterContract } : {}),
               ...(terminalWriterFailureMessage.includes("did not honor the required writer tool-call contract")
                 ? { noncompliance: "prose-without-required-writer" }
@@ -572,8 +578,10 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
           idempotentReplay: input.idempotentReplay,
           ...resumedFlag,
           requiresApproval: false,
-          resumable: !escalation && !isApprovalCorrectionHold(terminalToolPolicy.writerToolName, writerRejection ?? undefined),
-          waitReason: escalation
+          resumable: !uncertainty && !escalation && !isApprovalCorrectionHold(terminalToolPolicy.writerToolName, writerRejection ?? undefined),
+          waitReason: uncertainty
+            ? "execution-uncertain"
+            : escalation
             ? terminalWriterEscalationWaitReason(escalation)
             : writerRejection
             ? TERMINAL_WRITER_REJECTED_WAIT_REASON
@@ -581,7 +589,7 @@ export async function executeRemoteTaskAttempt(input: RemoteTaskAttemptInput): P
             ? "provider-capacity"
             : "missing-terminal-writer",
           content: remoteTaskContent(
-            escalation ? terminalWriterEscalationMessage(escalation) : terminalWriterFailureMessage,
+            uncertainty ? EXECUTION_UNCERTAIN_MESSAGE : escalation ? terminalWriterEscalationMessage(escalation) : terminalWriterFailureMessage,
           ),
           ...(escalation
             ? { structuredContent: terminalWriterEscalationStructuredContent(escalation) }

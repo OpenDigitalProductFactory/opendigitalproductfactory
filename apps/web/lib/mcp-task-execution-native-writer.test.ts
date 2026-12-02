@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = {
   id: string; taskRunId: string; toolName: string; result: Record<string, unknown>;
+  parameters?: Record<string, unknown>;
   success: boolean; executionMode: string; createdAt: Date;
 };
 const db = vi.hoisted(() => ({
@@ -80,6 +81,8 @@ vi.mock("@/lib/tak/task-records", () => ({ createTaskMessage: vi.fn() }));
 vi.mock("./mcp/external-approval-location-lookup", () => ({ withTaskRunApprovalLocation: vi.fn(async (value: unknown) => value) }));
 
 import { executeRemoteTaskAttempt } from "./mcp-task-execution";
+import { handleTasksCancel } from "./mcp/tasks-lifecycle";
+import { projectRemoteTaskReplay } from "./mcp-task-replay-projection";
 import { loadTaskInitiativeReviewOutcome } from "./mcp-task-review-outcome";
 import { createTaskMessage } from "@/lib/tak/task-records";
 
@@ -189,6 +192,54 @@ it("holds an uncertain native execution without creating a writer retry or losin
   expect(settledData()?.progressPayload).not.toHaveProperty("terminalWriterWait");
   expect(JSON.stringify(settledData())).not.toContain("fake-private-output");
   expect(autonomous.execute).toHaveBeenCalledTimes(1);
+});
+
+it("does not turn a claimed native review's rejected first page or generic cancellation into settlement proof", async () => {
+  db.item = { activities: [] };
+  const now = new Date();
+  const dispatch = {
+    schemaVersion: 1, kind: "external-mcp-task", state: "claimed",
+    eventId: "test-review-dispatch", attempt: 1,
+    requestedAt: now.toISOString(), claimedAt: now.toISOString(),
+  };
+  let current = {
+    ...reviewTaskIdentity, taskRunId: TASK_RUN_ID, status: "working",
+    progressPayload: { dispatch } as Record<string, unknown>, createdAt: now, updatedAt: now,
+    completedAt: null as Date | null,
+  };
+  db.findTaskRun.mockImplementation(async () => current);
+  db.updateTaskRun.mockImplementation(async ({ where, data }) => {
+    if (where.taskRunId !== current.taskRunId || where.status !== current.status
+      || where.updatedAt !== current.updatedAt) return { count: 0 };
+    current = { ...current, ...data, updatedAt: new Date(current.updatedAt.getTime() + 1) };
+    return { count: 1 };
+  });
+  autonomous.execute.mockImplementationOnce(async () => {
+    const attempt = row("read_source_at_version", { success: false, error: "invalid_cursor" }, false);
+    attempt.parameters = { path: artifactRef.path, version: artifactRef.commitSha, cursor: "invented-first-page" };
+    db.executions.push(attempt);
+    return liveCliLoopResult();
+  });
+
+  const outcome = await run();
+
+  expect(autonomous.execute).toHaveBeenCalledOnce();
+  expect(db.executions).toHaveLength(1);
+  expect(outcome).toMatchObject({ result: { status: "input-required", resumable: false, requiresApproval: false } });
+  expect(current.progressPayload).toMatchObject({
+    dispatch, terminalWriterWait: { kind: "missing-terminal-writer", attempt: 1 },
+    executionUncertainty: { kind: "execution-uncertain", settlement: "unknown" },
+  });
+  const prior = structuredClone(current.progressPayload);
+  expect(projectRemoteTaskReplay({ existing: current, requestMatches: true }))
+    .toMatchObject({ result: { resumable: false, waitReason: "execution-uncertain" } });
+
+  expect(await handleTasksCancel("user-1", { taskId: TASK_RUN_ID }))
+    .toMatchObject({ kind: "ok", value: { status: "cancelled" } });
+  expect(current.progressPayload).toEqual(prior);
+  expect(projectRemoteTaskReplay({ existing: current, requestMatches: true }))
+    .toMatchObject({ result: { status: "canceled", resumable: false } });
+  expect(autonomous.execute).toHaveBeenCalledOnce();
 });
 
 it("refuses a queued attempt whose admitted generation already contains uncertainty", async () => {
