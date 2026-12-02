@@ -25,6 +25,17 @@ function project(progressPayload: Record<string, unknown>) {
 }
 
 describe("projectRemoteTaskReplay required terminal writer dispatch", () => {
+  it.each([
+    { executionUncertainty: { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown" } },
+    { terminalWriterWait: { ...terminalWriterWait, dispatchContract: "native-mcp" } },
+  ])("preserves execution uncertainty on a canceled original without reopening it", progressPayload => {
+    const result = projectRemoteTaskReplay({ requestMatches: true, existing: {
+      taskRunId: "task", status: "canceled", a2aMetadata: {}, progressPayload,
+    } }).result;
+    expect(result).toMatchObject({ status: "canceled", waitReason: "execution-uncertain",
+      requiresApproval: false, resumable: false, idempotentReplay: true });
+  });
+
   it("preserves the writer's actual rejection and same-task recovery on replay", () => {
     const writerRejection = { schemaVersion: 1, error: "CLASSIFICATION_REQUIRED",
       message: "Expected profile: feature.", observedAt: terminalWriterWait.observedAt };

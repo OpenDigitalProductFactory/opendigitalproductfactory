@@ -18,6 +18,8 @@ import { isFullSourceCommitSha } from "./work-capsules/work-capsule-branch-ident
 import { resolveAgentWorkroomAccess } from "./work-management/workroom-agent-access.server";
 import { collectOriginalProofInventory, reconcileOriginalProofInventory, ORIGINAL_PROOF_INVENTORY_LIMIT,
   type OriginalProofInventory } from "./mcp-task-original-proof-inventory";
+import { observeOriginalNativeLaunches, projectOriginalNativeQualification, ORIGINAL_NATIVE_LAUNCH_KIND,
+  ORIGINAL_NATIVE_LAUNCH_TAKE, type OriginalNativeQualification } from "./mcp-task-original-launch-projection";
 
 export const ORIGINAL_REVIEW_RESULT_CHAR_CAP = 8_000;
 const MAX_WRITER_OBSERVATIONS = 8;
@@ -42,6 +44,8 @@ export type OriginalReviewResult = {
   missingProof: string[];
   proofInventory?: OriginalProofInventory;
   proofInventoryUnavailable?: "budget";
+  nativeQualification?: OriginalNativeQualification;
+  nativeQualificationUnavailable?: "budget";
 };
 type ReadInput = { taskRunId: string; userId: string; actingAgentId: string | null; tokenGrantScopes?: readonly string[];
   expected?: { requestDigest: string; updatedAt?: string };
@@ -235,7 +239,16 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
     }
     const writers = await loadWriters(task.taskRunId, binding.writerToolName, attemptStart);
     if (writers.length > MAX_WRITER_OBSERVATIONS) return unknown(input.taskRunId, "original-result-over-budget");
-    const proofBefore = await loadProofInventory(task);
+    const loadLaunches = () => observeOriginalNativeLaunches({
+      taskRowId: task.id, taskRunId: task.taskRunId, agentId: reconstructed.data.parsed.agentId,
+      artifactRef: binding.artifactRef, requestDigest, dispatchAttempt, attemptStart, progress,
+    }, () => prisma.taskArtifact.findMany({
+      where: { taskRunId: task.id, name: ORIGINAL_NATIVE_LAUNCH_KIND }, take: ORIGINAL_NATIVE_LAUNCH_TAKE,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true, taskRunId: true, name: true, artifactId: true, createdAt: true,
+        producerAgentId: true, producerNodeId: true, metadata: true, parts: true },
+    }));
+    const [proofBefore, launchesBefore] = await Promise.all([loadProofInventory(task), loadLaunches()]);
     const receipts: Array<NonNullable<OriginalReviewResult["receipt"]>> = [];
     let auditedRejection: TerminalWriterRejection | null = null;
     for (const writer of writers) {
@@ -276,8 +289,8 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
     }
     // Audit rows can arrive without updating the TaskRun. Fence both sources,
     // then recheck current read authority before returning protected evidence.
-    const [latest, latestWriters, proofAfter] = await Promise.all([
-      loadTask(task.taskRunId), loadWriters(task.taskRunId, binding.writerToolName, attemptStart), loadProofInventory(task),
+    const [latest, latestWriters, proofAfter, launchesAfter] = await Promise.all([
+      loadTask(task.taskRunId), loadWriters(task.taskRunId, binding.writerToolName, attemptStart), loadProofInventory(task), loadLaunches(),
     ]);
     if (!latest || fingerprint(latest) !== fingerprint(task) || writersFingerprint(latestWriters) !== writersFingerprint(writers)) {
       return unknown(input.taskRunId, "original-snapshot-changed");
@@ -340,6 +353,14 @@ export async function readOriginalReviewResult(input: ReadInput): Promise<Origin
         dispatchAttempt, settlement: "unknown",
       });
       if (JSON.stringify(result).length > ORIGINAL_REVIEW_RESULT_CHAR_CAP) delete result.terminalWriterWaitObservation;
+    }
+    result.nativeQualification = projectOriginalNativeQualification(launchesBefore, launchesAfter, {
+      status: task.status, progress, historical: result.sourceState === "historical",
+    });
+    if (JSON.stringify(result).length > ORIGINAL_REVIEW_RESULT_CHAR_CAP) {
+      delete result.nativeQualification;
+      result.nativeQualificationUnavailable = "budget";
+      if (JSON.stringify(result).length > ORIGINAL_REVIEW_RESULT_CHAR_CAP) delete result.nativeQualificationUnavailable;
     }
     return result;
   } catch {

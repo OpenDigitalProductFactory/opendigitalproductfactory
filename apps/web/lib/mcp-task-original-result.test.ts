@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 
-const db = vi.hoisted(() => ({ task: vi.fn(), token: vi.fn(), agent: vi.fn(), room: vi.fn(), writers: vi.fn(), tools: vi.fn(), artifacts: vi.fn(), operations: vi.fn(), approvals: vi.fn(), activity: vi.fn(), item: vi.fn(), authority: vi.fn(), envelopes: vi.fn(), agentAccess: vi.fn(), humanAccess: vi.fn(), outcome: vi.fn() }));
+const db = vi.hoisted(() => ({ task: vi.fn(), token: vi.fn(), agent: vi.fn(), room: vi.fn(), writers: vi.fn(), tools: vi.fn(), artifacts: vi.fn(), launches: vi.fn(), operations: vi.fn(), approvals: vi.fn(), activity: vi.fn(), item: vi.fn(), authority: vi.fn(), envelopes: vi.fn(), agentAccess: vi.fn(), humanAccess: vi.fn(), outcome: vi.fn() }));
 vi.mock("@dpf/db", () => ({ prisma: {
   taskRun: { findUnique: db.task }, mcpApiToken: { findUnique: db.token }, agent: { findUnique: db.agent, findFirst: db.agent }, workroom: { findUnique: db.room },
   toolExecution: { findMany: (args: { where: { toolName?: string } }) => args.where.toolName ? db.writers(args) : db.tools(args) },
-  taskArtifact: { findMany: db.artifacts }, asyncInferenceOp: { findMany: db.operations },
+  taskArtifact: { findMany: (args: { where: { name?: string } }) => args.where.name ? db.launches(args) : db.artifacts(args) },
+  asyncInferenceOp: { findMany: db.operations },
   backlogItemActivity: { findUnique: db.activity }, backlogItem: { findUnique: db.item },
   authorizationDecisionLog: { findUnique: db.authority },
   coworkerActionEnvelope: { findMany: (args: { where: { taskRunId?: string } }) => args.where.taskRunId ? db.approvals(args) : db.envelopes(args) },
@@ -16,6 +19,7 @@ import { deterministicExternalTaskRunId, remoteTaskRequestDigest } from "./mcp-t
 import { boundReviewReceiptId } from "./backlog/initiative-readiness/bound-review-effect";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import * as proofInventory from "./mcp-task-original-proof-inventory";
+import { capturedTaskArtifactId } from "./shared/captured-effect-store";
 
 const at = new Date("2026-10-18T01:00:00Z");
 const start = new Date("2026-10-18T00:59:00Z");
@@ -61,8 +65,108 @@ beforeEach(() => {
   db.room.mockResolvedValue({ id: "room-row", backlogItemId: "BI-TEST", repositoryFullName: "org/repo", headBranch: "codex/original", headSha: "a".repeat(40) });
   db.agentAccess.mockResolvedValue({ decision: { level: "content" } }); db.humanAccess.mockResolvedValue({ decision: { level: "content" } });
   db.writers.mockResolvedValue([]); db.activity.mockResolvedValue({ id: receiptId, recordedAt: writer.createdAt, payload: structuredClone(receipt) });
-  db.tools.mockResolvedValue([]); db.artifacts.mockResolvedValue([]); db.operations.mockResolvedValue([]); db.approvals.mockResolvedValue([]);
+  db.tools.mockResolvedValue([]); db.artifacts.mockResolvedValue([]); db.launches.mockResolvedValue([]);
+  db.operations.mockResolvedValue([]); db.approvals.mockResolvedValue([]);
   db.outcome.mockResolvedValue({ receiptId, gate: "design-spec", decision: "fail", artifactRef: raw.initiativeReviewBinding.artifactRef });
+});
+
+const launchKind = "native-review-launch-v1";
+const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
+const sourceDigest = hash(parsed.initiativeReviewBinding!.artifactRef);
+function launch(ordinal = 1) {
+  const executionFence = { schemaVersion: 1, reservation: null, dispatchClaim: start.toISOString(), authorityDigest: null, requestDigest: digest };
+  const manifestDigest = hash({ sourceDigest, executionFence });
+  return {
+    id: "capture-" + ordinal, taskRunId: row.id, name: launchKind, producerAgentId: row.currentAgentId, producerNodeId: null,
+    createdAt: new Date("2026-10-18T00:59:15Z"),
+    artifactId: capturedTaskArtifactId({ namespace: "native-review", taskRunId, manifestDigest, kind: launchKind, key: ordinal }),
+    metadata: { schemaVersion: 1, manifestDigest },
+    parts: [{ type: launchKind, mimeType: "application/json", data: {
+      schemaVersion: 1, kind: launchKind, phase: "reserved-before-preparation", ordinal, dispatchAttempt: 1, executionFence, sourceDigest,
+      routeDigest: "d".repeat(64), adapter: "claude-cli", runtime: {
+        kind: "shared-docker-exec", closureQualified: false, containerId: "e".repeat(64), imageDigest: "sha256:" + "f".repeat(64),
+      }, providerUsage: "unknown", providerCost: "unknown", refreshEffects: "unknown",
+    } }],
+  };
+}
+
+describe("original native qualification readback", () => {
+  it.each(["input-required", "canceled"])("shows shared reservations as unqualified and preserves the %s execution hold", async status => {
+    db.task.mockResolvedValue({ ...structuredClone(row), status });
+    db.launches.mockResolvedValue([launch(), launch(2)]);
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({
+      classification: "unknown", replayAllowed: false,
+      nativeQualification: { schemaVersion: 1, status: "unqualified", reason: "shared-docker-exec",
+        settlement: "unknown", launchCount: 2, canceled: status === "canceled", waitReason: "execution-uncertain" },
+    });
+    expect(JSON.stringify(result)).not.toContain(launch().parts[0]!.data.runtime.containerId);
+    expect(JSON.stringify(result)).not.toContain(launch().artifactId);
+    expect(db.launches).toHaveBeenCalledTimes(2);
+    expect(db.launches).toHaveBeenCalledWith(expect.objectContaining({ where: { taskRunId: row.id, name: launchKind }, take: 9 }));
+  });
+
+  it("reports no observed capture without mistaking it for no start", async () => {
+    expect(await readOriginalReviewResult(input)).toMatchObject({ classification: "unknown", replayAllowed: false,
+      nativeQualification: { status: "unknown", reason: "capture-not-observed", settlement: "unknown", waitReason: "execution-uncertain" } });
+  });
+
+  it("labels a historical read without capture as unsupported provenance", async () => {
+    db.room.mockResolvedValue({ id: "room-row", backlogItemId: "BI-TEST", repositoryFullName: "org/repo",
+      headBranch: "codex/original", headSha: "c".repeat(40) });
+    expect(await readOriginalReviewResult({ ...input, allowHistoricalRead: true })).toMatchObject({
+      sourceState: "historical", classification: "unknown", replayAllowed: false,
+      nativeQualification: { status: "unknown", reason: "unsupported-historical-provenance", settlement: "unknown" },
+    });
+  });
+
+  it.each(["wrong task", "wrong producer", "wrong generation", "wrong source", "wrong key",
+    "malformed shape", "shared claims closure", "offline fixture", "duplicate ordinal"])(
+    "withholds launch evidence for %s", async reason => {
+      const entry = launch();
+      const data = entry.parts[0]!.data;
+      if (reason === "wrong task") entry.taskRunId = "other-task";
+      if (reason === "wrong producer") entry.producerAgentId = "AGT-OTHER";
+      if (reason === "wrong generation") data.dispatchAttempt = 2;
+      if (reason === "wrong source") data.sourceDigest = "c".repeat(64);
+      if (reason === "wrong key") entry.artifactId = "different-artifact";
+      if (reason === "malformed shape") entry.parts[0]!.mimeType = "text/plain";
+      if (reason === "shared claims closure") data.runtime.closureQualified = true;
+      if (reason === "offline fixture") Object.assign(data, { kind: "native-review-offline-container-observation-v1" });
+      db.launches.mockResolvedValue(reason === "duplicate ordinal" ? [entry, { ...entry, id: "another-row" }] : [entry]);
+      const result = await readOriginalReviewResult(input);
+      expect(result).toMatchObject({ classification: "unknown", replayAllowed: false,
+        nativeQualification: { status: "unknown", reason: "capture-binding-mismatch", settlement: "unknown" } });
+      expect(result?.nativeQualification).not.toHaveProperty("launchCount");
+    });
+
+  it("does not combine two different capture snapshots", async () => {
+    db.launches.mockResolvedValueOnce([launch()]).mockResolvedValueOnce([launch(), launch(2)]);
+    expect(await readOriginalReviewResult(input)).toMatchObject({ replayAllowed: false,
+      nativeQualification: { status: "unknown", reason: "capture-changed", settlement: "unknown" } });
+  });
+
+  it("preserves a canonical receipt when capture evidence is unavailable", async () => {
+    db.writers.mockResolvedValue([writer]);
+    db.launches.mockRejectedValue(new Error("private capture storage diagnostic"));
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({ classification: "receipt-complete", receipt: { receiptId }, replayAllowed: false,
+      nativeQualification: { status: "unknown", reason: "capture-unavailable", settlement: "unknown" } });
+    expect(JSON.stringify(result)).not.toContain("private capture storage diagnostic");
+  });
+
+  it("does not expose partial evidence when the bounded read overflows", async () => {
+    db.launches.mockResolvedValue(Array.from({ length: 9 }, (_, i) => launch(i + 1)));
+    const result = await readOriginalReviewResult(input);
+    expect(result).toMatchObject({ classification: "unknown", replayAllowed: false,
+      nativeQualification: { status: "unknown", reason: "capture-over-budget", settlement: "unknown" } });
+    expect(result?.nativeQualification).not.toHaveProperty("launchCount");
+  });
+
+  it("does not read launch evidence for an unauthorized caller", async () => {
+    expect(await readOriginalReviewResult({ ...input, userId: "different-user" })).not.toHaveProperty("nativeQualification");
+    expect(db.launches).not.toHaveBeenCalled();
+  });
 });
 
 const rejection = { schemaVersion: 1, error: "PACKET_INVALID", message: "Fix the objective link.", observedAt: at.toISOString() };
