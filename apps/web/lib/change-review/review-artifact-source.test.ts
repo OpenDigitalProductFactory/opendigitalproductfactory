@@ -109,6 +109,8 @@ describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
         { maxBuffer, stdio: ["ignore", "pipe", "pipe"] });
     };
     try {
+      git("config", "uploadpack.allowFilter", "true");
+      git("config", "uploadpack.allowAnySHA1InWant", "true");
       git("update-ref", "refs/pull/42/head", head);
       const published = git("ls-remote", repo, "refs/pull/42/head").toString().trim();
       expect(published).toBe(`${head}\trefs/pull/42/head`);
@@ -121,12 +123,34 @@ describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
         publishedPullRequest: { repositoryFullName: "OpenDigitalProductFactory/opendigitalproductfactory", number: 42 } }));
       expect(result.ok, result.ok ? undefined : result.code).toBe(true);
       expect(result).toMatchObject({ ok: true, data: { artifact: expected.toString("utf8") } });
-      expect(fetchRoots).toHaveLength(1);
+      expect(fetchRoots).toHaveLength(2);
       expect(fetchRoots[0]).not.toBe(stale);
+      expect(fetchRoots[1]).toBe(join(fetchRoots[0]!, "blobs"));
       await expect(probe()).rejects.toThrow();
     } finally {
       rmSync(stale, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    { name: "a moved PR ref even when the expected head is still reachable", number: 43, fetches: 1, code: "review-source-commit-unavailable" },
+    { name: "a tree mismatch", number: 42, fetches: 1, code: "review-source-tree-mismatch", headTreeHash: "d".repeat(40) },
+    { name: "a different repository", number: 42, fetches: 0, code: "review-source-commit-unavailable", repository: "example/private" },
+  ])("refuses $name before fetching any blobs", async ({ number, fetches, code, headTreeHash, repository }) => {
+    const remote = "https://github.com/OpenDigitalProductFactory/opendigitalproductfactory.git";
+    git("update-ref", "refs/pull/42/head", head);
+    git("update-ref", "refs/pull/43/head", out("commit-tree", headTree, "-p", head, "-m", "updated PR tip"));
+    let calls = 0;
+    const fixtureGit = async (root: string, args: string[], maxBuffer: number) => {
+      if (args.includes(remote)) calls++;
+      return execFileSync("git", ["-C", root, ...args.map(arg => arg === remote ? `file://${repo}` : arg)],
+        { maxBuffer, stdio: ["ignore", "pipe", "pipe"] });
+    };
+    const result = await readReviewArtifactFromSource(request({ roots: [], git: fixtureGit,
+      ...(headTreeHash ? { headTreeHash } : {}),
+      publishedPullRequest: { repositoryFullName: repository ?? "OpenDigitalProductFactory/opendigitalproductfactory", number } }));
+    expect(result).toMatchObject({ ok: false, code });
+    expect(calls).toBe(fetches);
   });
 
   it.each(["baseTreeHash", "headTreeHash"])("refuses a %s that does not match the commit", async (key) => {
