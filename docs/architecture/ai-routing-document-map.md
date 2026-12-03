@@ -122,7 +122,10 @@ The target experience uses one stable route geometry:
 New routed traffic carries one privacy-safe `traceId` across the existing decision,
 adapter, outcome, and usage ledgers. Conversation IDs remain attribution; historic
 rows without a trace or design revision remain visible as coverage gaps and are not
-joined heuristically.
+joined heuristically. For a native semantic review, the generation-fenced
+TaskNode's settlement attempt holds the server-bound trace. Use it to find
+ledger rows for that exact attempt. An absent outcome or
+usage row cannot establish whether a provider accepted the request.
 
 The owner view uses plain-language subway stations. BPMN, SysML, ArchiMate/C4,
 source versions, rule detail, and remediation appear through progressive

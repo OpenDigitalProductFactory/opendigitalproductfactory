@@ -338,7 +338,11 @@ export const responsesAdapter: ExecutionAdapterHandler = {
         delete body[unsupported];
         continue;
       }
-      throw classifyHttpError(res.status, providerId, errBody, res.headers);
+      const error = classifyHttpError(res.status, providerId, errBody, res.headers);
+      // The compatibility retry is based on an error-text hint. A later HTTP
+      // refusal does not prove the earlier request was never accepted.
+      if (attempt > 0) error.earlierAttemptMayHaveBeenAccepted = true;
+      throw error;
     }
     const inferenceMs = Date.now() - startMs;
 

@@ -19,6 +19,7 @@ import { prisma, type Prisma } from "@dpf/db";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { formatMoney } from "../org-locale/org-locale";
+import { PreDispatchAllowanceRefusal } from "../routing/inference-error";
 import { subscriptionCoveredProviderIds } from "../finance/subscription-cost-estimator.server";
 import agentRegistryData from "../../../../packages/db/data/agent_registry.json";
 
@@ -145,12 +146,10 @@ export function nextAllowanceReset(now = new Date()): Date {
  * disable the endpoint for it, and reviews must not report it as an uncertain
  * provider outcome.
  */
-export class AgentAllowanceExhaustedError extends Error {
+export class AgentAllowanceExhaustedError extends PreDispatchAllowanceRefusal {
   override readonly name = "AgentAllowanceExhaustedError";
-  readonly code = "daily-allowance-used" as const;
   readonly agentId: string;
   readonly governedBy: "owner-allowance" | "agent-cap";
-  readonly resetAt: string;
   constructor(input: { agentId: string; budget: BudgetCheckResult; now?: Date }) {
     const governedBy = input.budget.governedBy ?? "agent-cap";
     const resetAt = nextAllowanceReset(input.now).toISOString();
@@ -158,10 +157,9 @@ export class AgentAllowanceExhaustedError extends Error {
       ? `${formatMoney(input.budget.spentUsd ?? 0, "USD")} of the ${formatMoney(input.budget.allowanceUsd ?? 0, "USD")} installation allowance for paid AI`
       : `${input.budget.actualTokens} of ${input.budget.limitTokens} paid tokens for agent "${input.agentId}"`;
     super(`Daily allowance used: ${used} today. It resets at ${resetAt}. `
-      + "Local and subscription models are not affected. An owner can raise the allowance in Admin > Platform Development > Paid AI allowance.");
+      + "Local and subscription models are not affected. An owner can raise the allowance in Admin > Platform Development > Paid AI allowance.", resetAt);
     this.agentId = input.agentId;
     this.governedBy = governedBy;
-    this.resetAt = resetAt;
   }
 }
 

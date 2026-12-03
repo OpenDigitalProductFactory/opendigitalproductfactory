@@ -55,7 +55,19 @@ export class WorkroomPayloadBoundaryError extends Error {
   }
 }
 
+/** Shared typed refusal for an allowance gate that ran before provider admission. */
+export abstract class PreDispatchAllowanceRefusal extends Error {
+  readonly code = "daily-allowance-used" as const;
+
+  constructor(message: string, readonly resetAt: string) {
+    super(message);
+  }
+}
+
 export class InferenceError extends Error {
+  /** An adapter retried internally without affirmative admission proof for the earlier request. */
+  earlierAttemptMayHaveBeenAccepted?: true;
+
   constructor(
     message: string,
     public readonly code: "network" | "auth" | "rate_limit" | "overloaded" | "model_not_found" | "provider_error" | "transient" | "billing" | "request_too_large" | "required_terminal_writer_not_enforceable",

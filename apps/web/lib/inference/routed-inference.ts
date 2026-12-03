@@ -73,6 +73,7 @@ import {
 import { screenedLocalOnlyBlockReason } from "@/lib/inference/data-screening/blocked-route-explanation";
 import { soleCapabilityFloorFailure } from "@/lib/inference/routing-exclusion-attribution";
 import { createRoutingTraceId } from "@/lib/routing/routing-trace";
+import type { RouteCandidateOutcome } from "@/lib/routing/fallback-terminal-outcome";
 import { AI_ROUTING_ARCHITECTURE_VERSION } from "@/lib/routing/routing-architecture-version";
 import type { EndpointPreferences } from "@/lib/routing/preference-finalization";
 import { describeLocalFallback } from "./downgrade-explanation";
@@ -342,11 +343,12 @@ export async function routeAndCall(
 ): Promise<RoutedInferenceResult> {
   assertOrdinaryProviderTransportAllowed();
   if (currentReassessmentExecution()) return routeAndCallAttempt(messages, systemPrompt, sensitivity, options, () => {});
+  const candidateOutcomes: RouteCandidateOutcome[] = [];
   let reconciled = false;
   let dispatchStarted = false;
   try {
     return await withProviderReconciliationRetry(
-      () => routeAndCallAttempt(messages, systemPrompt, sensitivity, options, () => { dispatchStarted = true; }),
+      () => routeAndCallAttempt(messages, systemPrompt, sensitivity, options, () => { dispatchStarted = true; }, candidateOutcomes),
       () => { reconciled = true; invalidateRoutingLoaderCache(); },
     );
   } catch (error) {
@@ -366,6 +368,7 @@ async function routeAndCallAttempt(
   sensitivity: RouteSensitivity,
   options: RouteAndCallOptions | undefined,
   onDispatch: () => void,
+  candidateOutcomes?: RouteCandidateOutcome[],
 ): Promise<RoutedInferenceResult> {
   // Shared preparation retains normal eligibility, ranking and preferences.
   const cancellation = currentInferenceSignal();
@@ -660,7 +663,7 @@ async function routeAndCallAttempt(
       decision.executionPlan,
       options?.previousResponseId,
       options?.mcpSession,
-      { traceId, agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId },
+      { traceId, ...(candidateOutcomes ? { candidateOutcomes } : {}), agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId },
       dispatchScreenInput,
       ...(cancellation ? [cancellation] as [AbortSignal] : [] as []),
     );
@@ -710,7 +713,7 @@ async function routeAndCallAttempt(
     decision.executionPlan,
     options?.previousResponseId,
     options?.mcpSession,
-    { traceId, agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId, ...(options?.semanticReviewSettlement ? { semanticReviewSettlement: options.semanticReviewSettlement } : {}) },
+    { traceId, ...(candidateOutcomes ? { candidateOutcomes } : {}), agentId: options?.agentId ?? null, agentMessageId: options?.agentMessageId ?? null, buildId: options?.buildId ?? null, threadId: options?.threadId ?? null, previousResponseProviderConnectionId: options?.previousResponseProviderConnectionId, ...(options?.semanticReviewSettlement ? { semanticReviewSettlement: options.semanticReviewSettlement } : {}) },
     dispatchScreenInput,
     ...(cancellation ? [cancellation] as [AbortSignal] : [] as []),
   );
