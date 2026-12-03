@@ -28,7 +28,7 @@ async function runFixture(secret: string, timeoutMs: number, delayMs: number, mi
   return { ...result, retained, home, script };
 }
 
-async function runBackpressuredFixture(id: number) {
+async function runBackpressuredFixture(id: number, exitCode = 0) {
   const home = await mkdtemp(join(tmpdir(), "dpf-cli-auth-"));
   const promptFile = join(home, "prompt");
   try {
@@ -45,7 +45,8 @@ async function runBackpressuredFixture(id: number) {
         fs.writeSync(1, error.code + '\\n');
         process.exit(101);
       }
-      fs.writeSync(1, ${JSON.stringify(terminal)});
+      if (${exitCode} === 0) fs.writeSync(1, ${JSON.stringify(terminal)});
+      process.exitCode = ${exitCode};
     `;
     const runner = renderOwnedCliRunner({
       command: process.execPath, args: ["-e", child],
@@ -90,7 +91,7 @@ async function runBackpressuredFixture(id: number) {
 
 describe("owned CLI lifetime", () => {
   it.skipIf(process.platform === "win32")("isolates concurrent child stderr from a backpressured non-blocking transport", async () => {
-    const results = await Promise.all([1, 2, 3].map(runBackpressuredFixture));
+    const results = await Promise.all([1, 2, 3].map(id => runBackpressuredFixture(id)));
     expect(results.map(({ code, stdout }) => ({ code, stdout }))).toEqual([1, 2, 3].map(id => ({
       code: 0, stdout: JSON.stringify({ type: "turn.completed", id, summary: "settled ✓" }) + "\n",
     })));
@@ -99,6 +100,12 @@ describe("owned CLI lifetime", () => {
       expect(stderr.toString()).toMatch(new RegExp(`last diagnostic for run ${index + 1}\\n$`));
     }
   }, 10_000);
+
+  it.skipIf(process.platform === "win32")("preserves a genuine post-start nonzero exit after draining stderr", async () => {
+    const result = await runBackpressuredFixture(4, 17);
+    expect(result).toMatchObject({ code: 17, stdout: "" });
+    expect(result.stderr.toString()).toMatch(/last diagnostic for run 4\n$/);
+  });
 
   it("removes staged credentials when preparation fails before starting a child", async () => {
     const result = await runFixture("fake-preparation", 5000, 1, true);
