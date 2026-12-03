@@ -1,0 +1,545 @@
+{
+  "purpose": "Synthetic wire fixtures. No source identity, authentication, admission, or joined receiving evidence.",
+  "valid": [
+    {
+      "name": "exact-v2-lookup",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        }
+      }
+    },
+    {
+      "name": "qualification-and-two-subject-lineages",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          }
+        ]
+      }
+    },
+    {
+      "name": "all-additional-applicable-lineages",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-C"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "missing"
+      }
+    },
+    {
+      "name": "ambiguous",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "ambiguous"
+      }
+    },
+    {
+      "name": "stale",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "stale"
+      }
+    },
+    {
+      "name": "incomplete",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "incomplete"
+      }
+    },
+    {
+      "name": "lineage-unavailable",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "lineage-unavailable"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "request-asserts-a-key",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          }
+        ]
+      }
+    },
+    {
+      "name": "qualification-only",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty-positive",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": []
+      }
+    },
+    {
+      "name": "grant-string-as-a-key",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          "get_workroom"
+        ]
+      }
+    },
+    {
+      "name": "epoch-as-a-key",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          7
+        ]
+      }
+    },
+    {
+      "name": "duplicate-lineage",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong-kind-order",
+      "layer": "cross-field",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hold-leaks-partial-set",
+      "layer": "structure",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "held",
+        "code": "incomplete",
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreign-key-partition",
+      "layer": "cross-field",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-sibling",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          }
+        ]
+      }
+    },
+    {
+      "name": "subject-scopes-out-of-order",
+      "layer": "cross-field",
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          }
+        ]
+      }
+    }
+  ],
+  "receiving": [
+    {
+      "name": "well-formed-sibling-reply-must-hold",
+      "request": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-fixture",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        }
+      },
+      "candidateReply": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {
+          "workroomId": "WC-FIXTURE",
+          "sessionRef": "session-fixture",
+          "stageKey": "coordinate",
+          "stageAttemptRef": "stage-attempt-sibling",
+          "epoch": 7
+        },
+        "receiver": {
+          "sourceInstallationRef": "install-fixture",
+          "receiverHostRef": "host-fixture",
+          "receiverRef": "control-fixture",
+          "registrationRef": "registration-fixture"
+        },
+        "authorityKeys": [
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "qualification-epoch",
+            "authorityScopeRef": "qualification-fixture"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-A"
+          },
+          {
+            "sourceInstallationRef": "install-fixture",
+            "receiverHostRef": "host-fixture",
+            "authorityKind": "subject-binding",
+            "authorityScopeRef": "t2:scope-B"
+          }
+        ]
+      }
+    }
+  ]
+}
