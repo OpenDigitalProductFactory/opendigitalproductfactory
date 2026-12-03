@@ -187,7 +187,7 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
 
   const capsule = await prisma.workroom.findUnique({
     where: { capsuleId },
-    select: { id: true, baseSha: true, headSha: true },
+    select: { id: true, baseSha: true, headSha: true, repositoryFullName: true, pullRequestNumber: true },
   });
   if (!capsule) {
     return { success: false, error: "capsule_not_found", message: `Work Capsule ${capsuleId} was not found.` };
@@ -198,7 +198,10 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
       return { success: false, error: "review-source-head-mismatch",
         message: `artifactSource.headSha must be the Workroom's recorded head (${capsule.headSha ?? "none"}); re-sync the Workroom first.` };
     }
-    const read = await readReviewArtifactFromSource({ source: artifactSource, baseTreeHash, headTreeHash, diffDigest });
+    const publishedPullRequest = capsule.repositoryFullName && capsule.pullRequestNumber
+      ? { repositoryFullName: capsule.repositoryFullName, number: capsule.pullRequestNumber } : undefined;
+    const read = await readReviewArtifactFromSource({ source: artifactSource, baseTreeHash, headTreeHash, diffDigest,
+      publishedPullRequest });
     if (!read.ok) {
       return { success: false, error: read.code, message: read.message,
         ...(read.serverDigest ? { data: { serverDigest: read.serverDigest } } : {}) };
