@@ -1,4 +1,4 @@
-import { bindRoutedReviewAttempt, type ReviewAttemptObserver } from "./request-attempt-observer";
+import { bindRoutedReviewAttempt, ReviewDispatchBindingRefused, type ReviewAttemptObserver } from "./request-attempt-observer";
 import { preserveResponseProducer, type ResponseProducer } from "./response-producer";
 /**
  * EP-INF-001: Dispatch HTTP calls using the RouteDecision's endpoint selection
@@ -316,7 +316,9 @@ export async function callWithFallbackChain(
           : !entry.providerConnectionId || entry.providerConnectionId === `provider-default-${entry.providerId}`)
           ? previousResponseId : undefined,
         mcpSession,
-        { traceId, agentId, agentMessageId, buildId, threadId, ...(review ? { boundReviewAttemptId: review.attemptId } : {}), projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
+        { traceId, agentId, agentMessageId, buildId, threadId,
+          ...(review ? { boundReviewAttemptId: review.attemptId, bindReviewCliLaunch: review.bindCliLaunch } : {}),
+          projected: decision.inferenceDataScreenReceipt?.transformation === "tokenized" },
       ); });
 
       const reviewResponseUnusable = review ? await review.completed(result) : false;
@@ -402,7 +404,7 @@ export async function callWithFallbackChain(
       if (review) {
         // #7335: a returned HTTP error is not proof of no native execution.
         // Record only local gates whose typed errors precede adapter admission.
-        const refused = !enteredProvider || e instanceof LocalProviderCapacityDeferredError
+        const refused = !enteredProvider || e instanceof ReviewDispatchBindingRefused || e instanceof LocalProviderCapacityDeferredError
           || e instanceof PreDispatchAllowanceRefusal || e instanceof ProviderAccountSelectionChangedError;
         await (refused ? review.refused() : review.failed(e, cancellation));
         throw e;

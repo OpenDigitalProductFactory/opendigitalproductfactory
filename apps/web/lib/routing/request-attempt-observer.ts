@@ -16,9 +16,15 @@ export type AttemptEvidence =
   | { state: "not-dispatched"; reason: "route-unavailable" | "pre-dispatch-refusal" }
   | { state: "completed"; responseId: string; kind?: "truncated" | "empty" | "producer-unverified" }
   | { state: "cancelled"; acknowledgementId: string };
+export type ReviewCliLaunchRef = { sandboxContainer: string; runnerSlug: string };
+/** A review executor fence refused before this invocation reached the provider. */
+export class ReviewDispatchBindingRefused extends Error {
+  constructor() { super("semantic-review-executor-binding-refused"); this.name = "ReviewDispatchBindingRefused"; }
+}
 export type ReviewAttemptObserver = {
   review: Pick<ReviewAttempt, "taskRunId" | "taskNodeId" | "requestDigest" | "generation" | "sourceHeadSha">;
   bindAttempt(attempt: ReviewAttempt, evidence: AttemptEvidence): Promise<void>;
+  bindCliLaunch?(attempt: ReviewAttempt, ref: ReviewCliLaunchRef): Promise<void>;
   observeAttempt?(attempt: ReviewAttempt, evidence: AttemptEvidence): Promise<void>;
 };
 
@@ -40,6 +46,7 @@ export async function bindRoutedReviewAttempt(observer: ReviewAttemptObserver,
     : { state: "unknown", reason: "provider-observation-unavailable" });
   return {
     attemptId: attempt.attemptId,
+    bindCliLaunch: observer.bindCliLaunch ? (ref: ReviewCliLaunchRef) => observer.bindCliLaunch!(attempt, ref) : undefined,
     unavailable,
     refused: () => observer.observeAttempt?.(attempt, { state: "not-dispatched", reason: "pre-dispatch-refusal" }),
     async completed(result: { asyncOperation?: unknown; truncated?: boolean; responseProducer?: ResponseProducer; content: string; responseId?: string }) {

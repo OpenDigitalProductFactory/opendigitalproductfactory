@@ -40,6 +40,16 @@ describe("request-scoped synchronous provider evidence", () => {
     expect(persisted).toMatchObject({ semanticReviewSettlement: { attempts: [{ evidence: { state: "cancelled", acknowledgementId: "ack" } }] } });
     expect(fence).toHaveBeenCalledTimes(1);
   });
+  it("records only an exact fenced Codex launch locator and does not settle the attempt", async () => {
+    const store = observer();
+    await store.bindAttempt(attempt, unknown);
+    const ref = { sandboxContainer: "fixture-sandbox", runnerSlug: "codex-conv-123-abc" };
+    await expect(store.bindCliLaunch!({ ...attempt, attemptId: "other-attempt" }, ref)).rejects.toThrow("binding-mismatch");
+    await store.bindCliLaunch!(attempt, ref);
+    expect(fence).toHaveBeenCalledTimes(3);
+    expect(persisted).toMatchObject({ semanticReviewSettlement: { attempts: [{ executorRef: "executor", cliLaunchRef: ref, evidence: unknown }] } });
+    await expect(store.bindCliLaunch!(attempt, ref)).rejects.toThrow("cli-launch-binding-mismatch");
+  });
   it("first concurrent terminal proof wins and a conflicting proof refuses", async () => {
     const store = observer();
     await store.bindAttempt(attempt, unknown);

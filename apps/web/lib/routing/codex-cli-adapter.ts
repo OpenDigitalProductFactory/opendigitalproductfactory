@@ -30,6 +30,7 @@ import { lazyChildProcess, lazyUtil } from "@/lib/shared/lazy-node";
 import { extractToolCalls as sharedExtractToolCalls } from "./extract-tool-calls";
 import { recordCliRateLimit, clearCliRateLimit } from "./cli-pool-status";
 import { withCliSlot } from "./cli-concurrency";
+import { currentInferenceSignal } from "./governed-inference-deadline";
 import { extractMentionedPlatformToolNames } from "@/lib/executor-drivers/tool-trace";
 import { codexAuthJson, resolveCodexAuth, type CodexAuth } from "@/lib/executor-drivers/codex/auth";
 import { codexExecArgs } from "@/lib/executor-drivers/codex/exec";
@@ -340,7 +341,7 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
       // callers (Build Studio + coworkers), so a fan-out can't starve the
       // shared sandbox / portal. Auth + file writes above are cheap and stay
       // outside the slot so slots turn over on real inference, not prep.
-      const { stdout, diagnostics } = await withCliSlot(() => new Promise<{ stdout: string; diagnostics: NativeCliDiagnostics }>((resolve, reject) => {
+      const launch = () => new Promise<{ stdout: string; diagnostics: NativeCliDiagnostics }>((resolve, reject) => {
         const proc = spawnCb("docker", [
           "exec", sandboxContainer, "node", runnerScript,
         ]);
@@ -396,7 +397,14 @@ export const codexCliAdapter: ExecutionAdapterHandler = {
             ));
           },
         });
-      }));
+      });
+      const { stdout, diagnostics } = await withCliSlot(async () => {
+        if (request.bindReviewCliLaunch) {
+          await request.bindReviewCliLaunch({ sandboxContainer, runnerSlug: slug });
+          currentInferenceSignal()?.throwIfAborted();
+        }
+        return launch();
+      });
 
       // 6. Parse output — codex exec returns plain text (no structured JSON)
       const text = stdout.trim();

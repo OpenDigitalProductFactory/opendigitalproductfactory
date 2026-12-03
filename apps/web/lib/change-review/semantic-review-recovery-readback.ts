@@ -100,9 +100,15 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
   const remediationReady = coverageComplete && (!observation.eligibilityBlocked || proof!.eligibilityVerified);
   const unknown = visible.filter(n => unresolvedNodeIds.includes(n.taskNodeId));
   const bound = unknown.flatMap(n => coverage.get(n.taskNodeId)?.unresolved ?? []);
+  const missingBinding = unknown.some(node => {
+    const membership = coverage.get(node.taskNodeId);
+    return !membership || membership.unresolved.some(attempt => !attempt.executorRef)
+      || (!membership.settled && membership.unresolved.length === 0);
+  });
   const settlementHandoff = observation.classification === "execution-uncertain" && observation.requestDigest && unknown.length
     ? { accountableRole: "ai-ops", taskRunId: row.taskRunId, requestDigest: observation.requestDigest,
-      taskNodeIds: unresolvedNodeIds, state: bound.length ? "provider-observation-required" : "missing-attempt-binding", attempts: bound }
+      taskNodeIds: unresolvedNodeIds, state: !bound.length || missingBinding ? "missing-attempt-binding" : "provider-observation-required",
+      attempts: bound }
     : null;
   return { ...observation, details: {
     ...(settlementHandoff ? { settlementHandoff } : {}),

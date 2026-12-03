@@ -48,6 +48,8 @@ export interface AdapterRequest {
   providerId: string;
   modelId: string;
   plan: RoutedExecutionPlan;
+  /** Persist an exact Codex launcher locator before spawn. This is not settlement evidence. */
+  bindReviewCliLaunch?: (ref: import("./request-attempt-observer").ReviewCliLaunchRef) => Promise<void>;
   provider: ResolvedProvider;
   /**
    * Server-owned provider transport. HTTP adapters must use this instead of

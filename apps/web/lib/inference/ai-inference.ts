@@ -259,6 +259,7 @@ export async function callProvider(
     traceId?: string | null;
     /** ID already reserved by a durable review attempt binding. */
     boundReviewAttemptId?: string;
+    bindReviewCliLaunch?: (ref: import("../routing/request-attempt-observer").ReviewCliLaunchRef) => Promise<void>;
     agentId?: string | null;
     threadId?: string | null;
     skillId?: string | null;
@@ -481,6 +482,7 @@ export async function callProvider(
         tools,
         previousResponseId,
         mcpSession,
+        ...(attribution?.bindReviewCliLaunch ? { bindReviewCliLaunch: attribution.bindReviewCliLaunch } : {}),
       });
     };
     if (isLocalProviderId(providerId)) {

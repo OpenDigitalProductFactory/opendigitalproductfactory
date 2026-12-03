@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { markTaskRunWorking } from "@/lib/observability/heartbeat";
 import { createHash } from "node:crypto";
 import { createSemanticReviewRequest } from "./semantic-review-request";
+import { deriveSemanticReviewGateIdentity } from "@/lib/gates/gate-run-identity";
 
 vi.mock("@/lib/observability/heartbeat", () => ({ markTaskRunWorking: vi.fn() }));
 
@@ -94,6 +95,27 @@ describe("Workroom boundary correction", () => {
 });
 
 describe("expired review readback", () => {
+  it("admits a new explicit source head with the same tree while the old head is uncertain", async () => {
+    const store = memoryStore();
+    const keyFor = (sourceHeadSha: string) => deriveSemanticReviewGateIdentity({
+      repository: "OpenDigitalProductFactory/opendigitalproductfactory", risk: "high",
+      dispatchContractVersion: "fixture-v1",
+      identity: { capsuleId: "WC-TEST", sourceHeadSha, baseTreeHash: "a".repeat(40), headTreeHash: "b".repeat(40),
+        diffDigest: "c".repeat(64), policyVersion: "fixture-policy", reviewerVersion: "fixture-reviewer", specialistIds: [] },
+    }).gateKey;
+    const oldInput = input(keyFor("d".repeat(40)));
+    const old = await claimSemanticReviewSingleFlight(oldInput, store, async () => false);
+    await store.update(old.taskRunId, { status: "input-required", progressPayload: { semanticReview: {
+      schemaVersion: 1, reason: "provider-outcome-uncertain", executionOutcome: "unknown",
+    } } });
+    await expect(claimSemanticReviewSingleFlight(oldInput, store, async () => false))
+      .resolves.toMatchObject({ disposition: "subscribed", taskRunId: old.taskRunId });
+    const fresh = await claimSemanticReviewSingleFlight(input(keyFor("e".repeat(40))), store, async () => false);
+    expect(fresh).toMatchObject({ disposition: "admitted", attempt: 1 });
+    expect(fresh.taskRunId).not.toBe(old.taskRunId);
+    expect(await store.find(old.taskRunId)).toMatchObject({ status: "input-required" });
+  });
+
   it("does not reuse an older pass when a newer review failed", async () => {
     const store = memoryStore();
     const first = await claimSemanticReviewSingleFlight(input(), store, async () => false);

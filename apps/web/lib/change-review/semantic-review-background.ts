@@ -1,5 +1,5 @@
 import { boundReviewAttemptCoverage, reviewAttemptObserver } from "./semantic-review-attempt-store";
-import type { ReviewAttemptObserver } from "../routing/request-attempt-observer";
+import { ReviewDispatchBindingRefused, type ReviewAttemptObserver } from "../routing/request-attempt-observer";
 import { classifyDispatchFailure } from "../inference/dispatch-failure-class";
 import { executionUncertaintyFromError } from "../shared/execution-uncertainty";
 import { randomUUID } from "node:crypto";
@@ -40,6 +40,9 @@ import { endpointIneligibleSummary } from "./semantic-review-evidence-budget";
 import { json, object, select, native, state, progress, type Run } from "./semantic-review-run";
 import { allRequiredReviewRoutesEligible, previewSavedReviewRoutes } from "./saved-semantic-review-eligibility";
 import { admitReviewSuccessor, noDispatchSuccessorAvailable, provenNoDispatchLineage } from "./semantic-review-successor";
+
+// Server process identity, not the author Workroom or a caller-provided lease.
+const reviewWorkerInstance = randomUUID();
 /** The packet's window plus credited capacity wait (BI-73D878A5); the packet itself never changes. */
 function reviewDeadline(row: Run, packet: SemanticReviewRequest, now = Date.now()): string {
   return semanticReviewEffectiveDeadline(packet.deadlineAt, state(row), now) ?? packet.deadlineAt;
@@ -50,6 +53,12 @@ function fence(taskRunId: string, generation: string): Prisma.TaskRunWhereInput 
 async function assertFence(db: Prisma.TransactionClient, taskRunId: string, generation: string) {
   const owned = await db.taskRun.updateMany({ where: fence(taskRunId, generation), data: { lastHeartbeatAt: new Date() } });
   if (owned.count !== 1) throw new Error("semantic-review-generation-no-longer-owned");
+}
+async function assertDispatchBinding(db: Prisma.TransactionClient, taskRunId: string, generation: string, executorRef: string) {
+  const owned = await db.taskRun.updateMany({ where: { ...fence(taskRunId, generation),
+    AND: [{ progressPayload: { path: ["semanticReview", "executorRef"], equals: executorRef } }] },
+  data: { lastHeartbeatAt: new Date() } });
+  if (owned.count !== 1) throw new ReviewDispatchBindingRefused();
 }
 async function settle(row: Run, status: "failed" | "auth-required" | "input-required", reason: string,
   details: Record<string, unknown> = {}) {
@@ -95,8 +104,10 @@ function safeBranchFailure(error: unknown, agentId: string, phase: BranchPhase) 
   const knownKinds = ["Error", "TypeError", "RangeError", "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError", "PrismaClientValidationError", "GovernedInferenceDeadlineError", "NativeCliExecutionUncertainError", "NoEligibleEndpointsError", "AgentAllowanceExhaustedError"];
   const knownCodes = ["P2002", "P2024", "P2028", "P2034", "ETIMEDOUT", "ECONNRESET", "INFERENCE_PARENT_STOPPED"];
   const exhausted = error instanceof RouteChainExhaustedError ? error : null;
-  return { agentId, phase, errorKind: exhausted ? exhausted.name : name && knownKinds.includes(name) ? name : "unclassified",
+  const bindingRefused = error instanceof ReviewDispatchBindingRefused;
+  return { agentId, phase, errorKind: exhausted ? exhausted.name : bindingRefused ? error.name : name && knownKinds.includes(name) ? name : "unclassified",
     ...(exhausted ? { providerDispatch: exhausted.providerDispatch, candidateOutcomes: exhausted.candidateOutcomes } : {}),
+    ...(bindingRefused ? { providerDispatch: "not-started" as const } : {}),
     errorCode: typeof record.code === "string" && knownCodes.includes(record.code) ? record.code : null,
     ...(error instanceof NoEligibleEndpointsError && readRoutingEligibility(error.eligibility)
       ? { routingEligibility: readRoutingEligibility(error.eligibility)! } : {}),
@@ -116,7 +127,7 @@ export const DAILY_ALLOWANCE_USED_ACTION = "Today's allowance for paid AI is use
 
 async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generation: string,
   agentId: string, execute: (observer?: ReviewAttemptObserver) => Promise<SemanticReviewResult>,
-  onPhase: (phase: BranchPhase) => void, executorRef: string | null): Promise<SemanticReviewResult> {
+  onPhase: (phase: BranchPhase) => void, executorRef: string): Promise<SemanticReviewResult> {
   const recoveryAttempt = state(row).recoveryAttempt ?? 0;
   if (typeof recoveryAttempt !== "number" || !Number.isSafeInteger(recoveryAttempt) || recoveryAttempt < 0 || recoveryAttempt > MAX_DISPATCH_ATTEMPTS) {
     throw new Error("semantic-review-recovery-counter-invalid");
@@ -190,13 +201,13 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
       deadlineAt,
       verifyAuthority: async () => {
         const current = await prisma.taskRun.findUnique({ where: { taskRunId: row.taskRunId }, select });
-        return current?.status === "working" && state(current).generation === generation
+        return current?.status === "working" && state(current).generation === generation && state(current).executorRef === executorRef
           && await verifySemanticReviewAuthority(packet, row.taskRunId);
       },
     }, () => execute(reviewAttemptObserver({
       taskRunId: row.taskRunId, taskNodeId, requestDigest: packet.digest, generation,
       ...(packet.input.identity.sourceHeadSha ? { sourceHeadSha: packet.input.identity.sourceHeadSha } : {}),
-    }, executorRef, tx => assertFence(tx, row.taskRunId, generation))));
+    }, executorRef, tx => assertDispatchBinding(tx, row.taskRunId, generation, executorRef))));
   }
   catch (error) {
     // Only a direct typed pre-dispatch refusal proves no provider work began.
@@ -366,9 +377,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
   }
   const automaticRecovery = ["capacity-restored", "restart-from-persisted-checkpoints"].includes(String(state(row).recoveryReason));
   const reviewRoom = await prisma.workroom.findUnique({ where: { capsuleId: packet.input.identity.capsuleId },
-    select: { id: true, headSha: true, repositoryFullName: true, taskRunId: true, executorRef: true, leaseExpiresAt: true } });
-  const executorRef = reviewRoom?.taskRunId === row.id && (reviewRoom.leaseExpiresAt?.getTime() ?? 0) > Date.now()
-    ? reviewRoom.executorRef : null;
+    select: { id: true, headSha: true, repositoryFullName: true } });
   if (automaticRecovery) {
     if (!currentReviewSource(packet, reviewRoom)) return settle(row, "failed", "review-source-changed", {
       action: "Submit a refreshed immutable review request for the current source.", capacityRecovery: null });
@@ -401,8 +410,9 @@ export async function executePersistedSemanticReview(taskRunId: string) {
     });
   }
   const generation = randomUUID();
+  const executorRef = `semantic-review:${reviewWorkerInstance}:${generation}`;
   const owned = await reserveSubmittedTaskRunWorking({ taskRunId, updatedAt: row.updatedAt,
-    progressPayload: progress(row, { state: "executing", generation }) });
+    progressPayload: progress(row, { state: "executing", generation, executorRef }) });
   if (!owned) return { taskRunId, status: "duplicate" };
   return withHeartbeatTicker(taskRunId, async () => {
     const branchFailures: ReturnType<typeof safeBranchFailure>[] = [];
@@ -428,14 +438,20 @@ export async function executePersistedSemanticReview(taskRunId: string) {
             const nodes = await tx.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
             if (nodes.length > 100) throw new Error("semantic-review-checkpoint-limit-exceeded");
             const unfinished = nodes.filter(node => node.status === "running");
-            const notDispatched = !uncertain && unfinished.length === 0;
+            const bindingRefused = branchFailures.some(failure => failure.errorKind === "ReviewDispatchBindingRefused");
+            const unresolvedHistory = bindingRefused && nodes.some(node => {
+              const output = object(node.outputSnapshot);
+              return (output.requestDigest === packet.digest && output.providerOutcome === "unknown")
+                || (boundReviewAttemptCoverage(node, { taskRunId, requestDigest: packet.digest })?.unresolved.length ?? 0) > 0;
+            });
+            const notDispatched = !uncertain && unfinished.length === 0 && !unresolvedHistory;
             const allowance = notDispatched && branchFailures.every(failure => allowanceRefusal(failure))
               ? allowanceRefusal(branchFailure) : null;
             const routingEligibility = [...semanticReviewNodeEligibility(nodes, packet.digest),
               ...(branchFailure?.routingEligibility ? [branchFailure.routingEligibility] : [])].slice(0, 5);
             const changed = await tx.taskRun.updateMany({ where: fence(taskRunId, generation),
               data: { status: authorityValid === false ? "auth-required" : "input-required",
-                progressPayload: progress(row, { state: authorityValid === false ? "auth-required" : "input-required", generation,
+                progressPayload: progress(row, { state: authorityValid === false ? "auth-required" : "input-required", generation, executorRef,
                 reason: authorityValid === null ? "review-authority-unavailable"
                   : !authorityValid ? "submitting-authority-no-longer-valid"
                   : allowance ? "reviewer-daily-allowance-used"
@@ -461,7 +477,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
       const status = currentAuthority === false ? "auth-required" : "input-required";
       await prisma.taskRun.updateMany({ where: fence(taskRunId, generation), data: {
         status, progressPayload: progress(row, { state: status, generation,
-          reason: currentAuthority === false ? "submitting-authority-no-longer-valid" : "review-authority-unavailable",
+          executorRef, reason: currentAuthority === false ? "submitting-authority-no-longer-valid" : "review-authority-unavailable",
           action: "Re-establish current authority before resuming completed review checkpoints." }),
       } });
       const current = await prisma.taskRun.findUnique({ where: { taskRunId }, select: { status: true } });
@@ -471,7 +487,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
       if (Date.now() >= Date.parse(reviewDeadline(row, packet))) {
         await tx.taskRun.updateMany({ where: fence(taskRunId, generation), data: {
           status: "input-required", progressPayload: progress(row, { state: "input-required", generation,
-            reason: "review-result-arrived-after-deadline" }),
+            executorRef, reason: "review-result-arrived-after-deadline" }),
         } });
         return null;
       }
@@ -517,7 +533,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
       });
       await tx.taskRun.update({ where: { taskRunId }, data: { progressPayload: json({
         ...object(row.progressPayload), evidenceRecordId: evidence.id, resultClass: outcome.receipt.result.decision,
-        semanticReview: { ...state(row), generation, state: recordedStatus, requestDigest: packet.digest,
+        semanticReview: { ...state(row), generation, executorRef, state: recordedStatus, requestDigest: packet.digest,
           reason: inconclusive ? outcome.receipt.result.inconclusiveReason ?? "semantic-review-inconclusive" : null,
           executionOutcome: null,
           capacityRecovery, boundaryCorrection,

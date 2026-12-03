@@ -654,8 +654,10 @@ describe("governed read-only Codex MCP transport", () => {
     });
     const names = ["read_source_at_version", "wiki_query", "search_ux_critique_corpus"];
     const mintReadOnlySession = vi.fn(async()=>"test-session-secret");
+    const bindReviewCliLaunch = vi.fn(async () => {});
     const { codexCliAdapter } = await import("./codex-cli-adapter");
     const result = await codexCliAdapter.execute(makeRequest({
+      bindReviewCliLaunch,
       messages:[{role:"user",content:[{type:"text",text:"Inspect rendered input"},{type:"image_url",image_url:{url:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHNcAAAAASUVORK5CYII="}}]}],
       tools: names.map(name => ({type:"function",function:{name,parameters:{type:"object",properties:{}}}})),
       mcpSession: {userId:"human",agentId:"ux-design-critic",threadId:"thread",taskRunId:"TR-original",
@@ -663,6 +665,8 @@ describe("governed read-only Codex MCP transport", () => {
         readOnlyToolNames:names,mintReadOnlySession},
     }));
     expect(mintReadOnlySession).toHaveBeenCalledExactlyOnceWith();
+    expect(bindReviewCliLaunch).toHaveBeenCalledExactlyOnceWith({ sandboxContainer: expect.any(String), runnerSlug: expect.stringMatching(/^codex-conv-/) });
+    expect(bindReviewCliLaunch.mock.invocationCallOrder[0]).toBeLessThan(mockSpawn.mock.invocationCallOrder.at(-1)!);
     const config = writes.find(w=>w.path.endsWith("/config.toml"));
     expect(config?.content).toContain('[mcp_servers.dpf]');
     expect(config?.content).toContain('required = true');

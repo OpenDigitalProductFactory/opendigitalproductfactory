@@ -78,19 +78,20 @@ describe("owned semantic review recovery readback", () => {
       taskNodeIds: ["TN-OWN"], state: "missing-attempt-binding",
     } });
   });
-  it("does not let recovered health mask a bound UNKNOWN attempt", async () => {
+  it.each([["executor", "provider-observation-required"], [null, "missing-attempt-binding"]])(
+    "does not let recovered health mask an UNKNOWN attempt with executor %s", async (executorRef, state) => {
     db.runtimeVerification.findFirst.mockResolvedValue(verification());
     db.taskNode.findMany.mockResolvedValue([{ ...node, requestContract: { requestDigest: digest, generation: "g" },
       routeDecision: { semanticReviewSettlement: { schemaVersion: 1, attempts: [{
         taskRunId: "TR-OWN", taskNodeId: "TN-OWN", requestDigest: digest, generation: "g", attemptId: "attempt",
         traceId: "trace", providerId: "provider", providerConnectionId: "connection", modelId: "model",
-        evidence: { state: "unknown", reason: "timeout" }, executorRef: "executor",
+        evidence: { state: "unknown", reason: "timeout" }, executorRef,
       }] } } }]);
     const result = await readSemanticReviewRecovery(task, "owner");
     expect(result.details).toMatchObject({
       nodes: [{ settlement: "unverified" }],
       remediation: { executionSettled: false, retryAuthorized: false },
-      settlementHandoff: { attempts: [{ taskNodeId: "TN-OWN", attemptId: "attempt", executorRef: "executor" }] },
+      settlementHandoff: { state, attempts: [{ taskNodeId: "TN-OWN", attemptId: "attempt", executorRef }] },
     });
   });
   it("directs recovery of a proven refusal to the refusal cause instead of execution settlement", async () => {
