@@ -17,6 +17,7 @@ function database() {
       findMany: vi.fn(async () => []),
       update: vi.fn(),
     },
+    $queryRaw: vi.fn(async () => [{ id: "row-1" }]),
     workroomActivity: { create: vi.fn(async () => ({ id: "act" })) },
     // No account here was handed over (BI-C66B6076 reads these before appointing).
     principalAlias: { findFirst: vi.fn(async () => null) },
@@ -26,7 +27,10 @@ function database() {
       create: vi.fn(async () => ({})),
       update: vi.fn(async () => ({})),
     },
-    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { $transaction: _outer, ...transaction } = db;
+      return fn(transaction);
+    }),
   };
   return db;
 }

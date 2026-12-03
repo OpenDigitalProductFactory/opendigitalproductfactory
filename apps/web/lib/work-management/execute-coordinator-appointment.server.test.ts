@@ -3,15 +3,18 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   room: vi.fn(), principal: vi.fn(), participants: vi.fn(), participantUpdate: vi.fn(),
   activityCreate: vi.fn(), workItemFind: vi.fn(), workItemUpdate: vi.fn(), persist: vi.fn(), members: vi.fn(),
+  tx: vi.fn(), query: vi.fn(), sql: vi.fn(), receipt: vi.fn(), generation: vi.fn(),
 }));
 
-vi.mock("@dpf/db", () => ({ prisma: {
-  workroom: { findUnique: mocks.room },
+const fixtureDb = vi.hoisted(() => ({
+  workroom: { findUnique: mocks.room, updateMany: mocks.generation },
   principal: { findFirst: mocks.principal },
   workroomParticipant: { findMany: mocks.participants, update: mocks.participantUpdate },
-  workroomActivity: { create: mocks.activityCreate },
+  workroomActivity: { create: mocks.activityCreate, findFirst: mocks.receipt },
   workItem: { findUnique: mocks.workItemFind, update: mocks.workItemUpdate },
-} }));
+  $transaction: mocks.tx, $queryRaw: mocks.query, $executeRaw: mocks.sql,
+}));
+vi.mock("@dpf/db", () => ({ prisma: fixtureDb }));
 vi.mock("./room-participant-assignment.server", () => ({ persistWorkroomParticipantAssignment: mocks.persist }));
 vi.mock("./room-policy-members.server", () => ({ loadRoomMembersForWorkItem: mocks.members }));
 
@@ -19,7 +22,18 @@ import { executeCoordinatorAppointment } from "./execute-coordinator-appointment
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.room.mockResolvedValue({ id: "room-1", capsuleId: "WC-ONE", workItemId: "work-item-1" });
+  let tail: Promise<unknown> = Promise.resolve();
+  mocks.tx.mockImplementation((run: (tx: typeof fixtureDb) => Promise<unknown>) => {
+    const result = tail.then(() => run(fixtureDb));
+    tail = result.catch(() => {});
+    return result;
+  });
+  let generation = 0;
+  mocks.room.mockImplementation(async () => ({ id: "room-1", capsuleId: "WC-ONE", workItemId: "work-item-1", coordinatorDecisionGeneration: generation }));
+  mocks.query.mockResolvedValue([{ id: "room-1" }]);
+  mocks.sql.mockResolvedValue(1);
+  mocks.generation.mockImplementation(async ({ where }: { where: { coordinatorDecisionGeneration: number } }) =>
+    where.coordinatorDecisionGeneration === generation ? (generation++, { count: 1 }) : { count: 0 });
   mocks.principal.mockResolvedValue({ id: "human-new", displayName: "Alice" });
   mocks.participants.mockResolvedValue([{ id: "old", principalId: "human-old", roles: ["coordinator"] }]);
   mocks.persist.mockResolvedValue({ workroomId: "room-1", principalId: "human-new" });
@@ -63,4 +77,55 @@ it("does not invent a restrictive WorkItem policy where none existed", async () 
     capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
   })).ok).toBe(true);
   expect(mocks.workItemUpdate).not.toHaveBeenCalled();
+});
+
+it("AC-1: only one replacement from the same expected generation commits", async () => {
+  const appoint = (principalRef: string) => {
+    const command = { capsuleId: "WC-ONE", principalRef, replaceExisting: true, reason: null,
+      expectedGeneration: 0, commandId: principalRef };
+    return executeCoordinatorAppointment(command);
+  };
+  const results = await Promise.all([appoint("PRN-first"), appoint("PRN-second")]);
+  expect(results.map((result) => result.ok)).toEqual([true, false]);
+  expect(results[1]).toMatchObject({ ok: false, error: expect.stringContaining("stale_coordinator_generation") });
+  expect(mocks.generation).toHaveBeenCalledTimes(1);
+  expect(mocks.persist).toHaveBeenCalledTimes(1);
+});
+
+it("holds a same-person roll unless the target is the single current coordinator", async () => {
+  mocks.participants.mockResolvedValueOnce([{ id: "old", principalId: "human-old", roles: ["coordinator"] }])
+    .mockResolvedValueOnce([{ principal: { principalId: "PRN-old" } }]);
+  const result = await executeCoordinatorAppointment({
+    capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
+    expectedGeneration: 0, commandId: "roll-not-incumbent", kind: "session-roll",
+  });
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining("coordinator_role_changed") });
+  expect(mocks.generation).not.toHaveBeenCalled();
+  expect(mocks.persist).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["first", ["new", "old"]],
+  ["last", ["old", "new"]],
+] as const)("holds a session roll when the roller is listed %s among two current coordinators", async (_position, order) => {
+  mocks.participants.mockResolvedValueOnce(order.map((id) => ({
+    id, principalId: `human-${id}`, roles: ["coordinator"],
+  }))).mockResolvedValueOnce(order.map((id) => ({ principal: { principalId: `PRN-${id}` } })));
+  const result = await executeCoordinatorAppointment({
+    capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
+    expectedGeneration: 0, commandId: "roll-with-ambiguous-custody", kind: "session-roll",
+  });
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining("coordinator_role_changed") });
+  expect(mocks.generation).not.toHaveBeenCalled();
+  expect(mocks.persist).not.toHaveBeenCalled();
+});
+
+it("returns a typed refusal when a receipted command id is reused for a different appointment", async () => {
+  const input = { capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
+    expectedGeneration: 0, commandId: "appointment-reuse" };
+  expect(await executeCoordinatorAppointment(input)).toMatchObject({ ok: true });
+  mocks.receipt.mockResolvedValue(mocks.activityCreate.mock.calls.at(-1)?.[0].data);
+  await expect(executeCoordinatorAppointment({ ...input, principalRef: "PRN-other" }))
+    .resolves.toMatchObject({ ok: false, error: expect.stringMatching(/^command_id_conflict:/) });
+  expect(mocks.generation).toHaveBeenCalledTimes(1);
 });

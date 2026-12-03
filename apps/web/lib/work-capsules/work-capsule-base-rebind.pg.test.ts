@@ -43,7 +43,8 @@ describe.skipIf(!databaseUrl)("base rebind through the Prisma PostgreSQL transac
         ${columns("TEXT", "title objective status source executorKind executorRef backlogItemId epicId workItemId featureBuildId taskRunId gitPromotionCandidateId changePromotionId decisionScope portfolioRole servedPersona activityKind repositoryFullName baseBranch baseSha headBranch headSha worktreePath pullRequestUrl sandboxProviderId sandboxId contributionMode branchTaxonomy idempotencyKey leaseHolderPrincipalId createdByPrincipalId requestedByPrincipalId")},
         ${columns("JSONB", "outcomeAnchor servesPortfolioRoles dependsOnPortfolioRoles scopeClaims workspaceState verificationState providerRequirements promotionPolicy")},
         ${columns("TIMESTAMP(3)", "createdAt updatedAt lastSyncedAt leaseExpiresAt archivedAt")},
-        "pullRequestNumber" INTEGER, "activitySequence" INTEGER DEFAULT 0
+        "pullRequestNumber" INTEGER, "activitySequence" INTEGER DEFAULT 0,
+        "coordinatorDecisionGeneration" INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE ${activityTable} (
         id TEXT PRIMARY KEY, "workCapsuleId" TEXT NOT NULL REFERENCES ${roomTable}(id),

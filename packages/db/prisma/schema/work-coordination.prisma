@@ -437,6 +437,8 @@ model Workroom {
   /// BI-62514632: highest WorkroomActivity.sequence handed out for this room.
   /// Advanced only by the WorkCapsuleActivity insert trigger.
   activitySequence        Int                      @default(0)
+  /// BI-2894D193: current coordinator decision custody, advanced under the Workroom command lock.
+  coordinatorDecisionGeneration Int                @default(0)
   leaseHolderPrincipalId  String?
   leaseExpiresAt          DateTime?
   createdByPrincipalId    String?

@@ -52,6 +52,8 @@ export type HandoverItem = {
   toUserId: string;
   toPrincipalRef: string;
   source: WorkOwnerSource;
+  /** Bound into a room handover's approval digest. */
+  coordinatorGeneration?: number;
 };
 
 export type HandoverRefusal = { kind: HandoverKind; ref: string; reason: string };
@@ -97,7 +99,8 @@ function sortItems<T extends { kind: HandoverKind; ref: string }>(items: T[]): T
 
 /** A stable fingerprint of exactly what would move, so one approval binds one set. */
 export function handoverDigest(items: HandoverItem[], sourceUserId: string): string {
-  const lines = sortItems(items).map((i) => `${i.kind}|${i.id}|${sourceUserId}|${i.toUserId}`);
+  const lines = sortItems(items).map((i) => `${i.kind}|${i.id}|${sourceUserId}|${i.toUserId}`
+    + (i.kind === "room" ? `|${i.coordinatorGeneration ?? "missing"}` : ""));
   return createHash("sha256").update(lines.join("\n")).digest("hex");
 }
 
@@ -138,6 +141,7 @@ export async function planAccountHandover(
             id: true,
             capsuleId: true,
             portfolioRole: true,
+            coordinatorDecisionGeneration: true,
             participants: { where: { lifecycle: "active", roles: { has: "coordinator" } }, select: { principalId: true } },
           },
         })
@@ -157,16 +161,18 @@ export async function planAccountHandover(
   );
 
   // Only rooms the leaving account coordinates ALONE: anyone else's room stays theirs.
-  const ownRooms = (rooms as Array<{ id: string; capsuleId: string; portfolioRole: string | null; participants: Array<{ principalId: string }> }>)
+  const ownRooms = (rooms as Array<{ id: string; capsuleId: string; portfolioRole: string | null;
+    coordinatorDecisionGeneration: number; participants: Array<{ principalId: string }> }>)
     .filter((r) => r.participants.length > 0 && r.participants.every((p) => p.principalId === sourcePrincipal?.id));
 
-  const candidates: Array<{ kind: HandoverKind; id: string; ref: string; portfolioId: string | null }> = sortItems([
+  const candidates: Array<{ kind: HandoverKind; id: string; ref: string; portfolioId: string | null; coordinatorGeneration?: number }> = sortItems([
     ...builds.map((b) => ({ kind: "build" as const, id: b.id, ref: b.buildId, portfolioId: b.portfolioId ?? null })),
     ...ownRooms.map((r) => ({
       kind: "room" as const,
       id: r.id,
       ref: r.capsuleId,
       portfolioId: (r.portfolioRole && portfolioIdBySlug.get(SLUG_BY_ROLE[r.portfolioRole] ?? "")) || null,
+      coordinatorGeneration: r.coordinatorDecisionGeneration,
     })),
     ...(tasks as Array<{ id: string; taskId: string; agentId: string }>).map((t) => ({
       kind: "scheduled-task" as const, id: t.id, ref: t.taskId, portfolioId: agentPortfolio.get(t.agentId) ?? null,
@@ -190,7 +196,8 @@ export async function planAccountHandover(
       refused.push({ kind: c.kind, ref: c.ref, reason: "Its accountable person has no principal to appoint." });
       continue;
     }
-    items.push({ kind: c.kind, id: c.id, ref: c.ref, toUserId: owner.userId, toPrincipalRef: principal.principalId, source: owner.source });
+    items.push({ kind: c.kind, id: c.id, ref: c.ref, toUserId: owner.userId, toPrincipalRef: principal.principalId,
+      source: owner.source, ...(c.kind === "room" ? { coordinatorGeneration: c.coordinatorGeneration } : {}) });
   }
 
   const now = input.now ?? new Date();
@@ -241,8 +248,13 @@ export async function applyAccountHandover(
   for (const item of plan.data.items) {
     try {
       if (item.kind === "room") {
+        if (item.coordinatorGeneration === undefined) {
+          result.failed.push({ kind: item.kind, ref: item.ref, reason: "coordinator_generation_unavailable: Replan this room's handover." });
+          continue;
+        }
         const done = await executeCoordinatorAppointment({
           capsuleId: item.ref, principalRef: item.toPrincipalRef, replaceExisting: true, reason: note,
+          expectedGeneration: item.coordinatorGeneration,
         });
         if (!done.ok) {
           result.failed.push({ kind: item.kind, ref: item.ref, reason: done.error });
