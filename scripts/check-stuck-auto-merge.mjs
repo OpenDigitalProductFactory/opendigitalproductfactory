@@ -17,10 +17,13 @@
 //
 // Pure `findStuckPullRequests()` + `shouldComment()` (unit-tested in
 // check-stuck-auto-merge.test.mjs) and a thin gh CLI wrapper. Run on a schedule
-// by .github/workflows/stuck-auto-merge-alarm.yml. `--dry-run` prints the
+// by .github/workflows/stuck-auto-merge-alarm.yml, which also handles required
+// CI cancellations and runner loss as soon as GitHub reports completion. `--dry-run` prints the
 // analysis without commenting. `STUCK_PR_THRESHOLD_HOURS` overrides the 4h default.
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { findCancelledRequiredChecks } from "./stuck-auto-merge-cancellation.mjs";
 
 export const COMMENT_MARKER = "<!-- stuck-auto-merge-alarm";
 export const DEFAULT_THRESHOLD_HOURS = 4;
@@ -158,6 +161,61 @@ function gh(args) {
   return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 }
 
+export function runCancellationAlarm({ payload, repo, api, pages, readQueue, post, log = console.log, dryRun = false }) {
+  const skip = (number, runId, reason) => log(
+    `[stuck-auto-merge] PR ${number === null ? "unknown" : "#" + number} run ${runId}: skipped — ${reason}`,
+  );
+  const findings = findCancelledRequiredChecks({ payload, repo, api, pages, readQueue, skip });
+  for (const { number, headSha, queueSha, runId, evidence, isCurrent } of findings) {
+    const jobs = evidence.map(({ id, name, reason }) => {
+      const label = name.replace(/[\r\n`]/g, " ");
+      return `- \`${label}\` — ${reason}. [Job log](https://github.com/${repo}/actions/runs/${runId}/job/${id})`;
+    });
+    const summary = `PR #${number} at ${headSha}: ${evidence.length} interrupted required CI job(s)`;
+    if (dryRun) {
+      log(`[stuck-auto-merge] (dry-run) ${summary}\n${jobs.join("\n")}`);
+      continue;
+    }
+    const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`).flat();
+    if (!shouldComment(comments, headSha)) {
+      skip(number, runId, "this head already has an alarm comment");
+      continue;
+    }
+    if (!isCurrent()) continue;
+    post(number, [
+      markerFor(headSha),
+      `**Required CI was interrupted for PR #${number} at \`${headSha}\`.**`,
+      queueSha ? `The merge queue tested \`${queueSha}\`.` : "Auto-merge is armed but cannot proceed on this result.",
+      "",
+      ...jobs,
+      "",
+      `Check the current state with \`pnpm pr:health ${number}\` and see the [build-gate runbook](https://github.com/${repo}/blob/main/${RUNBOOK_PATH}).`,
+    ].join("\n"));
+    log(`[stuck-auto-merge] flagged ${summary}`);
+  }
+}
+
+function runFromEvent(dryRun) {
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo) throw new Error("GITHUB_REPOSITORY is required for event mode");
+  const [owner, name] = repo.split("/");
+  const payload = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  runCancellationAlarm({
+    payload, repo, dryRun,
+    api: (endpoint) => JSON.parse(gh(["api", endpoint])),
+    pages: (endpoint) => JSON.parse(gh(["api", "--paginate", "--slurp", endpoint])),
+    readQueue: (number) => JSON.parse(gh([
+      "api", "graphql", "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + number,
+      "-f", `query=query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) { headRefOid mergeQueueEntry { headCommit { oid } } }
+        }
+      }`,
+    ])).data.repository?.pullRequest,
+    post: (number, body) => gh(["pr", "comment", String(number), "--repo", repo, "--body", body]),
+  });
+}
+
 function resolveRepo() {
   if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
   try {
@@ -170,6 +228,7 @@ function resolveRepo() {
 
 function main() {
   const dryRun = process.argv.includes("--dry-run");
+  if (process.env.GITHUB_EVENT_NAME === "workflow_run") return runFromEvent(dryRun);
   const thresholdHours = Number(process.env.STUCK_PR_THRESHOLD_HOURS) || DEFAULT_THRESHOLD_HOURS;
   let prs;
   try {
