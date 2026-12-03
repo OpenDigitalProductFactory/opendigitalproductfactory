@@ -76,6 +76,8 @@ function memoryDb() {
     value && typeof value === "object" && !Array.isArray(value) && "in" in value ? (value.in as unknown[]).includes(row[key]) : row[key] === value);
   const db: any = {
     state,
+    $queryRaw: async (_query: TemplateStringsArray, roomId: string) =>
+      state.workrooms.filter((room) => room.id === roomId).map(({ id }) => ({ id })),
     workroom: {
       findUnique: async ({ where, select }: Row) => {
         const row = state.workrooms.find((candidate) => match(candidate, where));
@@ -95,7 +97,11 @@ function memoryDb() {
       update: async ({ where, data }: Row) => {
         const row = state.workrooms.find((candidate) => match(candidate, where));
         if (!row) throw new Error("not found");
-        Object.assign(row, data);
+        const { coordinatorDecisionGeneration, ...other } = data;
+        Object.assign(row, other);
+        if (coordinatorDecisionGeneration) {
+          row.coordinatorDecisionGeneration = (row.coordinatorDecisionGeneration ?? 0) + coordinatorDecisionGeneration.increment;
+        }
         return { ...row };
       },
     },
@@ -127,7 +133,8 @@ function memoryDb() {
     async $transaction(fn: (tx: unknown) => Promise<unknown>) {
       const saved = JSON.parse(JSON.stringify(state));
       try {
-        return await fn(db);
+        const { $transaction: _outer, ...transaction } = db;
+        return await fn(transaction);
       } catch (error) {
         Object.assign(state, saved);
         throw error;
@@ -356,6 +363,7 @@ describe("BI-086DC167: a graph instance in flight at a cycle boundary is not dis
       expect(await tick(h, at(0))).toMatchObject({ action: "attention", reason: "awaiting_sub_shape" });
       expect(children()).toHaveLength(1);
       const [child] = children();
+      expect(child).toMatchObject({ coordinatorDecisionGeneration: 1 });
       const before = instance(h);
       const hold = { holdKind: "source", resolverRef: child!.capsuleId, wakeCondition: "child-completion" };
       const contribution = { fromWorkroomId: child!.id, toWorkroomId: "row-x", relation: "contributes_to" };
