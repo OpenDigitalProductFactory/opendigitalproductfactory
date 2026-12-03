@@ -10,10 +10,10 @@
 
 | Disposition | Packages |
 | --- | ---: |
-| Keep | 99 |
+| Keep | 100 |
 | Reduce | 0 |
 | Absorb | 1 |
-| **Total** | **100** |
+| **Total** | **101** |
 
 ## Package decisions
 
@@ -51,6 +51,7 @@
 | `@vitejs/plugin-react` | apps/web | dev | 6.3.0 | **keep** | Keep upstream: this development, test, or build tool is not an owned product capability; upstream maintenance and security response outweigh vendoring, and no approved removal route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
 | `@vitest/coverage-v8` | apps/web, packages/db | dev | 5.1.1 | **keep** | Keep upstream: this development, test, or build tool is not an owned product capability; upstream maintenance and security response outweigh vendoring, and no approved removal route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
 | `@xyflow/react` | apps/web | prod | 12.12.1 | **keep** | Keep upstream: the Tier 0 rent posture and existing supply-chain gates carry less lifecycle risk than owning this maintained runtime dependency, and no approved reduction route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
+| `ajv` | packages/validators | dev | 8.20.0 | **keep** | Use Ajv's independent Draft 2020-12 implementation to test the published JSON Schema against the same fixtures as Zod. This is test-only conformance, with no new transitive package or runtime dependency. | packages/validators/src/workroom/s6-protected-authority-read.v1.test.ts; pnpm-lock.yaml |
 | `autoprefixer` | apps/web | dev | 10.7.0 | **keep** | Keep upstream: this development, test, or build tool is not an owned product capability; upstream maintenance and security response outweigh vendoring, and no approved removal route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
 | `axe-core` | apps/web | prod | 4.14.1 | **keep** | Keep upstream: the Tier 0 rent posture and existing supply-chain gates carry less lifecycle risk than owning this maintained runtime dependency, and no approved reduction route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
 | `bcryptjs` | apps/web, packages/db | prod | 3.0.3 | **keep** | Keep upstream: the Tier 0 rent posture and existing supply-chain gates carry less lifecycle risk than owning this maintained runtime dependency, and no approved reduction route exists. | docs/superpowers/specs/2026-07-21-dependency-sovereignty-and-supply-chain-intake-hardening-design.md#tier-0--stay-on-upstream-harden-the-intake-the-99; docs/superpowers/plans/2026-09-08-dependency-diet-and-vertical-integration-plan.md#M12 |
