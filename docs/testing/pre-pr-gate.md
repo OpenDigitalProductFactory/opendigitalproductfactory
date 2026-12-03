@@ -890,6 +890,14 @@ its separate quiescence fence. A release or expiry preserves the queue without
 blind promotion; the FIFO head is admitted only after its next poll supplies
 fresh safe host evidence.
 
+A `local-integration-ci` submission without a fresh, measurable physical-host
+sample returns `local_ci_host_sample_required` before it creates or changes a
+lease. Use `pnpm run pregate` for code gates or the governed lease wrapper for
+the workflow, which uses `sampleLocalCiHostPressure` to measure the requesting
+host and sends `hostPressure`. Do not resubmit unchanged arguments or treat the portal's Docker VM sample as a
+substitute. A complete sample that reports unsafe pressure still goes through
+the existing admission policy.
+
 A live queued `local-integration-ci` claim also reserves the next safe host
 window against **new** local-provider dispatch. Active local inference is never
 terminated: it finishes normally, while completions, embeddings, semantic

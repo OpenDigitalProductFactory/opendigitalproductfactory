@@ -8,9 +8,28 @@ import { availableMemoryBytes as readAvailableMemoryBytes } from "./host-availab
 import { reconcileDeadLocalSandboxFence } from "./local-sandbox-fence.mjs";
 import {
   dpf2ReservationBlocks,
+  dpf2ReservationPath,
   inspectDpf2CiReservation,
   reconcileStaleLocalConvergenceLock,
 } from "./local-convergence-lock.mjs";
+
+import { createLocalCiSlotManifest, LOCAL_CI_SLOT_KEYS } from "./local-ci-slot-manifest.mjs";
+
+/** Sample the real requesting host with the gate's exact slot fence and evidence context. */
+export function sampleLocalCiWorktreeHostPressure({
+  rootClone, gitCommonDir, candidateGitDir, env = process.env,
+}, sample = sampleLocalCiHostPressure) {
+  const manifests = LOCAL_CI_SLOT_KEYS.map((slotKey) =>
+    createLocalCiSlotManifest({ rootClone, gitCommonDir, candidateGitDir, slotKey }));
+  return sample({
+    rootPath: rootClone,
+    dpf2LockPath: dpf2ReservationPath(env),
+    convergenceLockPaths: manifests.map((manifest) => manifest.dependencies.convergenceLock),
+    fencePaths: manifests.map((manifest) => manifest.fence.path),
+    // A new schema version must earn this assurance again.
+    evidenceIsolationHealthy: manifests.every((manifest) => manifest.schemaVersion === 1),
+  });
+}
 
 function finiteValues(values) {
   return values.filter((value) => typeof value === "number" && Number.isFinite(value));
