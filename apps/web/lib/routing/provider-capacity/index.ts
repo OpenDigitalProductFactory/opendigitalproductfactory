@@ -7,6 +7,13 @@ import type {
 } from "./types";
 
 export { parseRetryAfterSeconds } from "./headers";
+export { PROVIDER_QUOTA_READ_VERSION, readProviderQuota } from "./quota-read";
+export type {
+  ProviderQuotaObservation,
+  ProviderQuotaRead,
+  ProviderQuotaState,
+  ProviderQuotaTarget,
+} from "./quota-read";
 export type {
   ProviderCapacityAction,
   ProviderCapacityClassification,
