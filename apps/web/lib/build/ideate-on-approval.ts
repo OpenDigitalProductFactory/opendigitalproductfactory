@@ -197,7 +197,10 @@ async function dispatchIdeateForApprovedBuildInner(params: {
     // that PR #1030 fixed in this same file.
     const bi = await prisma.backlogItem.findUnique({
       where: { id: build.originatingBacklogItemId },
-      select: { title: true, body: true, effortSize: true, workType: true },
+      select: {
+        title: true, body: true, effortSize: true, workType: true, source: true,
+        triageOutcome: true, sensitivity: true, scopeKind: true, organizationId: true,
+      },
     });
 
     if (!bi) {
@@ -265,6 +268,10 @@ async function dispatchIdeateForApprovedBuildInner(params: {
         const { evaluateBuildStudioIdeateStartGate } = await import(
           "@/lib/decision-perspective/build-studio-ship-gate"
         );
+        const { resolveIdeateIntakeRisk } = await import("./ideate-intake-risk");
+        const transitionSensitivity = skipIdempotent && !allowPlanPhaseDesignRevision && !requestedReusabilityScope
+          ? await resolveIdeateIntakeRisk(build.originatingBacklogItemId, bi, deliverableSensitivity)
+          : deliverableSensitivity;
         const gate = await evaluateBuildStudioIdeateStartGate({
           db: prisma,
           build: {
@@ -276,7 +283,7 @@ async function dispatchIdeateForApprovedBuildInner(params: {
               typeof evaluateBuildStudioIdeateStartGate
             >[0]["build"]["deliberationSummary"],
           },
-          sensitivity: deliverableSensitivity,
+          sensitivity: transitionSensitivity,
           triggeredByUserId: userId,
         });
         if (!gate.allowed && autonomousMode === "enforce") {
@@ -298,6 +305,7 @@ async function dispatchIdeateForApprovedBuildInner(params: {
           checkpoint: "ideate",
           gateOutcome: gate.evaluation.outcomeType,
           sensitivityOverride: deliverableSensitivity,
+          ideateTransitionSensitivity: transitionSensitivity,
         });
         executionProfileRef = autonomy.executionProfileRef;
         if (autonomousMode === "enforce" && !autonomy.mayAct) {

@@ -199,6 +199,14 @@ prefix through the repository provider, using `work-capsules/source-commit-resol
 They refuse an ambiguous or unknown prefix, name the recorded candidates, and return the
 caller's own call corrected. Both tool descriptions carry one complete worked call.
 
+After a stacked parent lands, the current executor holding the Workroom lease can
+call `adopt_worktree` with the new `baseBranch` and `baseSha` together (BI-BC3CB9E7).
+The server verifies that the recorded head contains the new base commit. If supplied,
+`headSha` must match the recorded head. Only the base and its sync timestamp change.
+An existing PR, unverified ancestry or a concurrent change refuses the rebind. The
+Workroom keeps its identity, scope and head, so an exact-head PR to the new base can
+bind to it. This does not retarget an existing PR.
+
 `queue_workroom_pull_request` (BI-53BED66C) queues a room's own PR into the merge
 queue from the server, for clients that may not run `gh pr merge` unattended. It
 declares `irreversible`. Its refiner narrows the call to ordinary only for the room's
@@ -277,6 +285,53 @@ the existing carrier has no repository snapshot. It remains room-scoped and
 unbound to any graph stage. Scheduled-task reads exclude it, and stale manual
 notes require reconciliation. See
 [bounded assignment and continuation briefs](workroom-cycle-continuity.md#bounded-assignment-and-continuation-briefs).
+
+The same read returns `outcomeBinding` for a client thread bound to the room
+(BI-650E3B9A): the bound item's organization, the room's current occurrence
+(room, run and cycle) and the room's outcome (the bound backlog item and a
+`contentDigest` of its outcome text and source), with an `outcomeBindingVersion`
+digest. The read takes the drive keys and the bound item's tuple from one SQL
+statement, so they come from one moment even under READ COMMITTED. If that
+moment differs from what the read's earlier statements saw, it returns
+`continuation_stale` rather than a mixed tuple. The final content admission
+still runs last and fresh, so a revocation committed mid-read is seen.
+
+A thread stores the tuple and the digest at bind time and later presents only
+`outcomeBindingVersion`. A changed organization, room, run, cycle, bound item,
+outcome text or outcome source returns `outcome_binding_mismatch`. The thread
+then compares a fresh read with its stored tuple instead of re-attributing. A
+request that names `organizationId`, `outcomeId`, `outcomeRevision`,
+`occurrenceId`, `cycleKey`, `runKey` or `outcomeBinding` is refused with
+`outcome_binding_not_assertable` before anything is read.
+
+What the binding does not promise:
+
+- `contentDigest` is content equivalence. Equal means the current outcome
+  definition is equal; stating outcome A, then B, then A again restores the
+  same digest. It is not a generation and must not be used to clear managed
+  settlement or replay.
+- `runKey` and `cycleKey` are the Workroom drive's own keys at their existing
+  granularity (daily on delivery shapes), not unique attempt identifiers.
+- `organizationId` is the bound item's classification. Null means unclassified,
+  never company authority. The binding is attribution, not a tenant boundary:
+  room content admission stays the only read check, and a receiving client
+  checks its own expected company and exact tuple.
+
+Refusals come in this order, and only `outcome_binding_mismatch` is a statement
+about the binding:
+
+1. `outcome_binding_not_assertable` and `invalid_continuation_read` (request shape).
+2. `workroom_content_access_required` (first admission).
+3. `continuation_stage_required`, `continuation_stage_unavailable` and
+   `continuation_binding_stale` (stage and task binding).
+4. `continuation_stale` (snapshot skew), then `workroom_content_access_required`
+   (fresh final admission), then `continuation_stale` (authority changed while
+   reading).
+5. `outcome_binding_mismatch` (presented `outcomeBindingVersion`).
+6. `continuation_stale` (presented `continuationVersion`).
+
+After any refusal, a bound thread reads again without either version and
+compares the result with its stored tuple.
 
 `list_workrooms` accepts `headBranch` and `pullRequestNumber` so an assistant
 asked to take over a PR can find its room (BI-679D2BF6). For an OAuth

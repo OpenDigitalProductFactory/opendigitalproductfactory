@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { mcpCall } from "./mcp-client.mjs";
-import { readGitDiffDigest } from "./semantic-review-gate.mjs";
+import { readFailureEvidenceBinding } from "./semantic-review-gate.mjs";
 import { classifyDocsOnlyDiff } from "./ci-evidence-plan.mjs";
 import { missingGitObjectIds } from "./sandbox-freshness.mjs";
 import {
@@ -30,6 +30,7 @@ export function createPreAdmissionGateIdentity({
   repository,
   plan,
   toolchainFingerprint,
+  reviewDiffDigest,
 }) {
   return {
     repository,
@@ -37,6 +38,7 @@ export function createPreAdmissionGateIdentity({
     evidencePlanDigest: plan.digest,
     toolchainFingerprint,
     gateKind: "local-integration-ci",
+    ...(reviewDiffDigest === undefined ? {} : { reviewDiffDigest }),
   };
 }
 
@@ -237,21 +239,24 @@ export async function runPreAdmissionDocumentationLane({
     cwd: worktreePath,
     env,
   });
-  const gateIdentity = repository
+  const reviewBinding = readFailureEvidenceBinding(sha, worktreePath);
+  // Without a readable candidate diff, no canonical cache key can vouch for it.
+  const gateIdentity = repository && reviewBinding.diffDigest
     ? createPreAdmissionGateIdentity({
       repository,
       plan,
       toolchainFingerprint: toolchain.toolchainFingerprint,
+      reviewDiffDigest: reviewBinding.diffDigest,
     })
     : null;
   if (!couldBeDocumentationFiles(changedFiles)) {
-    return { handled: false, plan, gateIdentity };
+    return { handled: false, plan, gateIdentity, reviewBinding };
   }
   if (plan.executionLane !== "documentation" || plan.fullSuite !== false) {
-    return { handled: false, plan, gateIdentity };
+    return { handled: false, plan, gateIdentity, reviewBinding };
   }
   if (gitOutput(gitBin, ["rev-parse", `${integrationRef}^{tree}`], worktreePath) !== plan.headTreeSha) {
-    return { handled: false, plan, gateIdentity };
+    return { handled: false, plan, gateIdentity, reviewBinding };
   }
 
   const producerEvidence = {
@@ -307,8 +312,7 @@ export async function runPreAdmissionDocumentationLane({
       branch,
       sha,
       integrationTreeSha: plan.headTreeSha,
-      headTreeHash: gitOutput(gitBin, ["rev-parse", `${sha}^{tree}`], worktreePath),
-      diffDigest: readGitDiffDigest(gitOutput(gitBin, ["merge-base", sha, "origin/main"], worktreePath), spawnSync, worktreePath),
+      ...reviewBinding,
       completedAt: issuedAt,
       gatePassed: passed,
       evidenceValidity,
@@ -338,6 +342,7 @@ export async function runPreAdmissionDocumentationLane({
     status: sourceUnchanged ? (passed ? "passed" : "failed") : "blocked_source_changed",
     expiresAt: evidenceValidity?.expiresAt || issuedAt,
     evidenceValidity,
+    diffDigest: reviewBinding.diffDigest,
     evidencePending: false,
     failureSummary,
     failureReason: sourceUnchanged ? execution.failedCommand || "" : "Documentation source changed during evidence publication.",

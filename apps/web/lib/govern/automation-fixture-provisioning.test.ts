@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ db: {} as Record<string, any>, environment: vi.fn(), access: vi.fn(), grants: vi.fn(), authority: vi.fn(), sync: vi.fn() }));
+const mocks = vi.hoisted(() => ({ db: {} as Record<string, any>, environment: vi.fn(), access: vi.fn(), grants: vi.fn(), authority: vi.fn(), sync: vi.fn(), eligible: vi.fn() }));
 vi.mock("@dpf/db", () => ({ prisma: mocks.db }));
 vi.mock("@/lib/install/environment-class", () => ({ loadEnvironmentClassResolution: mocks.environment }));
 vi.mock("@/lib/work-management/workroom-agent-access.server", () => ({ resolveAgentWorkroomAccess: mocks.access }));
@@ -7,7 +7,8 @@ vi.mock("@/lib/agent-grants", () => ({ getAgentToolGrantsAsync: mocks.grants, gr
 vi.mock("@/lib/auth/oauth-tokens", () => ({ OAUTH_EXECUTION_AUTHORITY_SELECT: {}, isCurrentOAuthExecutionAuthority: mocks.authority }));
 vi.mock("@/lib/identity/principal-linking", () => ({ syncUserPrincipal: mocks.sync }));
 vi.mock("./password", () => ({ hashPassword: async () => "unit-hash" }));
-import { prepareFixture, retireExpiredFixtures, retireFixtureRun, validateFixtureExchange } from "./automation-fixture";
+vi.mock("@/lib/auth/oauth-identity-binding", () => ({ eligibleOAuthCoworkers: mocks.eligible }));
+import { readIsolatedPreviewFixture, prepareFixture, retireExpiredFixtures, retireFixtureRun, validateFixtureExchange } from "./automation-fixture";
 
 const actor = { userId: "owner", agentId: "agent", authSource: "oauth", apiTokenId: "token" };
 const request = { capsuleId: "room", leaseId: "lease", profile: "developer" as const, slot: 0 };
@@ -230,5 +231,57 @@ describe("isolated verification provisioning", () => {
     mocks.db.platformConfig.findUnique.mockResolvedValue({ value: { id: "prior", expiry: new Date().toISOString() } });
     expect(await retireExpiredFixtures()).toEqual({ scanned: 0, outcomes: [] });
     expect(mocks.db.platformConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: {} } }));
+  });
+});
+
+describe("disposable preview persisted fixture readback", () => {
+  const now = new Date("2026-12-02T21:00:00Z");
+  const resourceRef = "http://localhost:3001/api/mcp/v1";
+  const input = { now, leaseId: "NPEL-1", sourceSha: "a".repeat(40), baseUrl: "http://localhost:3001",
+    nextPath: "/api/oauth/authorize?client_id=dpfoc_fixture&code_challenge=challenge",
+    env: { DPF_PREVIEW_ISOLATED_FIXTURE: "1", DPF_PREVIEW_LEASE_ID: "NPEL-1", DPF_PREVIEW_SOURCE_SHA: "a".repeat(40),
+      DPF_PREVIEW_FIXTURE_ASSISTANT: "approved", DPF_PREVIEW_FIXTURE_CLIENT: "dpfoc_fixture" } };
+  const persona = { id: "fixture", email: "fixture@dpf.test", isSuperuser: false, isActive: true,
+    automationProfile: "employee", automationExpiresAt: new Date(now.getTime() + 60_000),
+    groups: [{ platformRole: { roleId: "HR-600" } }] };
+  const proof = { isolated: true, disposable: true, leaseId: input.leaseId, sourceSha: input.sourceSha, resourceRef,
+    userId: persona.id, email: persona.email, clientId: "dpfoc_fixture", clientRowId: "client-row",
+    assistantId: "approved", roleIds: ["HR-600"] };
+  const binding = { oauthClientId: "client-row", resourceRef, appliedAgent: { agentId: "approved" } };
+  const read = () => readIsolatedPreviewFixture(mocks.db as never, input);
+
+  beforeEach(() => {
+    mocks.db.runtimeVerification.findMany = vi.fn().mockResolvedValue([{ result: proof, automationUsers: [persona] }]);
+    mocks.db.authorityBinding.findMany = vi.fn().mockResolvedValue([binding]);
+    mocks.db.oAuthClient = { findUnique: vi.fn().mockResolvedValue({ oAuthClientId: "dpfoc_fixture", revokedAt: null, registrationKind: "preregistered", ownerUserId: null, agentId: null, allowedScopes: ["dpf.read"], redirectUris: ["http://localhost:4321/callback"] }) };
+    mocks.eligible.mockResolvedValue([{ agentId: "approved" }]);
+  });
+  it("accepts only the exact verified disposable readback", async () => {
+    await expect(read()).resolves.toMatchObject({ userId: "fixture", assistantId: "approved" });
+    expect(mocks.eligible).toHaveBeenCalledWith("fixture", "client-row", resourceRef, mocks.db);
+  });
+  it.each(["production", "unknown", "undeclared"])("does not read provisioning in class %s", async environmentClass => {
+    mocks.environment.mockResolvedValue({ environmentClass });
+    await expect(read()).resolves.toBeNull();
+    expect(mocks.db.runtimeVerification.findMany).not.toHaveBeenCalled();
+  });
+  it.each([0, 2])("refuses %s personas", async count => {
+    const users = Array.from({ length: count }, () => persona);
+    mocks.db.runtimeVerification.findMany.mockResolvedValue([{ result: proof, automationUsers: users }]);
+    await expect(read()).resolves.toBeNull();
+  });
+  it.each([0, 2])("refuses %s active bindings", async count => {
+    mocks.db.authorityBinding.findMany.mockResolvedValue(Array.from({ length: count }, () => binding));
+    await expect(read()).resolves.toBeNull();
+  });
+  it.each([{ isActive: false }, { isSuperuser: true }, { automationExpiresAt: now },
+    { groups: [{ platformRole: { roleId: "HR-000" } }] }])("refuses unsafe persona shape %j", async change => {
+    mocks.db.runtimeVerification.findMany.mockResolvedValue([{ result: proof, automationUsers: [{ ...persona, ...change }] }]);
+    await expect(read()).resolves.toBeNull();
+  });
+  it.each([{ resourceRef: "wrong" }, { oauthClientId: "wrong" },
+    { appliedAgent: { agentId: "wrong" } }])("refuses a mismatched delegation %j", async change => {
+    mocks.db.authorityBinding.findMany.mockResolvedValue([{ ...binding, ...change }]);
+    await expect(read()).resolves.toBeNull();
   });
 });

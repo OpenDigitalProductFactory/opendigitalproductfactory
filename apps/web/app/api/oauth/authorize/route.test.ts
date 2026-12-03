@@ -273,3 +273,34 @@ describe("consent under the platform automation sign-in", () => {
     expect(res.headers.get("location")).toContain("code=dpfoac_code");
   });
 });
+
+describe("consent under an isolated automation session", () => {
+  const fixture = { id: "preview-fixture", email: "preview-fixture@dpf.test", isolatedAutomationSession: true };
+  const authorize = "http://127.0.0.1:3000/api/oauth/authorize?client_id=dpfoc_x&code_challenge=c";
+  const fixtureForm = { ...baseForm, confirm_account: fixture.id };
+  it.each([undefined, { clientId: "dpfoc_x", codeChallenge: "other" }, { clientId: "other", codeChallenge: "c" }])(
+    "refuses GET and POST without an exact minted request (%j)", async automationOAuthConsent => {
+      mock.auth.mockResolvedValue({ user: { ...fixture, automationOAuthConsent } });
+      const get = await GET(new Request(authorize + "&isolatedAutomationSession=false", {
+        headers: { "x-isolated-automation-session": "false" },
+      }));
+      expect(get.status).toBe(403);
+      expect((await POST(form({ ...fixtureForm, isolatedAutomationSession: "false" }))).status).toBe(403);
+      expect(mock.binding).not.toHaveBeenCalled();
+      expect(mock.code).not.toHaveBeenCalled();
+    },
+  );
+  it("allows only the exact signed consent request", async () => {
+    mock.auth.mockResolvedValue({ user: { ...fixture, automationOAuthConsent: { clientId: "dpfoc_x", codeChallenge: "c" } } });
+    expect((await GET(new Request(authorize))).status).toBe(200);
+    expect((await POST(form(fixtureForm))).headers.get("location")).toContain("code=dpfoac_code");
+  });
+  it("ignores a marker supplied by an ordinary user in query, headers or form", async () => {
+    mock.auth.mockResolvedValue({ user: { id: fixture.id, email: fixture.email } });
+    const get = await GET(new Request(authorize + "&isolatedAutomationSession=true", {
+      headers: { "x-isolated-automation-session": "true" },
+    }));
+    expect(get.status).toBe(200);
+    expect((await POST(form({ ...fixtureForm, isolatedAutomationSession: "true" }))).headers.get("location")).toContain("code=dpfoac_code");
+  });
+});

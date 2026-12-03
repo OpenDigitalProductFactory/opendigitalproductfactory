@@ -177,6 +177,7 @@ export async function claimNonprodEnvironmentLease(input: {
   ownerProvider: NonprodOwnerProvider;
   ownerSessionId: string;
   claimKey?: string;
+  reviewDiffDigest?: string;
   /** The lease a resumed gate is waiting on; see environment-lease-resume.ts. */
   resumeLeaseId?: string;
   purpose: string;
@@ -299,6 +300,7 @@ export async function claimNonprodEnvironmentLease(input: {
         tx,
         lease,
         claimKey: input.claimKey!,
+        reviewDiffDigest: input.reviewDiffDigest,
         now,
         ttlMs,
       });

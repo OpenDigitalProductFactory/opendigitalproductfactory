@@ -5,8 +5,19 @@ export const LOCAL_SEMANTIC_REVIEW_GATE_SCHEMA_VERSION = "semantic-change-review
 export const ROLE_BOUND_LOCAL_SEMANTIC_REVIEW_GATE_SCHEMA_VERSION = "semantic-change-review-local-gate.v2";
 export const SEMANTIC_DIFF_MAX_BUFFER = 256 * 1024 * 1024;
 
-export function readGitDiffDigest(mergeBase, spawn = spawnSync, cwd) {
-  const diff = spawn("git", ["diff", "--binary", mergeBase, "HEAD"], {
+// The gate and portal hash these same raw patch bytes (BI-228253DB).
+export const REVIEW_DIFF_FLAGS = Object.freeze(["--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv"]);
+
+export function reviewDiffArgs(base, head) {
+  return ["diff", ...REVIEW_DIFF_FLAGS, base, head];
+}
+
+export function hashReviewDiff(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function readGitDiffDigest(mergeBase, spawn = spawnSync, cwd, head = "HEAD") {
+  const diff = spawn("git", reviewDiffArgs(mergeBase, head), {
     encoding: null,
     ...(cwd ? { cwd } : {}),
     maxBuffer: SEMANTIC_DIFF_MAX_BUFFER,
@@ -16,7 +27,7 @@ export function readGitDiffDigest(mergeBase, spawn = spawnSync, cwd) {
   }
   if (diff.error) throw new Error(`git diff could not start: ${diff.error.message ?? String(diff.error)}`);
   if (diff.status !== 0) throw new Error(diff.stderr?.toString().trim() || `git diff exited ${diff.status}`);
-  return createHash("sha256").update(diff.stdout).digest("hex");
+  return hashReviewDiff(diff.stdout);
 }
 
 // Preserve failed-run diagnostics even when source identity cannot be resolved.
@@ -32,7 +43,7 @@ export function readFailureEvidenceBinding(sha, cwd, spawn = spawnSync) {
     if (resolve(["rev-parse", "HEAD"]) !== sha) throw new Error("Candidate checkout changed before evidence binding.");
     const headTreeHash = resolve(["rev-parse", `${sha}^{tree}`]);
     const base = resolve(["merge-base", sha, "origin/main"]);
-    return { headTreeHash, diffDigest: readGitDiffDigest(base, spawn, cwd) };
+    return { headTreeHash, diffDigest: readGitDiffDigest(base, spawn, cwd, sha) };
   } catch (error) {
     return { headTreeHash: null, diffDigest: null, failureAnalysisBindingError: error.message };
   }

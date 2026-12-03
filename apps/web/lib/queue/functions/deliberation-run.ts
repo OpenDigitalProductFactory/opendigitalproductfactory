@@ -217,7 +217,7 @@ export async function runDeliberation(input: RunDeliberationInput): Promise<void
 
       if (!decision.selectedEndpoint) {
         await prisma.taskNode.update({
-          where: { id: branch.id },
+          where: { id: branch.id, deliberationRunId: run.id },
           data: {
             status: "failed",
             completedAt: new Date(),
@@ -280,7 +280,7 @@ export async function runDeliberation(input: RunDeliberationInput): Promise<void
       budgetHalted = typeof run.budgetUsd === "number" && run.budgetUsd > 0 && branchBudgetUsed >= run.budgetUsd;
       if (called.truncated || !called.content.trim()) {
         await prisma.taskNode.update({
-          where: { id: branch.id },
+          where: { id: branch.id, deliberationRunId: run.id },
           data: { status: "failed", completedAt: new Date(),
             routeDecision: JSON.parse(JSON.stringify(decision)),
             outputSnapshot: { error: "incomplete-answer", truncated: called.truncated ?? false,
@@ -298,7 +298,7 @@ export async function runDeliberation(input: RunDeliberationInput): Promise<void
       const position = parseBranchPosition(called.content);
 
       await prisma.taskNode.update({
-        where: { id: branch.id },
+        where: { id: branch.id, deliberationRunId: run.id },
         data: {
           status: "completed",
           completedAt: new Date(),

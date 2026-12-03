@@ -3,7 +3,7 @@ import {
   type PrincipalSensitivity,
 } from "@dpf/db/principal-sensitivity";
 
-import type { DpfSession } from "@/lib/govern/auth";
+import type { DpfSession } from "@/lib/govern/auth-session-types";
 
 export const AUTH_POPULATIONS = [
   "workforce",

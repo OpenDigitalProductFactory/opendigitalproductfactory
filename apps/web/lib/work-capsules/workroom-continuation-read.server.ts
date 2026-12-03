@@ -20,6 +20,9 @@ const refused = (error: string, message: string): ToolResult => ({ success: fals
 const denied = () => refused("workroom_content_access_required", "Current authenticated Workroom content admission is required.");
 const staleBinding = () => refused("continuation_binding_stale", "The exact task no longer matches the current room, branch, source or lease. Reconcile its recorded effect before continuing; no replay is authorized.");
 const staleVersion = () => refused("continuation_stale", "Continuation facts or authority changed. Read again without continuationVersion and revalidate before any effect.");
+// BI-650E3B9A: a bound thread compares a server-minted digest; it never asserts the tuple.
+const bindingMismatch = () => refused("outcome_binding_mismatch", "The room's organization, occurrence or outcome content differs from the presented binding. Do not re-attribute: read again without outcomeBindingVersion and compare the tuple you stored at bind time.");
+const assertedTupleFields = ["organizationId", "outcomeId", "outcomeRevision", "occurrenceId", "cycleKey", "runKey", "outcomeBinding"];
 const budgetRefusal = () => refused("continuation_budget_exceeded", "Required continuation facts exceed the response budget. No partial assignment or execution permission is returned.");
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const toolSet = (tools: readonly string[]) => JSON.stringify([...new Set(tools)].sort());
@@ -29,6 +32,45 @@ const incompatibleFields = ["activityMode", "activityId", "activityField", "payl
 const roomSelect = { id: true, capsuleId: true, objective: true, status: true, backlogItemId: true,
   repositoryFullName: true, headSha: true, leaseHolderPrincipalId: true, leaseExpiresAt: true,
   scopeClaims: true, workspaceState: true } as const;
+
+/** The stored facts a binding is derived from, as one moment of the room and its bound item. */
+export type OutcomeBindingFacts = { capsuleId: string; drive: unknown; itemId: string | null;
+  organizationId: string | null; outcome: string | null; outcomeSource: string | null };
+
+/**
+ * BI-650E3B9A: what a client thread bound to this room is attached to.
+ * organizationId is the bound item's classification; null is unclassified, never company
+ * authority. This is attribution, not a tenant boundary: room content admission stays the
+ * only read check. contentDigest is content equivalence: equal means the current outcome
+ * definition is equal; stated A -> B -> A restores it, so it is not a generation and must
+ * not clear managed settlement or replay (generation: BI-960BD96F). runKey and cycleKey
+ * are the drive's own keys at their existing granularity, not unique attempt identifiers.
+ */
+export function outcomeBindingOf(facts: OutcomeBindingFacts) {
+  const drive = isRecord(facts.drive) ? facts.drive : null;
+  const itemId = facts.itemId ?? null;
+  return { organizationId: itemId ? facts.organizationId ?? null : null,
+    occurrence: { workroomId: facts.capsuleId, runKey: driveRunKeyOf(drive),
+      cycleKey: typeof drive?.lastCycleKey === "string" ? drive.lastCycleKey : null },
+    outcome: itemId ? { itemId, contentDigest: digest({ itemId,
+      outcome: facts.outcome ?? null, outcomeSource: facts.outcomeSource ?? null }) } : null };
+}
+
+/**
+ * One statement, so one snapshot even under READ COMMITTED: the room's drive keys and its
+ * bound item's outcome tuple come from the same moment. The read compares this with its
+ * earlier statements and refuses a mixed result. Null when the room is gone or ambiguous.
+ */
+export async function readOutcomeBindingSnapshot(tx: { $queryRaw: typeof prisma.$queryRaw }, roomId: string) {
+  const rows = await tx.$queryRaw<OutcomeBindingFacts[]>`
+    SELECT w."capsuleId" AS "capsuleId", w."workspaceState"->'workroomDrive' AS "drive",
+      b."itemId" AS "itemId", b."organizationId" AS "organizationId",
+      b."outcome" AS "outcome", b."outcomeSource" AS "outcomeSource"
+    FROM "WorkCapsule" w
+    LEFT JOIN "BacklogItem" b ON b."id" = w."backlogItemId" OR b."itemId" = w."backlogItemId"
+    WHERE w."id" = ${roomId}`;
+  return Array.isArray(rows) && rows.length === 1 ? rows[0]! : null;
+}
 
 /** Read an existing executor note, without making it a task or graph-branch receipt. */
 function manualCheckpoint(room: { capsuleId: string; workspaceState: unknown;
@@ -57,10 +99,15 @@ function manualCheckpoint(room: { capsuleId: string; workspaceState: unknown;
 export async function readWorkroomContinuation(
   params: Record<string, unknown>, userId?: string, context?: ToolExecutionContext,
 ): Promise<ToolResult> {
+  if (assertedTupleFields.some(key => params[key] !== undefined)) {
+    return refused("outcome_binding_not_assertable", "Organization, occurrence and outcome identity are read from the Workroom owner, never supplied by the request. Present only outcomeBindingVersion from an earlier read.");
+  }
   if (params.continuationMode !== "bounded" || incompatibleFields.some(key => params[key] !== undefined)
     || (params.continuationTaskId !== undefined && params.continuationStageKey !== undefined)
     || selectorFields.some(key => params[key] !== undefined && (typeof params[key] !== "string" || !params[key].trim() || params[key].length > 512))
-    || (params.continuationVersion !== undefined && !/^[a-f0-9]{64}$/.test(params.continuationVersion as string))) {
+    || (params.continuationVersion !== undefined && !/^[a-f0-9]{64}$/.test(params.continuationVersion as string))
+    || (params.outcomeBindingVersion !== undefined && (typeof params.outcomeBindingVersion !== "string"
+      || !/^[a-f0-9]{64}$/.test(params.outcomeBindingVersion)))) {
     return refused("invalid_continuation_read", "Use continuationMode:bounded with one exact task or current stage selector, separately from activity, review and cursor reads.");
   }
   const capsuleId = typeof params.capsuleId === "string" ? params.capsuleId.trim() : "";
@@ -124,7 +171,8 @@ export async function readWorkroomContinuation(
         || (checkpoint.source && (checkpoint.source.repositoryFullName !== currentSource.repositoryFullName
           || checkpoint.source.headSha !== currentSource.headSha)))) return staleBinding();
       const backlog = room.backlogItemId ? await tx.backlogItem.findFirst({
-        where: { OR: [{ id: room.backlogItemId }, { itemId: room.backlogItemId }] }, select: { itemId: true },
+        where: { OR: [{ id: room.backlogItemId }, { itemId: room.backlogItemId }] },
+        select: { itemId: true, organizationId: true, outcome: true, outcomeSource: true },
       }) : null;
       const briefInput = stageBriefInputFromDefinition({ capsuleId: room.capsuleId, roomObjective: room.objective,
         backlogItemKey: backlog?.itemId ?? null, shapeKey: shape.key, shapeVersion: shape.version, definition, stageKey });
@@ -156,11 +204,24 @@ export async function readWorkroomContinuation(
       const activities = await tx.workroomActivity.findMany({ where: { workCapsuleId: room.id },
         orderBy: [{ recordedAt: "desc" }, { id: "desc" }], take: 8,
         select: { id: true, kind: true, sequence: true, recordedAt: true } });
-      // A grant removal while reading suppresses all fetched content.
+      // The room's outcome is its bound item's outcome (DI-139981F74A44); the occurrence is
+      // this room's current run and cycle, never a checkpoint's or the caller's. Separate
+      // statements may see different commits under READ COMMITTED, so the returned tuple is
+      // the single-statement snapshot, and a read whose earlier statements saw another
+      // moment is refused rather than returned mixed.
+      const snapshot = await readOutcomeBindingSnapshot(tx, room.id);
+      if (!snapshot) return staleVersion();
+      const outcomeBinding = outcomeBindingOf(snapshot);
+      if (digest(outcomeBinding) !== digest(outcomeBindingOf({ capsuleId: room.capsuleId, drive,
+        itemId: backlog?.itemId ?? null, organizationId: backlog?.organizationId ?? null,
+        outcome: backlog?.outcome ?? null, outcomeSource: backlog?.outcomeSource ?? null }))) return staleVersion();
+      // A grant removal while reading suppresses all fetched content; this stays last and fresh.
       const finalAccess = await admission();
       if (finalAccess.decision.level !== "content") return denied();
       if (digest(initialAccess) !== digest(finalAccess)) return staleVersion();
-      const continuationVersion = digest({ input, checkpointRevision: checkpoint?.revision ?? null, activities,
+      const outcomeBindingVersion = digest(outcomeBinding);
+      if (params.outcomeBindingVersion !== undefined && params.outcomeBindingVersion !== outcomeBindingVersion) return bindingMismatch();
+      const continuationVersion = digest({ input, outcomeBinding, checkpointRevision: checkpoint?.revision ?? null, activities,
         currentSource, currentStages, scopeClaims: room.scopeClaims, authority: finalAccess,
         caller: { userId, agentId: context?.agentId ?? null, apiTokenId: context?.apiTokenId ?? null,
           authSource: context?.authSource ?? null, tokenScope: context?.tokenScope ?? null,
@@ -171,7 +232,7 @@ export async function readWorkroomContinuation(
       let rendered: Extract<ContinuationBriefResult, { success: true }> = projection;
       const result = (): ToolResult => ({ success: true, entityId: capsuleId,
         message: "Recorded facts only: revalidate authority and source before effects; reconcile unknown outcomes before repeats. Capture actual outcomes through record_workroom_evidence and existing scoped effort-context routes when authorized.",
-        data: { continuation: rendered.brief, continuationVersion, sourceState: checkpoint ? checkpoint.source ? "recorded" : "unknown" : "current",
+        data: { continuation: rendered.brief, continuationVersion, outcomeBinding, outcomeBindingVersion, sourceState: checkpoint ? checkpoint.source ? "recorded" : "unknown" : "current",
           reconciliationRequired: Boolean(checkpoint) || reconcileCheckpoint, deferred: rendered.deferred, activities: rows,
           activityCoverage: { complete: false, windowLimit: 8, returned: rows.length,
             lookup: { toolName: "get_workroom", arguments: { capsuleId, activityMode: "bounded" } } } } });

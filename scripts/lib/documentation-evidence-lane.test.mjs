@@ -273,3 +273,22 @@ it("forced exhaustive selection changes the real pre-admission gate key and fina
     testProfile: resolveLocalCiTestProfile({ DPF_LOCAL_CI_VITEST_EXHAUSTIVE: "verify selection" }),
   }).toolchainFingerprint, forced.toolchainFingerprint, "collector and explicit profile use the same normalized override");
 });
+
+it("does not reuse a legacy or mismatched cached PASS for the same tree (BI-228253DB)", async () => {
+  const { deriveGateKey } = await import("../../apps/web/lib/gates/gate-run-identity.ts");
+  const common = {
+    repository: "OpenDigitalProductFactory/opendigitalproductfactory",
+    plan: { headTreeSha: TREE, digest: "b".repeat(64) },
+    toolchainFingerprint: "c".repeat(64),
+  };
+  const key = (reviewDiffDigest) => deriveGateKey(createPreAdmissionGateIdentity({ ...common, reviewDiffDigest }));
+  const priorDigest = "d".repeat(64);
+  const currentDigest = "e".repeat(64);
+  const cached = new Map([
+    [key(undefined), "legacy PASS"],
+    [key(priorDigest), "same tree, wrong review digest"],
+  ]);
+  assert.equal(cached.get(key(currentDigest)), undefined);
+  cached.set(key(currentDigest), "same tree and review digest");
+  assert.equal(cached.get(key(currentDigest)), "same tree and review digest");
+});

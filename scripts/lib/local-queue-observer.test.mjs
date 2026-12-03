@@ -13,6 +13,7 @@ import {
   registerLocalQueueObserver,
   releaseDeadLocalQueueObserversForGate,
   releaseLocalQueueObserver,
+  replaceLocalQueueObserverLease,
 } from "./local-queue-observer.mjs";
 
 function observerDirectory() {
@@ -656,4 +657,51 @@ test("findQueueWaiter excludePids ignores the caller and still sees another live
   });
   assert.equal(otherAlive.alive, true);
   assert.deepEqual(otherAlive.pids, [4343]);
+});
+
+test("only a live waiter for the exact consumer kind and lease suppresses a resumer", (t) => {
+  const directory = observerDirectory();
+  const source = { directory, branch: "fix/fixture", sha: "a".repeat(40) };
+  for (const [pid, kind, leaseId] of [
+    [4101, "preview", "preview-lease"],
+    [4102, "gate", "gate-lease"],
+    [4103, "gate", "other-gate-lease"],
+    [4104, "gate", ""],
+  ]) {
+    const { path, record } = registerLocalQueueObserver({
+      ...source, identity: createGateObserverIdentity({ pid }),
+    });
+    writeFileSync(path, JSON.stringify({ ...record, kind, leaseId }));
+  }
+  const lookup = (kind, leaseId, livePids) => findQueueWaiter({
+    ...source, kind, leaseId, observerAlive: ({ pid }) => ({ alive: livePids.includes(pid) }),
+  });
+  return Promise.all([
+    t.test("preview and other live leases cannot suppress the gate", () => {
+      assert.equal(lookup("gate", "gate-lease", [4101, 4103, 4104]).alive, false);
+    }),
+    t.test("gate cannot suppress preview", () => {
+      assert.equal(lookup("preview", "preview-lease", [4102]).alive, false);
+    }),
+    t.test("same kind and lease still suppress a duplicate", () => {
+      assert.equal(lookup("gate", "gate-lease", [4102]).alive, true);
+    }),
+    t.test("stale PID does not suppress a resumer", () => {
+      assert.equal(lookup("gate", "gate-lease", []).alive, false);
+    }),
+  ]);
+});
+
+test("only the owning observer can advance its lease binding in place", () => {
+  const directory = observerDirectory();
+  const source = { directory, branch: "fix/fixture", sha: "a".repeat(40), kind: "gate" };
+  const identity = createGateObserverIdentity({ pid: 4201 });
+  const { path } = registerLocalQueueObserver({ ...source, identity, leaseId: "old" });
+  const live = leaseId => findQueueWaiter({ ...source, leaseId, observerAlive: () => ({ alive: true }) });
+  assert.equal(live("old").alive, true);
+  assert.equal(replaceLocalQueueObserverLease({ path, token: "wrong", leaseId: "new" }), false);
+  assert.equal(live("new").alive, false);
+  assert.equal(replaceLocalQueueObserverLease({ path, token: identity.token, leaseId: "new" }), true);
+  assert.equal(live("old").alive, false);
+  assert.deepEqual(live("new").alivePids, [4201]);
 });

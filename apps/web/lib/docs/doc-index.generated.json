@@ -785,9 +785,11 @@
         "standards-map",
         "enterprise-operating-model-bridge",
         "composition-rule",
+        "coordinators-and-workers",
         "principle-directed-work-and-mbse-composition",
         "gated-permissions-and-approval-fatigue",
         "adjacent-dpf-concepts",
+        "why-the-combination-matters",
         "word-editions",
         "source-of-truth-rule"
       ]
@@ -1374,6 +1376,43 @@
         "cross-links-to-product-work",
         "how-to-use-this-in-a-pr",
         "non-goals"
+      ]
+    },
+    "docs/architecture/context-economy-design-constraint.md": {
+      "publicHref": "/architecture/context-economy-design-constraint/",
+      "portalHref": null,
+      "publishedPublic": true,
+      "publishedPortal": false,
+      "anchors": [
+        "context-economy-design-constraint-cedc",
+        "abstract",
+        "1-scope",
+        "2-conformance",
+        "21-versioning",
+        "3-references",
+        "31-normative-references",
+        "32-informative-references",
+        "33-reuse-rule",
+        "4-terms-and-definitions",
+        "5-core-principle",
+        "6-relationship-to-the-family",
+        "7-the-economy-envelope",
+        "8-coordinator-and-worker-roles",
+        "81-worker",
+        "82-coordinator",
+        "83-who-coordinates-the-coordinator",
+        "9-session-lifecycle",
+        "10-harness-enforcement",
+        "11-partitioning-and-the-split-trigger",
+        "111-partition-along-the-organization",
+        "112-the-split-trigger",
+        "113-the-merge-trigger",
+        "12-measures",
+        "13-hazards",
+        "14-security-and-privacy-considerations",
+        "annex-a-informative-dpf-realization-status",
+        "annex-b-informative-open-questions",
+        "revision-history"
       ]
     },
     "docs/architecture/context-engineering-standards.md": {
@@ -2602,6 +2641,34 @@
         "gaid-specific",
         "7-recommended-sequence",
         "8-items-not-found-wrong"
+      ]
+    },
+    "docs/architecture/systemic-oversight-and-progression.md": {
+      "publicHref": "/architecture/systemic-oversight-and-progression/",
+      "portalHref": null,
+      "publishedPublic": true,
+      "publishedPortal": false,
+      "anchors": [
+        "systemic-oversight-and-progression-soap",
+        "abstract",
+        "1-scope",
+        "2-conformance",
+        "soap-01-oversight-and-decision-boundaries",
+        "soap-02-oversight-job-profile",
+        "soap-03-baseline-flat-action-verify",
+        "soap-04-typed-holds-ownership-and-affected-wake",
+        "soap-05-active-first-reporting-and-measurement",
+        "soap-06-activity-visibility-at-scale",
+        "soap-07-work-graph",
+        "soap-08-structural-anomalies",
+        "soap-09-environment-authority-and-the-bootstrap-rule",
+        "soap-10-event-driven-operation-and-coordination-budget",
+        "soap-11-roles-and-the-work-session-lifecycle",
+        "soap-12-where-the-graph-lives",
+        "soap-13-consolidation-cycle",
+        "receiving-scenarios",
+        "annex-a-informative-dpf-realization-status",
+        "revision-history"
       ]
     },
     "docs/architecture/tak-conformance-tests.md": {

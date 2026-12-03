@@ -41,7 +41,8 @@ type ClassRule = {
    * "incident"). On its own such a match may not escalate a turn to
    * `restricted`, because restricted hard-denies every external provider; it
    * needs a second, distinct detector to corroborate it. A lone match still
-   * lands on `confidential`, so the control keeps failing closed.
+   * lands on `confidential` except for employment vocabulary in build reviews
+   * (BI-6DE364C4).
    *
    * Set this ONLY where the words genuinely collide with common usage. Precise
    * evidence — a field literally named `password` or `employeeDiscipline`, a
@@ -60,15 +61,8 @@ const EMPLOYEE_RECORD_VALUE_PATTERN =
   /\b(?:salary|performance review|disciplinary|manager-only|payroll record|employee record|personnel file)\b/i;
 const GENERIC_EMPLOYMENT_DESIGN_REQUEST =
   /^(?:explain how (?:a|an)|design (?:a|an)|which fields belong in (?:a|an)) (?:employee record|performance review|personnel file) (?:schema|workflow|template)(?: should be designed| with synthetic examples)?[.?!]?$/i;
-// BARE `payroll` moved here from the precise set (BI-67CAF494). It names a
-// DOMAIN, not a record: "the payroll module", "design payroll tax acquisition",
-// "help me with payroll" are all requests ABOUT payroll containing no payroll
-// data. Escalating on it alone meant a coworker could not be asked for help with
-// payroll at all — the request was clamped to local-only before anyone read it.
-//
-// The record-SHAPED phrases stay precise and still escalate alone: "payroll
-// record", "employee record", "personnel file" name the thing itself, as do a
-// salary figure or an SSN. The line is domain versus record, not topic.
+// Bare `payroll` names a domain, not a record (BI-67CAF494). Record-shaped
+// phrases such as `payroll record` stay precise and escalate on their own.
 const EMPLOYEE_RECORD_AMBIGUOUS_VALUE_PATTERN =
   /\b(?:compensation|benefits?|payroll)\b/i;
 
@@ -392,7 +386,7 @@ export function classifyInferencePayload(
   );
   const overallSensitivity = inferOverallSensitivity(
     dataMatches, input.governedData, restrictedCorroborated,
-    isPublicSourceProvenance(input.sourceCodeProvenance),
+    isPublicSourceProvenance(input.sourceCodeProvenance), input.taskType,
   );
   const continuations = input.messages.map(message => localNativeContinuationFingerprint(message) ?? null);
   const inputHash = hashCanonical({
@@ -615,10 +609,9 @@ function uniqueSorted<T extends string>(values: readonly T[]): T[] {
  *      across many probes is one signal, so corroboration counts distinct
  *      `reason` values rather than match volume.
  *
- * A lone ambiguous signal does NOT drop to `internal` — it lands on
- * `confidential`, which still confines routing to confidential-cleared
- * providers. The control keeps failing closed; it just stops treating one
- * ambiguous English word as proof of an HR or security record.
+ * A lone ambiguous signal in conversation lands on `confidential`, which still
+ * confines routing to confidential-cleared providers. For build reviews only,
+ * uncorroborated employment vocabulary does not set that floor (DI-0D232E7AE4ED).
  *
  * Kernel decision DI-0A58373E26D0 (2026-07-31) scored this against narrowing
  * the patterns outright, weighting paths over prose, and granting an external
@@ -759,18 +752,24 @@ function inferOverallSensitivity(
   governedData: readonly GovernedPayloadHint[] | undefined,
   restrictedCorroborated: boolean,
   publicSource: boolean,
+  taskType: InferencePayloadClassificationInput["taskType"],
 ): InferencePayloadSensitivity {
   // The same data-only evidence and corroboration result drive both this
   // sensitivity and the PDP class set. Do not re-derive either downstream.
-  const restrictedMatches = dataMatches.filter((match) => RESTRICTED_CLASSES.has(match.dataClass));
   if (restrictedCorroborated) {
     return "restricted";
   }
 
+  // Preserve the conversation floor and other restricted classes. A build
+  // review's ambiguous employment match stays on the receipt, not in its tier.
+  const hasConfidentialRestrictedMatch = dataMatches.some((match) =>
+    RESTRICTED_CLASSES.has(match.dataClass) &&
+    !(taskType === "build-review" && match.dataClass === "employee-records" && AMBIGUOUS_REASONS.has(match.reason))
+  );
   const dataClasses = dataMatches.map((match) => match.dataClass);
   // Public-repository code no longer raises the payload (BI-FC94F754).
   if (
-    restrictedMatches.length > 0 ||
+    hasConfidentialRestrictedMatch ||
     governedData?.some((hint) => hint.sensitivity === "confidential") ||
     dataClasses.some((dataClass) =>
       CONFIDENTIAL_CLASSES.has(dataClass) && !sourceCodeExemptFromConfidential(dataClass, publicSource))

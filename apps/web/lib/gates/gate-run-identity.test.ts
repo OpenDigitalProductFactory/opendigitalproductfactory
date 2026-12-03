@@ -160,6 +160,22 @@ describe("local-CI terminal evidence projection", () => {
     });
   });
 
+  it("reruns rather than reusing a PASS with a missing or different review diff digest", () => {
+    const current = {
+      claimKey: `gate:${gateKey}`,
+      reviewDiffDigest: DIGEST_A,
+      now: new Date("2026-08-25T12:00:00.000Z"),
+    };
+    const prior = evidence("2026-08-25T12:01:00.000Z");
+    expect(projectLocalCiTerminalEvidence({ ...current, evidence: prior })).toEqual({ status: "rerunnable" });
+    for (const [diffDigest, status] of [[DIGEST_B, "rerunnable"], [DIGEST_A, "reused"]]) {
+      expect(projectLocalCiTerminalEvidence({
+        ...current,
+        evidence: { ...prior, details: { ...prior.details, evidence: { diffDigest } } },
+      })).toMatchObject({ status });
+    }
+  });
+
   it("carries the issue time through when the record has one", () => {
     const projection = projectLocalCiTerminalEvidence({
       claimKey: `gate:${gateKey}`,

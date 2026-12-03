@@ -129,6 +129,7 @@ export function writeLocalCiGateState(stateFile, {
   testStub = false,
   executionLane = null,
   producerEvidence = null,
+  diffDigest = null,
 }) {
   const previous = readLocalCiGateState(stateFile);
   // BI-FFCFCCE0. A verdict that was reached and reported must not be erased by
@@ -203,6 +204,7 @@ export function writeLocalCiGateState(stateFile, {
   if (testStub) payload.testStub = true;
   if (executionLane !== null) payload.executionLane = executionLane;
   if (producerEvidence !== null) payload.producerEvidence = producerEvidence;
+  if (diffDigest !== null) payload.diffDigest = diffDigest;
   writeGateStateAtomically(stateFile, serializeGateState(payload));
   return { written: true, preservedPass: false, status };
 }

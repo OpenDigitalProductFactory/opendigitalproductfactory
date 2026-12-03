@@ -31,10 +31,10 @@ export function automationOAuthConsentFor(nextPath: string): AutomationOAuthCons
  * automation persona may; the persona only to its own minted request.
  */
 export function automationConsentPermitted(
-  user: { email?: string | null; automationOAuthConsent?: AutomationOAuthConsent | null },
+  user: { email?: string | null; isolatedAutomationSession?: unknown; automationOAuthConsent?: AutomationOAuthConsent | null },
   request: { clientId: string; codeChallenge: string },
 ): boolean {
-  if (!isPlatformAutomationPersona(user.email)) return true;
+  if (!isPlatformAutomationPersona(user.email) && user.isolatedAutomationSession !== true) return true;
   const minted = user.automationOAuthConsent;
   return Boolean(minted && minted.clientId === request.clientId && minted.codeChallenge === request.codeChallenge);
 }

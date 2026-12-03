@@ -8,7 +8,7 @@ export async function readWorkroomDetail(params: Record<string, unknown>, userId
   if (!capsuleId) {
     return { success: false, error: "missing_capsuleId", message: "capsuleId is required." };
   }
-  if (["continuationMode", "continuationTaskId", "continuationStageKey", "continuationVersion"].some(key => params[key] !== undefined)) {
+  if (["continuationMode", "continuationTaskId", "continuationStageKey", "continuationVersion", "outcomeBindingVersion"].some(key => params[key] !== undefined)) {
     const { readWorkroomContinuation } = await import("./workroom-continuation-read.server");
     return readWorkroomContinuation({ ...params, capsuleId }, userId, context);
   }
