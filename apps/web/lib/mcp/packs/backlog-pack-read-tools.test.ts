@@ -102,18 +102,22 @@ const baseItem = {
 };
 
 describe("backlog deferral read projection", () => {
-  it("uses the explicitly located approved policy issuer without resuming the historical task", async () => {
+  it.each([
+    ["design-spec", "SPEC_APPROVAL_REQUIRED"],
+    ["architecture-review", "REVIEW_REQUIRED"],
+    ["plan-review", "PLAN_REVIEW_REQUIRED"],
+  ])("uses the approved %s policy issuer without resuming the historical task", async (gate, code) => {
     mocks.findUnique.mockResolvedValue({ ...baseItem, id: "row-bi", status: "in-progress", body: null,
       deferOwnerPrincipal: null, epic: null, digitalProduct: null, organization: null, productLine: null,
       businessProduct: null, demandEvidenceLinks: [], activities: [], completedAt: null });
-    const decision = { verdict: "input-required", blockers: [], unmet: [{ code: "SPEC_APPROVAL_REQUIRED" }] };
-    mocks.projectReadiness.mockReturnValue({ decisions: { plan: decision, completion: decision } });
-    const packet = { targetAgent: "reviewer", requestKey: "original", initiativeReviewBinding: { gate: "design-spec" } };
-    const present = { ...packet, requestKey: "server-present", initiativeReviewBinding: { gate: "design-spec", presentReassessment: { originalTaskRunId: "TR-original" } } };
-    mocks.resolveTerminalRecovery.mockResolvedValue({ reviewerRoutes: [{ gate: "design-spec", independent: true,
+    const decision = { verdict: "input-required", blockers: [], unmet: [{ code }] };
+    mocks.projectReadiness.mockReturnValue({ decisions: { design: decision, plan: decision, implementation: decision, completion: decision } });
+    const packet = { targetAgent: "reviewer", requestKey: "original", initiativeReviewBinding: { gate } };
+    const present = { ...packet, requestKey: "server-present", initiativeReviewBinding: { gate, presentReassessment: { originalTaskRunId: "TR-original" } } };
+    mocks.resolveTerminalRecovery.mockResolvedValue({ reviewerRoutes: [{ gate, independent: true,
       workroomId: "WC-BOUND", requestCoworker: packet }], escalations: [], unroutable: [] });
     mocks.presentRequest.mockResolvedValue(present);
-    const result = await Reflect.apply(getBacklogItem, undefined, [{ itemId: baseItem.itemId, recoveryGate: "design-spec",
+    const result = await Reflect.apply(getBacklogItem, undefined, [{ itemId: baseItem.itemId, recoveryGate: gate,
       reassessmentAuthorizationItemId: "BI-7906C73E" }, "AGT-AUTHOR", "user-1",
       { authSource: "oauth", apiTokenId: "token-row", tokenGrantScopes: ["backlog_read"] }]);
     expect(result).toMatchObject({ success: true, data: { recovery: { reviewerRoutes: [{ requestCoworker: present }] } } });

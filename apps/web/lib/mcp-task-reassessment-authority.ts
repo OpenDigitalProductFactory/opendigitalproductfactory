@@ -1,4 +1,4 @@
-import { isSingleReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { isSingleReassessmentPolicy, reassessmentWriter, sameReassessmentBlob } from "./mcp-task-reassessment-policy";
 import type { Prisma } from "@dpf/db";
 import { resolveCanonicalAgentId } from "@dpf/db/agent-identity";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
@@ -13,9 +13,10 @@ import { assertCurrentReassessmentContract } from "./mcp-task-reassessment-contr
 import { parseTerminalWriterWait } from "./mcp-task-replay-projection";
 import { parseTerminalWriterEscalation, terminalWriterRetryIsExhausted } from "./mcp-task-terminal-writer-escalation";
 import { validInitiativeGateReceipt } from "./backlog/initiative-readiness/receipt-validation";
+import { canonicalPlanMatchesArtifact, loadCanonicalPlanSource } from "./backlog/initiative-readiness/canonical-plan-source";
 import { readBoundReviewAuthorityTask } from "./backlog/initiative-readiness/bound-review-effect";
 import { validateInitiativeReviewAuthorityScope } from "./mcp-task-review-contract";
-import { collectReassessmentLineage } from "./mcp-task-reassessment-lineage";
+import { collectReassessmentLineage, sameSuccessorAllocation } from "./mcp-task-reassessment-lineage";
 import type { ReassessmentAdmissionAuthority } from "./mcp-task-reassessment-admission";
 import type { RemoteTaskSubmitAuth } from "./mcp-task-submit-types";
 import type { ReassessmentBudgetConfiguration } from "./shared/reassessment-budget-contract";
@@ -59,7 +60,7 @@ export function createPresentReassessmentAuthority(input: {
   if (token.source !== "oauth" || token.capability !== "write" || !requestAuthority) refuse();
   return async (tx, context) => {
     const { parsed, proof, root } = context, binding = parsed.initiativeReviewBinding;
-    if (!binding?.workroomRef || binding.writerToolName !== "record_initiative_design_review"
+    if (!binding?.workroomRef || binding.writerToolName !== reassessmentWriter(binding.gate)
       || validateInitiativeReviewAuthorityScope(binding, parsed.authorityScope)) refuse();
     assertCurrentReassessmentContract(root?.compatibility ?? input.compatibility);
     if (root && !equal(root.compatibility, input.compatibility)) refuse("reassessment-compatibility-changed");
@@ -111,6 +112,12 @@ export function createPresentReassessmentAuthority(input: {
     if (!room || room.archivedAt || ![proof.subjectRowId, binding.itemId].includes(room.backlogItemId ?? "")
       || room.repositoryFullName !== binding.workroomRef.repositoryFullName || room.headBranch !== binding.workroomRef.branchName
       || room.headSha !== binding.workroomRef.headSha) refuse("reassessment-source-changed");
+    if (proof.policy.schemaVersion === 4 && binding.gate === "plan-review") {
+      const plan = await loadCanonicalPlanSource({ itemId: binding.itemId, repositoryFullName: room.repositoryFullName, db: tx });
+      if (!plan || plan.baselineId !== binding.expectedCurrentBaselineId || !canonicalPlanMatchesArtifact(plan, binding.artifactRef)) {
+        refuse("reassessment-source-changed");
+      }
+    }
     const parentAccess = await resolveAgentWorkroomAccess({ userId: token.userId, agentId: requestAuthority.actingAgentId,
       workroomId: room.id, requested: "action" }, tx);
     if (parentAccess.decision.level !== "action") refuse("reassessment-room-access-required");
@@ -130,14 +137,18 @@ export function createPresentReassessmentAuthority(input: {
       kind: "initiative_gate_receipt", gateKey: binding.gate.replaceAll("-", "_") as never }, take: 251,
       orderBy: [{ recordedAt: "asc" }, { id: "asc" }], select: { id: true, payload: true } });
     if (receipts.length > 250) refuse("reassessment-lineage-unproven");
+    const originals = proof.policy.schemaVersion === 4 ? context.originals : [];
     for (const row of receipts) {
       const payload = object(row.payload);
-      if (!equal(payload.artifactRef, binding.artifactRef)) continue;
+      const currentArtifact = equal(payload.artifactRef, binding.artifactRef)
+        || proof.policy.schemaVersion === 4 && sameReassessmentBlob(payload.artifactRef, binding.artifactRef);
+      const predecessor = originals.find(original => sameReassessmentBlob(payload.artifactRef, original.readback.binding?.artifactRef));
+      if (!currentArtifact && !predecessor) continue;
       if (!validInitiativeGateReceipt(payload, { receiptId: row.id, gate: binding.gate, subject: { kind: "backlog-item", id: binding.itemId } })
         || typeof payload.authorityDecisionId !== "string") refuse("reassessment-existing-effect-unproven");
       const taskId = await readBoundReviewAuthorityTask(tx, payload.authorityDecisionId, { actionKey: binding.writerToolName }, undefined, object(payload.authoritySnapshot));
       if (!taskId) refuse("reassessment-existing-effect-unproven");
-      refuse("reassessment-requirement-already-has-receipt", row.id);
+      if (currentArtifact || taskId === predecessor?.taskRunId) refuse("reassessment-requirement-already-has-receipt", row.id);
     }
     let snapshot = context.snapshot;
     if (root && !snapshot) {
@@ -150,7 +161,8 @@ export function createPresentReassessmentAuthority(input: {
         snapshot = await collectReassessmentLineage(tx, { binding, organizationId: subject.organizationId,
           ...(isSingleReassessmentPolicy(proof.policy) ? { policy: proof.policy } : {}), originals: context.originals.map(row => ({ taskRunId: row.taskRunId, requestDigest: row.requestDigest })) });
       } catch { refuse("reassessment-lineage-unproven"); }
-      const present = snapshot.rows.filter(row => row.binding.presentReassessment);
+      const present = snapshot.rows.filter(row => row.binding.presentReassessment
+        && (proof.policy.schemaVersion !== 4 || sameSuccessorAllocation(binding, row.binding)));
       const own = present.filter(row => row.taskRunId === root.taskRunId);
       if (own.length !== 1 || own[0]!.userId !== root.userId || own[0]!.currentAgentId !== root.agentId
         || own[0]!.requestDigest !== root.requestDigest || !equal(own[0]!.binding, binding)) refuse("reassessment-lineage-unproven");

@@ -5,6 +5,7 @@ import { resolveEpicRowId, resolveListLimit } from "./backlog-read-helpers";
 import { addScopeFilters, backlogScopeSelect, scopeData } from "./backlog-scope-metadata";
 import { boundedBacklogRecoveryRead, canReadRecoveryPacket, finalizeOriginalRecoveryRoute, isRecoveryReadGate, recoveryReadDecision } from "../backlog-recovery-read";
 import { designPhaseReviewDecision } from "@/lib/backlog/initiative-readiness/design-phase-recovery";
+import { reassessmentWriter } from "@/lib/mcp-task-reassessment-policy";
 import type { prepareCurrentDesignObservation as PrepareCurrentDesignObservation } from "@/lib/backlog/initiative-readiness/canonical-artifact-discovery";
 
 const INITIATIVE_READINESS_ACTIVITY_KINDS = [
@@ -518,8 +519,8 @@ export async function getBacklogItem(params: Record<string, unknown>, currentAge
   const reassessmentAuthorizationItemId = params["reassessmentAuthorizationItemId"];
   if (reassessmentAuthorizationItemId !== undefined && (typeof reassessmentAuthorizationItemId !== "string"
     || !/^BI-[A-F0-9]{8}$/.test(reassessmentAuthorizationItemId)
-    || !["design-spec", "spec-approval"].includes(String(requestedGate)) || context?.authSource !== "oauth")) {
-    return { success: false, error: "reassessment-policy-unproven", message: "A present reassessment requires one exact approved authorization item and design review gate on the current connection." };
+    || !reassessmentWriter(requestedGate) || context?.authSource !== "oauth")) {
+    return { success: false, error: "reassessment-policy-unproven", message: "A present reassessment requires one exact approved authorization item and a supported review gate on the current connection." };
   }
   if (requestedGate !== undefined && !isRecoveryReadGate(requestedGate)) {
     return { success: false, error: "invalid_recovery_gate", message: "Choose a declared recoveryGate from get_backlog_item's schema. No review request was delivered." };

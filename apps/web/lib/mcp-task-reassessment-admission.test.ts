@@ -5,17 +5,17 @@ import type { Prisma } from "@dpf/db";
 import { reassessmentBudgetFixture } from "../test-support/reassessment-budget-fixture";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
-import { E2_REASSESSMENT } from "./mcp-task-reassessment-policy";
+import { E2_REASSESSMENT, reassessmentPolicyDigest } from "./mcp-task-reassessment-policy";
 import { parseInitiativeReviewBinding } from "./mcp-task-review-contract";
 import { createPresentReassessmentAdmission, sealPresentReassessmentExecution, type PresentReassessmentAdmissionInput } from "./mcp-task-reassessment-admission";
 import { reassessmentNativeCatalogDigest, REASSESSMENT_NATIVE_COMPOSITION } from "./shared/reassessment-native-composition";
 import type { QualifiedReassessmentExecution } from "./routing/reassessment-phase-contract";
 import type { ReassessmentCaptureDatabase } from "./mcp-task-reassessment-capture";
-import { captureTaskExecutionFence } from "./shared/task-execution-fence";
+import { captureTaskExecutionFence, taskExecutionEligible } from "./shared/task-execution-fence";
 const lineage = vi.hoisted(() => ({ rows: [] as unknown[], collect: vi.fn(), lock: vi.fn(), revalidate: vi.fn() }));
 const prefix = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@dpf/db", () => ({ prisma: {} }));
-vi.mock("./mcp-task-reassessment-lineage", () => ({ collectReassessmentLineage: lineage.collect, lockReassessmentLineage: lineage.lock,
+vi.mock("./mcp-task-reassessment-lineage", async original => ({ ...await original<object>(), collectReassessmentLineage: lineage.collect, lockReassessmentLineage: lineage.lock,
   revalidateReassessmentLineage: lineage.revalidate }));
 vi.mock("./mcp-task-reassessment-capture", async original => ({ ...await original<object>(), readPersistedReassessmentQualificationPrefix: prefix.read }));
 function fixture() {
@@ -104,8 +104,10 @@ function singleFixture() {
   binding.presentReassessment!.originalTaskRunId = original.taskRunId;
   binding.presentReassessment!.originalRequestDigest = original.requestDigest;
   binding.presentReassessment!.predecessorTaskRunIds = [original.taskRunId];
-  f.input.proof.policy = { ...f.input.proof.policy, schemaVersion: 2, subjectItemId: "BI-348CC53B", maxAssessments: 1,
-    requirements: [f.input.proof.policy.requirements[1]!] };
+  const priorPolicy = f.input.proof.policy;
+  if (priorPolicy.schemaVersion !== 1) throw new Error("Expected two-requirement legacy fixture");
+  f.input.proof.policy = { ...priorPolicy, schemaVersion: 2, subjectItemId: "BI-348CC53B", maxAssessments: 1,
+    requirements: [priorPolicy.requirements[1]!] };
   f.input.parsed.authorityScope = [`backlog-item:${binding.itemId}`, "tool:read_source_at_version", "tool:record_initiative_design_review"];
   const key = createHash("sha256").update(canonicalJson({ itemId: binding.itemId, gate: binding.gate, artifactRef: binding.artifactRef, present: binding.presentReassessment })).digest("hex");
   f.input.parsed.idempotencyKey = `review-reassessment-v1-${key}`;
@@ -138,8 +140,90 @@ describe("closed S5 transaction allocation", () => {
 function rekeyExactFixture(input: PresentReassessmentAdmissionInput) {
   const { itemId, gate, artifactRef, presentReassessment } = input.parsed.initiativeReviewBinding!;
   const key = createHash("sha256").update(canonicalJson({ itemId, gate, artifactRef, present: presentReassessment })).digest("hex");
-  input.parsed.idempotencyKey = `review-reassessment-v1-${key}`;
+  input.parsed.idempotencyKey = `review-reassessment-v${presentReassessment!.schemaVersion}-${key}`;
 }
+
+function successorFixture(mode: "changed-blob" | "same-blob" = "same-blob") {
+  const f = fixture(), binding = f.input.parsed.initiativeReviewBinding!;
+  if (binding.artifactRef.kind !== "repo-blob-at-commit") throw new Error("expected repository artifact");
+  const artifactRef = binding.artifactRef;
+  const oldArtifact = mode === "same-blob" ? artifactRef : { ...artifactRef, commitSha: "c".repeat(40), providerBlobId: "d".repeat(40) };
+  const gate = "architecture-review" as const, writerToolName = "record_initiative_architecture_review", itemId = "BI-CC00AABB";
+  const workroomId = "WC-AABB1122";
+  Object.assign(binding, { gate, writerToolName, itemId });
+  Object.assign(binding.workroomRef!, { workroomId });
+  const original = f.input.originals[0]!;
+  original.gate = gate;
+  original.readback.observations = [{ source: "TaskRun.progressPayload.executionUncertainty", recordedAt: new Date().toISOString(),
+    digest: "a".repeat(64), facts: { settlement: "unknown" } }];
+  Object.assign(original.readback.binding!, { gate, writerToolName, itemId, artifactRef: oldArtifact, workroomId });
+  f.input.originals = [original];
+  const policy: PresentReassessmentAdmissionInput["proof"]["policy"] = { schemaVersion: 4, subjectItemId: itemId, maxAssessments: 1,
+    historicalConsumption: "retain-unknown", currentLimits: "normal-recorded", originalReplay: false, operatorEvidenceActivityIds: ["evidence"],
+    requirements: [{ gate, originalRequestDigest: original.requestDigest, maxAssessments: 1, mode, currentArtifact: artifactRef, workroomId, expectedCurrentBaselineId: null }] };
+  f.input.proof.policy = policy;
+  f.input.proof.policyDigest = reassessmentPolicyDigest(policy);
+  binding.presentReassessment = { ...binding.presentReassessment!, schemaVersion: 2, mode, policyDigest: f.input.proof.policyDigest };
+  f.input.parsed.authorityScope = [`backlog-item:${itemId}`, "tool:read_source_at_version", `tool:${writerToolName}`];
+  rekeyExactFixture(f.input);
+  Object.assign(f.row.a2aMetadata, { requestDigest: remoteTaskRequestDigest(f.input.parsed), initiativeReviewBinding: binding });
+  const oldBinding = structuredClone(binding); delete oldBinding.presentReassessment;
+  oldBinding.artifactRef = oldArtifact;
+  oldBinding.workroomRef!.headSha = oldArtifact.commitSha;
+  const prior = { executionUncertainty: { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown" },
+    attempt: 5, writerAttempt: 1, deadlineAt: "2026-12-02T20:56:00.466Z", consumption: { tokens: null } };
+  const old = { id: "prior-row", taskRunId: original.taskRunId, requestDigest: original.requestDigest, binding: oldBinding, status: "input-required",
+    a2aMetadata: { requestDigest: original.requestDigest }, progressPayload: structuredClone(prior) as typeof prior & { reassessmentQuarantine?: unknown } };
+  lineage.rows.push(old);
+  f.mocks.taskRun.updateMany.mockImplementation(async ({ where, data }) => {
+    const row = where.id === f.row.id ? f.row : where.id === old.id ? old : null;
+    if (!row) return { count: 0 }; Object.assign(row, data); return { count: 1 };
+  });
+  return { ...f, old, prior };
+}
+
+describe("v4 successor reservation and late original fence", () => {
+  it.each(["same-blob", "changed-blob"] as const)("fences the %s original in the allocation transaction before Q starts", async mode => {
+    const f = successorFixture(mode), hooks = createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority });
+    await hooks.admissionGuard(f.tx);
+    expect(f.old.progressPayload).toEqual(f.prior);
+    await hooks.afterTaskCreated(f.tx, f.row);
+    expect(f.old.status).toBe("input-required");
+    expect(f.old.progressPayload).toEqual({ ...f.prior, reassessmentQuarantine: expect.objectContaining({
+      replayAllowed: false, successorTaskRunId: f.row.taskRunId, successorRequestDigest: hooks.requestDigest,
+    }) });
+    // Even a delayed predecessor that tries to transition back to working
+    // cannot re-enter the shared callback/writer admission with its captured fence.
+    expect(taskExecutionEligible({ status: "working", progressPayload: f.old.progressPayload,
+      requestDigest: f.old.requestDigest, executionFence: captureTaskExecutionFence(f.prior, f.old.requestDigest) })).toBe(false);
+    expect(f.artifacts.map(row => row.name)).toEqual(["reassessment-predecessor-quarantine-v2", "reassessment-qualification-root-v2"]);
+    expect(f.artifacts[0]).toMatchObject({ taskRunId: f.old.id });
+  });
+  it("consumes the allocation across credentials, alternate keys and an exited successor", async () => {
+    const f = successorFixture();
+    const binding = f.input.parsed.initiativeReviewBinding!;
+    lineage.rows.push({ ...f.old, id: "existing-row", taskRunId: "TR-other-family", userId: "other-owner",
+      requestDigest: "f".repeat(64), status: "canceled", binding });
+    const hooks = createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority });
+    await expect(hooks.admissionGuard(f.tx)).rejects.toMatchObject({ code: "reassessment-allocation-limit-exhausted" });
+    expect(f.old.progressPayload).toEqual(f.prior);
+    expect(f.artifacts).toHaveLength(0);
+  });
+  it.each(["unproven-original", "authority-denied", "already-fenced"] as const)("refuses %s without a new allocation", async cause => {
+    const f = successorFixture();
+    if (cause === "unproven-original") f.old.status = "working";
+    if (cause === "authority-denied") f.validateAuthority.mockRejectedValue(new Error("reassessment-authority-unproven"));
+    if (cause === "already-fenced") f.old.progressPayload.reassessmentQuarantine = { replayAllowed: false, successorTaskRunId: "TR-previous" };
+    const hooks = createPresentReassessmentAdmission(f.input, { validateAuthority: f.validateAuthority });
+    if (cause === "already-fenced") {
+      await hooks.admissionGuard(f.tx);
+      await expect(hooks.afterTaskCreated(f.tx, f.row)).rejects.toMatchObject({ code: "reassessment-original-already-fenced" });
+    } else {
+      await expect(hooks.admissionGuard(f.tx)).rejects.toThrow(/reassessment-(original-uncertainty|authority)-unproven/);
+    }
+    expect(f.artifacts).toHaveLength(0);
+  });
+});
 
 function e2Fixture() {
   const f = singleFixture(), e2 = E2_REASSESSMENT, binding = f.input.parsed.initiativeReviewBinding!;

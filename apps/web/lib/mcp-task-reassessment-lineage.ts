@@ -1,4 +1,4 @@
-import { isSingleReassessmentPolicy, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { isSingleReassessmentPolicy, matchesSuccessorSource, sameReassessmentBlob, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import type { Prisma } from "@dpf/db";
@@ -68,6 +68,13 @@ function accepted(row: Candidate, required: boolean): ReassessmentLineageRow | n
     authorityScope: row.authorityScope, a2aMetadata: row.a2aMetadata, progressPayload: row.progressPayload, updatedAt: row.updatedAt.toISOString() };
 }
 const key = (binding: InitiativeReviewBinding) => hash({ gate: binding.gate, artifactRef: binding.artifactRef });
+/** A new head or credential does not replenish a successor allocation. */
+export function sameSuccessorAllocation(binding: InitiativeReviewBinding, candidate: InitiativeReviewBinding): boolean {
+  const relation = binding.presentReassessment, prior = candidate.presentReassessment;
+  return !!prior && (relation?.originalTaskRunId === prior.originalTaskRunId
+    || relation?.originalRequestDigest === prior.originalRequestDigest
+    || candidate.gate === binding.gate && sameReassessmentBlob(candidate.artifactRef, binding.artifactRef));
+}
 function references(row: ReassessmentLineageRow): string[] {
   const relation = row.binding.presentReassessment;
   return [...new Set([...(row.parentTaskRunId ? [row.parentTaskRunId] : []), ...(relation ? [relation.originalTaskRunId, ...relation.predecessorTaskRunIds] : [])])];
@@ -97,7 +104,8 @@ export async function collectReviewCreationPredecessors(tx: Prisma.TransactionCl
   const aliases = [subject.id, subject.itemId], rows: ReassessmentLineageRow[] = [];
   for (const row of await subjectCandidates(tx, subject)) {
     const checked = accepted(row, false);
-    if (checked && aliases.includes(checked.binding.itemId) && key(checked.binding) === key(binding)) rows.push(checked);
+    if (checked && aliases.includes(checked.binding.itemId) && (key(checked.binding) === key(binding)
+      || checked.binding.presentReassessment?.schemaVersion === 2 && sameSuccessorAllocation(binding, checked.binding))) rows.push(checked);
   }
   return rows;
 }
@@ -116,16 +124,28 @@ export async function collectReassessmentLineage(tx: Prisma.TransactionClient, i
   const aliases = [subject.id, subject.itemId];
   const originalRows = await tasks(tx, { taskRunId: { in: input.originals.map(row => row.taskRunId) } });
   const members = new Map<string, ReassessmentLineageRow>(), keys = new Set<string>();
+  const successor = input.policy?.schemaVersion === 4 ? input.policy.requirements[0] : null;
+  if (successor && (input.originals.length !== 1 || input.originals[0]?.requestDigest !== successor.originalRequestDigest
+    || input.binding.presentReassessment?.schemaVersion !== 2)) return fail();
   for (const original of input.originals) {
     const row = originalRows.find(row => row.taskRunId === original.taskRunId); if (!row) return fail();
     const checked = accepted(row, true);
-    if (!checked || checked.requestDigest !== original.requestDigest || !aliases.includes(checked.binding.itemId)) return fail();
+    if (!checked || checked.requestDigest !== original.requestDigest || !aliases.includes(checked.binding.itemId)
+      || successor && (checked.binding.gate !== input.binding.gate || checked.binding.presentReassessment
+        || !matchesSuccessorSource(successor, input.binding, checked.binding.artifactRef))) return fail();
     keys.add(key(checked.binding)); members.set(checked.id, checked);
   }
-  if (!keys.has(key(input.binding))) return fail();
+  if (!keys.has(key(input.binding)) && !successor) return fail();
+  if (successor) keys.add(key(input.binding));
+  const targetArtifacts = [input.binding.artifactRef, ...[...members.values()].map(row => row.binding.artifactRef)];
   for (const row of await subjectCandidates(tx, subject)) {
     const checked = accepted(row, false);
-    if (checked && aliases.includes(checked.binding.itemId) && (keys.has(key(checked.binding)) || isSingleReassessmentPolicy(input.policy) && !!checked.binding.presentReassessment)) members.set(checked.id, checked);
+    if (checked && aliases.includes(checked.binding.itemId) && (keys.has(key(checked.binding))
+      || (successor
+        ? sameSuccessorAllocation(input.binding, checked.binding)
+          || checked.binding.gate === input.binding.gate && targetArtifacts.some(artifact =>
+            sameReassessmentBlob(artifact, checked.binding.artifactRef))
+        : isSingleReassessmentPolicy(input.policy) && !!checked.binding.presentReassessment))) members.set(checked.id, checked);
   }
   for (let depth = 0; depth <= MAX_TASKS; depth++) {
     const before = members.size, current = [...members.values()], ids = current.flatMap(row => [row.id, row.taskRunId]);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ oauth: vi.fn(async () => true), human: vi.fn(), access: vi.fn(), budget: vi.fn(), usage: vi.fn(), policy: vi.fn(), compatibility: vi.fn(), lineage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ oauth: vi.fn(async () => true), human: vi.fn(), access: vi.fn(), budget: vi.fn(), usage: vi.fn(), policy: vi.fn(), compatibility: vi.fn(), lineage: vi.fn(), plan: vi.fn() }));
 vi.mock("./auth/oauth-tokens", () => ({ OAUTH_EXECUTION_AUTHORITY_SELECT: {}, isCurrentOAuthExecutionAuthority: mocks.oauth }));
 vi.mock("./govern/current-user-context", () => ({ currentUserContext: mocks.human }));
 vi.mock("./work-management/workroom-agent-access.server", () => ({ resolveAgentWorkroomAccess: mocks.access }));
@@ -7,6 +7,9 @@ vi.mock("./inference/budget-gate", () => ({ readReassessmentBudgetConfiguration:
 vi.mock("./mcp-task-review-reassessment", () => ({ revalidateApprovedReassessmentPolicy: mocks.policy }));
 vi.mock("./mcp-task-reassessment-contract", () => ({ assertCurrentReassessmentContract: mocks.compatibility }));
 vi.mock("./mcp-task-reassessment-lineage", () => ({ collectReassessmentLineage: mocks.lineage }));
+vi.mock("./backlog/initiative-readiness/canonical-plan-source", async actual => ({
+  ...await actual<object>(), loadCanonicalPlanSource: mocks.plan,
+}));
 import { createPresentReassessmentAuthority } from "./mcp-task-reassessment-authority";
 
 function fixture(persisted = false) {
@@ -72,6 +75,33 @@ function receiptFor(f: ReturnType<typeof fixture>) {
       effectiveAgentGrant: "initiative_design_review", tokenScope: "write", organizationId: "platform", actionKey: "record_initiative_design_review",
       policyVersion: "coworker-authority.v1" }, reason: "Canonical assessment", findingRefs: [], resolvedFindingRefs: [] } };
 }
+describe("specialist successor authority", () => {
+  it("requires the actual architecture writer grant and a reviewer different from the author", async () => {
+    const f = fixture(), binding = f.context.parsed.initiativeReviewBinding;
+    Object.assign(f.context.proof.policy, { schemaVersion: 4 });
+    Object.assign(binding, { gate: "architecture-review", writerToolName: "record_initiative_architecture_review" });
+    f.context.parsed.authorityScope = f.context.parsed.authorityScope.map(scope =>
+      scope === "tool:record_initiative_design_review" ? "tool:record_initiative_architecture_review" : scope);
+    await expect(f.validate(f.tx as never, f.context as never)).rejects.toMatchObject({ code: "reassessment-authority-unproven" });
+    f.reviewer.toolGrants.push({ grantKey: "initiative_architecture_review" });
+    await expect(f.validate(f.tx as never, f.context as never)).resolves.toBeUndefined();
+    f.reviewer.agentId = f.actor.agentId;
+    await expect(f.validate(f.tx as never, f.context as never)).rejects.toMatchObject({ code: "reassessment-authority-unproven" });
+  });
+  it("checks current canonical plan and baseline inside the same transaction", async () => {
+    const f = fixture(), binding = f.context.parsed.initiativeReviewBinding;
+    Object.assign(f.context.proof.policy, { schemaVersion: 4 });
+    Object.assign(binding, { gate: "plan-review", expectedCurrentBaselineId: "baseline-current" });
+    mocks.plan.mockResolvedValue({ baselineId: "baseline-old", artifactRef: binding.artifactRef });
+    await expect(f.validate(f.tx as never, f.context as never)).rejects.toMatchObject({ code: "reassessment-source-changed" });
+    expect(mocks.plan).toHaveBeenCalledWith({ itemId: binding.itemId, repositoryFullName: f.room.repositoryFullName, db: f.tx });
+    mocks.plan.mockResolvedValue({ baselineId: "baseline-current", artifactRef: { ...binding.artifactRef, providerBlobId: "d".repeat(40) } });
+    await expect(f.validate(f.tx as never, f.context as never)).rejects.toMatchObject({ code: "reassessment-source-changed" });
+    mocks.plan.mockResolvedValue({ baselineId: "baseline-current", artifactRef: binding.artifactRef });
+    await expect(f.validate(f.tx as never, f.context as never)).resolves.toBeUndefined();
+  });
+});
+
 function exhaustedProgress(kind: "wait" | "escalation" = "wait") {
   return kind === "wait"
     ? { terminalWriterWait: { schemaVersion: 1, kind: "missing-terminal-writer", writerToolName: "record_initiative_design_review",
