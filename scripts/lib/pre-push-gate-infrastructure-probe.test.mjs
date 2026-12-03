@@ -240,6 +240,9 @@ for (const reason of [
   "host-probe-unreadable:availableMemoryBytes,sustainedCpuPercent",
   "host-imagined-low",
   "host-observation-stale",
+  "host-memory-unmeasurable",
+  "host-cpu-unmeasurable",
+  "host-disk-unmeasurable",
   "",
   undefined,
 ]) {
