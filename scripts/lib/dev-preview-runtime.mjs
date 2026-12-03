@@ -42,7 +42,7 @@ export async function assertAdmittedWorktreePath(admittedPath, worktree) {
   if (canonicalPath !== worktree) throw new Error('preview_admission_binding_mismatch');
 }
 
-export function previewOverride({ worktree, sha, leaseId, cloneImage, declarationPath }) {
+export function previewOverride({ worktree, sha, leaseId, cloneImage, declarationPath, fixturePreflight }) {
   const service = () => ({
     volumes: [{ type: 'bind', source: worktree, target: '/workspace' }],
     labels: { 'dpf.preview.lease': leaseId, 'dpf.preview.sha': sha },
@@ -56,6 +56,18 @@ export function previewOverride({ worktree, sha, leaseId, cloneImage, declaratio
     init.labels['dpf.preview.clone-image'] = cloneImage;
   }
   const portal = service();
+  if (fixturePreflight) {
+    Object.assign(init.environment, {
+      DPF_PREVIEW_ISOLATED_FIXTURE: '1',
+      DPF_PREVIEW_FIXTURE_ASSISTANT: fixturePreflight.assistantId,
+      DPF_PREVIEW_FIXTURE_CLIENT: fixturePreflight.clientId,
+      DPF_PREVIEW_FIXTURE_REDIRECT: fixturePreflight.redirect,
+      DPF_PREVIEW_FIXTURE_EXPIRES: fixturePreflight.expiresAt,
+    });
+    portal.environment.DPF_PREVIEW_ISOLATED_FIXTURE = '1';
+    portal.environment.DPF_PREVIEW_FIXTURE_ASSISTANT = fixturePreflight.assistantId;
+    portal.environment.DPF_PREVIEW_FIXTURE_CLIENT = fixturePreflight.clientId;
+  }
   portal.ports = [{ host_ip: '127.0.0.1', published: '3001', target: 3000, protocol: 'tcp' }];
   if (declarationPath) portal.volumes.push(previewDeclarationMount(declarationPath));
   return { services: { 'dev-init': init, 'dev-portal': portal } };
@@ -81,7 +93,7 @@ function assertPreviewPorts(ports, actual = false) {
   if (!valid) throw new Error(actual ? 'preview_actual_port_binding_mismatch' : 'preview_port_binding_mismatch');
 }
 
-export function assertPreviewConfig(config, { worktree, sha, leaseId, declarationPath }) {
+export function assertPreviewConfig(config, { worktree, sha, leaseId, declarationPath, fixturePreflight }) {
   for (const name of ['dev-init', 'dev-portal']) {
     const service = config.services?.[name];
     const mount = service?.volumes?.find(volume => volume.target === '/workspace');
@@ -93,6 +105,20 @@ export function assertPreviewConfig(config, { worktree, sha, leaseId, declaratio
   assertPreviewPorts(config.services['dev-portal'].ports);
   assertPreviewDeclarationMount(config.services['dev-portal'].volumes, { declarationPath });
   const init = config.services['dev-init'].environment;
+  const portalEnv = config.services['dev-portal'].environment;
+  if (fixturePreflight) {
+    for (const env of [init, portalEnv]) {
+      if (env.DPF_PREVIEW_ISOLATED_FIXTURE !== '1'
+          || env.DPF_PREVIEW_FIXTURE_ASSISTANT !== fixturePreflight.assistantId
+          || env.DPF_PREVIEW_FIXTURE_CLIENT !== fixturePreflight.clientId) {
+        throw new Error('preview_fixture_configuration_mismatch');
+      }
+    }
+    if (init.DPF_PREVIEW_FIXTURE_REDIRECT !== fixturePreflight.redirect
+        || init.DPF_PREVIEW_FIXTURE_EXPIRES !== fixturePreflight.expiresAt) throw new Error('preview_fixture_configuration_mismatch');
+  } else if ([init, portalEnv].some(env => env.DPF_PREVIEW_ISOLATED_FIXTURE === '1')) {
+    throw new Error('preview_fixture_configuration_unadmitted');
+  }
   if (!init.CONTRIBUTOR_PREVIEW_PASSWORD || !init.PRODUCTION_DATABASE_URL || !init.DATABASE_URL
       || init.PRODUCTION_DATABASE_URL === init.DATABASE_URL) throw new Error('preview_prerequisites_incomplete');
   if (config.services['dev-portal'].environment.DATABASE_URL !== init.DATABASE_URL) throw new Error('preview_portal_database_mismatch');
@@ -480,7 +506,16 @@ async function runAdmittedPreview(env, cleanupState) {
   const cloneDigest = createHash('sha256').update(await readFile(resolve(worktree, 'packages/db/src/sanitized-clone.ts'))).digest('hex');
   await assertPreviewInitializerImage(runner, portals[0], cloneDigest);
   const declaration = await createPreviewDeclaration({ worktree, stateDirectory: dirname(statePath) });
-  const identity = { worktree, sha, leaseId, cloneImage: canonical.Image, declarationPath: declaration.path };
+  const fixturePreflight = env.DPF_DEV_PORTAL_ISOLATED_FIXTURE === '1' ? {
+    assistantId: env.DPF_DEV_PORTAL_FIXTURE_ASSISTANT,
+    clientId: env.DPF_DEV_PORTAL_FIXTURE_CLIENT,
+    redirect: env.DPF_DEV_PORTAL_FIXTURE_REDIRECT,
+    expiresAt: env.DPF_DEV_PORTAL_LEASE_EXPIRES_AT,
+  } : undefined;
+  if (fixturePreflight && Object.values(fixturePreflight).some(value => typeof value !== 'string' || !value)) {
+    throw new Error('preview_fixture_prerequisites_missing');
+  }
+  const identity = { worktree, sha, leaseId, cloneImage: canonical.Image, declarationPath: declaration.path, fixturePreflight };
   const overridePath = resolve(dirname(statePath), `preview-${randomBytes(12).toString('hex')}.yaml`);
   const base = ['compose', '-p', state.composeProjectName || 'dpf', '--project-directory', root, '--env-file', envFile,
     ...files.flatMap(file => ['-f', file]), '-f', overridePath, '--profile', 'dev'];
@@ -522,6 +557,8 @@ async function runAdmittedPreview(env, cleanupState) {
     if (env.DPF_DEV_PORTAL_S5_REHEARSAL === "1" && admitted.environmentKey !== "active-candidate") {
       throw new Error("preview_attestation_lease_lane_unverified");
     }
+    if (fixturePreflight && (Date.parse(fixturePreflight.expiresAt) > Date.parse(admitted.expiresAt)
+        || !(Date.parse(fixturePreflight.expiresAt) > Date.now()))) throw new Error('preview_fixture_lease_expiry_mismatch');
     await assertAdmittedWorktreePath(admitted.worktreePath, worktree);
     cleanupState.binding = admitted;
     const config = JSON.parse(await compose(['config', '--format', 'json']));

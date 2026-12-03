@@ -12,7 +12,7 @@ import { Client } from "pg";
 import { withSanitizedCursorBatches, type CloneFetchMetrics, type CloneBatchReader } from "./sanitized-clone-batches";
 import { buildSanitizedInsertStatements, quoteIdentifier, type ColumnTypeInfo } from "./sanitized-clone-sql";
 export { prepareInsertParameter, quoteIdentifier, type ColumnTypeInfo } from "./sanitized-clone-sql";
-import { provisionContributorPreviewAdmin, requireContributorPreviewPassword } from "./contributor-preview-auth";
+import { INVALIDATED_PASSWORD_HASH, provisionContributorPreviewAdmin, provisionContributorPreviewFixture, requireContributorPreviewPassword } from "./contributor-preview-auth";
 
 // -- Obfuscation Helpers --
 
@@ -41,8 +41,6 @@ const PII_FIELDS: Record<string, (val: string | null, idx: number) => string> = 
 };
 
 export { PII_FIELDS };
-
-const INVALIDATED_PASSWORD_HASH = "$2a$10$devhashplaceholdernotreal000000000000000000000";
 
 export function obfuscateField(
   value: string | null | undefined,
@@ -369,6 +367,8 @@ export async function runSanitizedClone(): Promise<void> {
 
         await resetCloneInstallationIdentity(dev);
         await provisionContributorPreviewAdmin(dev, previewPassword);
+        const fixture = await provisionContributorPreviewFixture(dev, process.env);
+        if (fixture) console.log("DPF_PREVIEW_FIXTURE_ATTESTATION " + JSON.stringify(fixture));
       },
     );
 

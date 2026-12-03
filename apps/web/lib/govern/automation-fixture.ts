@@ -1,3 +1,4 @@
+import { isPlatformAutomationPersona } from "./automation-persona-identity";
 import { randomBytes, randomUUID } from "node:crypto";
 import { prisma, type Prisma, type AutomationPersonaProfile } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
@@ -237,4 +238,72 @@ export async function retireExpiredFixtures() {
   const value = last ? { id: last.id, expiry: last.automationExpiresAt!.toISOString() } : {};
   await prisma.platformConfig.upsert({ where: { key }, create: { key, value }, update: { value } });
   return { scanned: users.length, outcomes };
+}
+
+/** Only the initializer's disposable runtime-verification records may enter this path. */
+export async function readIsolatedPreviewFixture(
+  db: Prisma.TransactionClient,
+  input: { leaseId: string; sourceSha: string; baseUrl: string; nextPath: string; now: Date; env: Record<string, string | undefined>; readText?: (path: string) => Promise<string> },
+) {
+  const { automationOAuthConsentFor } = await import("@/lib/auth/oauth-automation-consent");
+  const { canonicalResourceUri } = await import("@/lib/auth/oauth-metadata");
+  const { eligibleOAuthCoworkers } = await import("@/lib/auth/oauth-identity-binding");
+  const resolution = await loadEnvironmentClassResolution({
+    readConfig: async key => (await db.platformConfig.findUnique({ where: { key } }))?.value ?? null,
+  }, { env: input.env, readText: input.readText });
+  if (!["development", "test"].includes(resolution.environmentClass)
+    || input.env.DPF_PREVIEW_ISOLATED_FIXTURE !== "1"
+    || !input.leaseId || !/^[a-f0-9]{40}$/.test(input.sourceSha)
+    || input.env.DPF_PREVIEW_LEASE_ID !== input.leaseId || input.env.DPF_PREVIEW_SOURCE_SHA !== input.sourceSha) return null;
+  const base = URL.canParse(input.baseUrl) ? new URL(input.baseUrl) : null;
+  if (!base || base.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(base.hostname)
+    || base.port !== "3001" || base.username || base.password || base.pathname !== "/" || base.search || base.hash) return null;
+  const consent = automationOAuthConsentFor(input.nextPath);
+  if (!consent) return null;
+  const records = await db.runtimeVerification.findMany({
+    where: { kind: "ux", status: "running", command: `isolated-preview-fixture:${input.leaseId}` },
+    take: 2,
+    select: { result: true, automationUsers: { take: 2, select: {
+      id: true, email: true, isActive: true, isSuperuser: true, automationProfile: true,
+      automationExpiresAt: true, groups: { select: { platformRole: { select: { roleId: true } } } },
+    } } },
+  });
+  if (records.length !== 1 || records[0]?.automationUsers.length !== 1) return null;
+  const record = records[0];
+  const proof = record.result;
+  const user = record.automationUsers[0]!;
+  const resourceRef = canonicalResourceUri(base.origin);
+  if (!isRecord(proof) || proof.isolated !== true || proof.disposable !== true
+    || proof.leaseId !== input.leaseId || proof.sourceSha !== input.sourceSha || proof.resourceRef !== resourceRef
+    || proof.userId !== user.id || proof.email !== user.email || isPlatformAutomationPersona(user.email) || proof.clientId !== consent.clientId
+    || typeof proof.assistantId !== "string" || proof.assistantId !== input.env.DPF_PREVIEW_FIXTURE_ASSISTANT
+    || proof.clientId !== input.env.DPF_PREVIEW_FIXTURE_CLIENT || typeof proof.clientRowId !== "string"
+    || !Array.isArray(proof.roleIds) || proof.roleIds.length !== 1 || proof.roleIds[0] !== "HR-600"
+    || !user.isActive || user.isSuperuser || user.automationProfile !== "employee"
+    || !user.automationExpiresAt || user.automationExpiresAt <= input.now
+    || user.groups.length !== 1 || user.groups[0]?.platformRole.roleId !== "HR-600") return null;
+  const client = await db.oAuthClient.findUnique({ where: { id: proof.clientRowId }, select: {
+    oAuthClientId: true, revokedAt: true, clientSecretHash: true, clientSecretEnc: true,
+    registrationKind: true, ownerUserId: true, agentId: true, allowedScopes: true, redirectUris: true,
+  } });
+  if (!client || client.oAuthClientId !== consent.clientId || client.revokedAt
+    || client.clientSecretHash || client.clientSecretEnc || client.registrationKind !== "preregistered"
+    || client.ownerUserId !== null || client.agentId !== null || client.allowedScopes.length === 0
+    || client.allowedScopes.some(scope => !["dpf.read", "dpf.work"].includes(scope))
+    || client.redirectUris.length === 0 || client.redirectUris.some(value => {
+      if (!URL.canParse(value)) return true;
+      const redirect = new URL(value);
+      return redirect.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(redirect.hostname)
+        || !redirect.port || !!(redirect.username || redirect.password || redirect.search || redirect.hash);
+    })) return null;
+  const bindings = await db.authorityBinding.findMany({
+    where: { oauthUserId: user.id, oauthPurpose: "delegation", status: "active" },
+    take: 2,
+    select: { oauthClientId: true, resourceRef: true, appliedAgent: { select: { agentId: true } } },
+  });
+  if (bindings.length !== 1 || bindings[0]?.oauthClientId !== proof.clientRowId
+    || bindings[0].resourceRef !== resourceRef || bindings[0].appliedAgent?.agentId !== proof.assistantId) return null;
+  const eligible = await eligibleOAuthCoworkers(user.id, proof.clientRowId, resourceRef, db);
+  if (eligible.length !== 1 || eligible[0]?.agentId !== proof.assistantId) return null;
+  return { userId: user.id, email: user.email, expiresAt: user.automationExpiresAt, assistantId: proof.assistantId, consent };
 }

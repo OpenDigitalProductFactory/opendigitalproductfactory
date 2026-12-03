@@ -1,3 +1,5 @@
+import { boundReviewAttemptCoverage, reviewAttemptObserver } from "./semantic-review-attempt-store";
+import type { ReviewAttemptObserver } from "../routing/request-attempt-observer";
 import { classifyDispatchFailure } from "../inference/dispatch-failure-class";
 import { executionUncertaintyFromError } from "../shared/execution-uncertainty";
 import { randomUUID } from "node:crypto";
@@ -12,11 +14,13 @@ import type { SemanticReviewRequest } from "./semantic-review-request";
 import { readPersistedSemanticReviewRequest as requestFor } from "./semantic-review-request-store";
 import { verifySemanticReviewAuthority } from "./semantic-review-authority";
 import { dispatchRoutedSemanticReview } from "./routed-semantic-review";
+import { RouteChainExhaustedError } from "../routing/fallback-terminal-outcome";
 import { runSemanticChangeReview } from "./semantic-change-review-operation";
 import { restoreSemanticReviewCheckpoint, WORKROOM_PAYLOAD_BOUNDARY_REASON, type SemanticReviewResult } from "./semantic-change-review";
 import { resolveFailureAnalysisEvidence } from "./failure-analysis-evidence";
 import { validateFailureAnalysis } from "./failure-analysis";
 import { withInferenceOrigin } from "@/lib/inference/inference-admission";
+import { AgentAllowanceExhaustedError } from "@/lib/inference/budget-gate";
 import { withGovernedInferenceDeadline } from "@/lib/routing/governed-inference-deadline";
 
 import { SEMANTIC_REVIEW_HEARTBEAT_STALE_MS as STALE_MS } from "./semantic-review-request";
@@ -90,15 +94,16 @@ function safeBranchFailure(error: unknown, agentId: string, phase: BranchPhase) 
   const name = error instanceof Error ? error.name : null;
   const knownKinds = ["Error", "TypeError", "RangeError", "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError", "PrismaClientValidationError", "GovernedInferenceDeadlineError", "NativeCliExecutionUncertainError", "NoEligibleEndpointsError", "AgentAllowanceExhaustedError"];
   const knownCodes = ["P2002", "P2024", "P2028", "P2034", "ETIMEDOUT", "ECONNRESET", "INFERENCE_PARENT_STOPPED"];
-  return { agentId, phase, errorKind: name && knownKinds.includes(name) ? name : "unclassified",
+  const exhausted = error instanceof RouteChainExhaustedError ? error : null;
+  return { agentId, phase, errorKind: exhausted ? exhausted.name : name && knownKinds.includes(name) ? name : "unclassified",
+    ...(exhausted ? { providerDispatch: exhausted.providerDispatch, candidateOutcomes: exhausted.candidateOutcomes } : {}),
     errorCode: typeof record.code === "string" && knownCodes.includes(record.code) ? record.code : null,
     ...(error instanceof NoEligibleEndpointsError && readRoutingEligibility(error.eligibility)
       ? { routingEligibility: readRoutingEligibility(error.eligibility)! } : {}),
     ...(classifyDispatchFailure(error).code === "execution-uncertain"
       ? { executionUncertainty: executionUncertaintyFromError(error) } : {}),
     // BI-F3B6713F: refused by the platform's own allowance before dispatch.
-    ...(name === "AgentAllowanceExhaustedError" && typeof record.resetAt === "string"
-      ? { allowanceResetAt: record.resetAt } : {}) };
+    ...(error instanceof AgentAllowanceExhaustedError ? { allowanceResetAt: error.resetAt } : {}) };
 }
 
 /** A branch the paid allowance refused before any provider was asked: no outcome is uncertain. */
@@ -110,8 +115,8 @@ function allowanceRefusal(failure: ReturnType<typeof safeBranchFailure> | undefi
 export const DAILY_ALLOWANCE_USED_ACTION = "Today's allowance for paid AI is used. Submit a fresh review after it resets, or after an owner raises it in Admin > Platform Development > Paid AI allowance.";
 
 async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generation: string,
-  agentId: string, execute: () => Promise<SemanticReviewResult>,
-  onPhase: (phase: BranchPhase) => void): Promise<SemanticReviewResult> {
+  agentId: string, execute: (observer?: ReviewAttemptObserver) => Promise<SemanticReviewResult>,
+  onPhase: (phase: BranchPhase) => void, executorRef: string | null): Promise<SemanticReviewResult> {
   const recoveryAttempt = state(row).recoveryAttempt ?? 0;
   if (typeof recoveryAttempt !== "number" || !Number.isSafeInteger(recoveryAttempt) || recoveryAttempt < 0 || recoveryAttempt > MAX_DISPATCH_ATTEMPTS) {
     throw new Error("semantic-review-recovery-counter-invalid");
@@ -121,7 +126,7 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
   const deadlineAt = reviewDeadline(row, packet);
   const prior = await checkpointTransaction(deadlineAt, async (tx) => {
     await assertFence(tx, row.taskRunId, generation);
-    const superseded: Array<{ taskNodeId: string; output: Record<string, unknown>; providerOutcome: "unknown" | "inconclusive" }> = [];
+    const superseded: Array<{ taskNodeId: string; output: Record<string, unknown>; providerOutcome: "unknown" | "inconclusive" | "not-dispatched" }> = [];
     for (let attempt = recoveryAttempt; attempt >= 0; attempt -= 1) {
       const node = await tx.taskNode.findUnique({ where: { taskNodeId: nodeId(attempt) } });
       if (!node) continue;
@@ -135,7 +140,8 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
         continue;
       }
       if (attempt === recoveryAttempt || node.status === "completed") throw new Error("semantic-review-provider-outcome-uncertain");
-      if (node.status !== "superseded") superseded.push({ taskNodeId: node.taskNodeId, output, providerOutcome: "unknown" });
+      if (node.status !== "superseded") superseded.push({ taskNodeId: node.taskNodeId, output,
+        providerOutcome: output.requestDigest === packet.digest && output.providerOutcome === "not-dispatched" ? "not-dispatched" : "unknown" });
     }
     const predecessorId = state(row).predecessorTaskRunId;
     if (typeof predecessorId === "string") {
@@ -187,7 +193,10 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
         return current?.status === "working" && state(current).generation === generation
           && await verifySemanticReviewAuthority(packet, row.taskRunId);
       },
-    }, execute);
+    }, () => execute(reviewAttemptObserver({
+      taskRunId: row.taskRunId, taskNodeId, requestDigest: packet.digest, generation,
+      ...(packet.input.identity.sourceHeadSha ? { sourceHeadSha: packet.input.identity.sourceHeadSha } : {}),
+    }, executorRef, tx => assertFence(tx, row.taskRunId, generation))));
   }
   catch (error) {
     // Only a direct typed pre-dispatch refusal proves no provider work began.
@@ -211,7 +220,7 @@ async function checkpointBranch(row: Run, packet: SemanticReviewRequest, generat
         // The allowance error reaches here only when every endpoint refused before dispatch.
         const failure = safeBranchFailure(error, agentId, "provider-call");
         await tx.taskNode.update({ where: { taskNodeId }, data: { status: "failed", completedAt: new Date(),
-          outputSnapshot: json({ requestDigest: packet.digest, providerOutcome: allowanceRefusal(failure) ? "not-dispatched" : "unknown",
+          outputSnapshot: json({ requestDigest: packet.digest, providerOutcome: allowanceRefusal(failure) || failure.providerDispatch === "not-started" ? "not-dispatched" : "unknown",
             failure }) } });
       });
       throw error;
@@ -276,6 +285,10 @@ export async function retryPersistedSemanticReview(taskRunId: string, operatorUs
   const budget = semanticReviewRecoveryBudget(reviewDeadline(row, packet), previousAttempt);
   const recordedNodes = await prisma.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
   if (recordedNodes.length > 100) throw new Error("semantic-review-checkpoint-limit-exceeded");
+  if (recordedNodes.some(node => boundReviewAttemptCoverage(node, { taskRunId, requestDigest: packet.digest,
+    sourceHeadSha: packet.input.identity.sourceHeadSha })?.settled === false)) {
+    throw new Error("semantic-review-execution-unresolved");
+  }
   if (recordedNodes.some(node => {
     const snapshot = object(node.outputSnapshot);
     return node.status === "completed" && snapshot.requestDigest === packet.digest
@@ -353,7 +366,9 @@ export async function executePersistedSemanticReview(taskRunId: string) {
   }
   const automaticRecovery = ["capacity-restored", "restart-from-persisted-checkpoints"].includes(String(state(row).recoveryReason));
   const reviewRoom = await prisma.workroom.findUnique({ where: { capsuleId: packet.input.identity.capsuleId },
-    select: { id: true, headSha: true, repositoryFullName: true } });
+    select: { id: true, headSha: true, repositoryFullName: true, taskRunId: true, executorRef: true, leaseExpiresAt: true } });
+  const executorRef = reviewRoom?.taskRunId === row.id && (reviewRoom.leaseExpiresAt?.getTime() ?? 0) > Date.now()
+    ? reviewRoom.executorRef : null;
   if (automaticRecovery) {
     if (!currentReviewSource(packet, reviewRoom)) return settle(row, "failed", "review-source-changed", {
       action: "Submit a refreshed immutable review request for the current source.", capacityRecovery: null });
@@ -390,26 +405,32 @@ export async function executePersistedSemanticReview(taskRunId: string) {
     progressPayload: progress(row, { state: "executing", generation }) });
   if (!owned) return { taskRunId, status: "duplicate" };
   return withHeartbeatTicker(taskRunId, async () => {
-    let branchFailure: ReturnType<typeof safeBranchFailure> | undefined;
+    const branchFailures: ReturnType<typeof safeBranchFailure>[] = [];
     const outcome = await withInferenceOrigin("autonomous", () => runSemanticChangeReview(packet.input, {
       legacyContract: packet.schemaVersion === 1,
       dispatch: (prompt, context) =>
       dispatchRoutedSemanticReview(prompt, context, async (agentId, execute) => {
         let phase: BranchPhase = "checkpoint-read";
-        try { return await checkpointBranch(row, packet, generation, agentId, execute, value => { phase = value; }); }
+        try { return await checkpointBranch(row, packet, generation, agentId, execute, value => { phase = value; }, executorRef); }
         catch (error) {
-          branchFailure ??= safeBranchFailure(error, agentId, phase);
+          branchFailures.push(safeBranchFailure(error, agentId, phase));
           throw error;
         }
       }) })).finally(async () => {
         // The dispatcher settles every branch first. Parking inside a branch
         // would revoke siblings' write fences and lose already-paid-for results.
-        if (branchFailure) {
+        if (branchFailures.length) {
           const authorityValid = await verifySemanticReviewAuthority(packet, taskRunId).catch(() => null);
-          const allowance = allowanceRefusal(branchFailure);
+          const uncertain = branchFailures.find(failure => failure.phase !== "provider-call"
+            || (failure.providerDispatch !== "not-started" && !allowanceRefusal(failure)));
+          const branchFailure = uncertain ?? branchFailures[0]!;
           await prisma.$transaction(async tx => {
             const nodes = await tx.taskNode.findMany({ where: { taskRunId: row.id }, take: 101 });
             if (nodes.length > 100) throw new Error("semantic-review-checkpoint-limit-exceeded");
+            const unfinished = nodes.filter(node => node.status === "running");
+            const notDispatched = !uncertain && unfinished.length === 0;
+            const allowance = notDispatched && branchFailures.every(failure => allowanceRefusal(failure))
+              ? allowanceRefusal(branchFailure) : null;
             const routingEligibility = [...semanticReviewNodeEligibility(nodes, packet.digest),
               ...(branchFailure?.routingEligibility ? [branchFailure.routingEligibility] : [])].slice(0, 5);
             const changed = await tx.taskRun.updateMany({ where: fence(taskRunId, generation),
@@ -417,14 +438,17 @@ export async function executePersistedSemanticReview(taskRunId: string) {
                 progressPayload: progress(row, { state: authorityValid === false ? "auth-required" : "input-required", generation,
                 reason: authorityValid === null ? "review-authority-unavailable"
                   : !authorityValid ? "submitting-authority-no-longer-valid"
-                  : allowance ? "reviewer-daily-allowance-used" : "provider-outcome-uncertain", branchFailure,
+                  : allowance ? "reviewer-daily-allowance-used"
+                    : notDispatched ? "review-provider-not-dispatched" : "provider-outcome-uncertain", branchFailure,
+                executionOutcome: notDispatched ? "not-dispatched" : "unknown",
                 ...(routingEligibility.length ? { routingEligibility } : {}),
                 ...(allowance && authorityValid ? { allowanceResetAt: allowance.resetAt } : {}),
                 action: authorityValid === false ? "Restore the submitting authority and reconcile recorded execution before recovery."
                   : allowance && authorityValid ? `${DAILY_ALLOWANCE_USED_ACTION} It resets at ${allowance.resetAt}.`
+                  : notDispatched && authorityValid ? "No failed branch was accepted for inference. Resolve the recorded refusal before requesting recovery."
                   : "Reconcile recorded execution and authority availability before recovery." }) } });
             if (changed.count !== 1) return;
-            for (const node of nodes.filter(node => node.status === "running")) await tx.taskNode.update({ where: { taskNodeId: node.taskNodeId }, data: {
+            for (const node of unfinished) await tx.taskNode.update({ where: { taskNodeId: node.taskNodeId }, data: {
               status: "failed", completedAt: new Date(), outputSnapshot: json({ ...object(node.outputSnapshot),
                 requestDigest: packet.digest, providerOutcome: "unknown", failure: branchFailure }),
             } });
@@ -495,6 +519,7 @@ export async function executePersistedSemanticReview(taskRunId: string) {
         ...object(row.progressPayload), evidenceRecordId: evidence.id, resultClass: outcome.receipt.result.decision,
         semanticReview: { ...state(row), generation, state: recordedStatus, requestDigest: packet.digest,
           reason: inconclusive ? outcome.receipt.result.inconclusiveReason ?? "semantic-review-inconclusive" : null,
+          executionOutcome: null,
           capacityRecovery, boundaryCorrection,
           ...(outcome.receipt.result.inconclusiveReason?.split(",").includes(WORKROOM_PAYLOAD_BOUNDARY_REASON)
             ? { action: WORKROOM_PAYLOAD_BOUNDARY_ACTION } : {}),

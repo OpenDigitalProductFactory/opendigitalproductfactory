@@ -1,3 +1,4 @@
+import { boundReviewAttemptCoverage } from "./semantic-review-attempt-store";
 import { prisma } from "@dpf/db";
 import { isRecord } from "@/lib/shared/coerce";
 import { readRoutingEligibility } from "../inference/routing-exclusion-buckets";
@@ -62,7 +63,7 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
   const now = Date.now();
   const nodes = await prisma.taskNode.findMany({
     where: { taskRun: { taskRunId: row.taskRunId, userId: callerUserId } },
-    select: { taskNodeId: true, status: true, updatedAt: true, outputSnapshot: true },
+    select: { taskNodeId: true, status: true, updatedAt: true, outputSnapshot: true, routeDecision: true, requestContract: true },
     orderBy: { taskNodeId: "asc" }, take: NODE_LIMIT + 1,
   });
   const truncated = nodes.length > NODE_LIMIT;
@@ -92,9 +93,19 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
       taskRunId: row.taskRunId, requestDigest: observation.requestDigest, updatedAt: row.updatedAt }, now) : null;
   const unresolvedNodeIds = visible.filter(node => node.status !== "completed" && node.status !== "superseded")
     .map(node => node.taskNodeId);
-  const coverageComplete = !!proof && !truncated && unresolvedNodeIds.every(id => proof.settledNodeIds.includes(id));
+  const coverage = new Map(visible.map(node => [node.taskNodeId, boundReviewAttemptCoverage(node,
+    { taskRunId: row.taskRunId, requestDigest: observation.requestDigest })]));
+  const coverageComplete = !!proof && !truncated && unresolvedNodeIds.every(id =>
+    proof.settledNodeIds.includes(id) && coverage.get(id)?.settled !== false);
   const remediationReady = coverageComplete && (!observation.eligibilityBlocked || proof!.eligibilityVerified);
+  const unknown = visible.filter(n => unresolvedNodeIds.includes(n.taskNodeId));
+  const bound = unknown.flatMap(n => coverage.get(n.taskNodeId)?.unresolved ?? []);
+  const settlementHandoff = observation.classification === "execution-uncertain" && observation.requestDigest && unknown.length
+    ? { accountableRole: "ai-ops", taskRunId: row.taskRunId, requestDigest: observation.requestDigest,
+      taskNodeIds: unresolvedNodeIds, state: bound.length ? "provider-observation-required" : "missing-attempt-binding", attempts: bound }
+    : null;
   return { ...observation, details: {
+    ...(settlementHandoff ? { settlementHandoff } : {}),
     authority,
     observedAt: new Date(now).toISOString(), taskUpdatedAt: row.updatedAt.toISOString(),
     nodes: visible.map(node => {
@@ -106,7 +117,7 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
         digestMatches, providerOutcome: digestMatches && output.providerOutcome === "not-dispatched" ? "not-dispatched"
           : output.providerOutcome === "inconclusive" ? "inconclusive" : "unknown",
         ...(routingEligibility.length ? { routingEligibility } : {}),
-        settlement: coverageComplete && proof!.settledNodeIds.includes(node.taskNodeId) ? "verified" : "unverified" };
+        settlement: (coverage.get(node.taskNodeId)?.settled ?? (coverageComplete && proof!.settledNodeIds.includes(node.taskNodeId))) ? "verified" : "unverified" };
     }),
     truncated, unresolvedNodeIds,
     remediation: { state: truncated ? "node-limit-exceeded" : remediationReady ? "recorded"
@@ -117,6 +128,7 @@ export async function readSemanticReviewRecovery(row: OwnedTask, callerUserId: s
       nextAction: remediationReady ? "Submit the recorded verification and exact request digest to retry_semantic_review; admission rechecks authority, checkpoints and lineage."
         : observation.classification === "routing-blocked"
           ? "Ask AI Ops to run verify_semantic_review_eligibility for this exact saved review. No unchanged inference retry is authorized."
+          : observation.classification === "not-dispatched" ? observation.nextAction
           : "Reconcile the listed provider executions and record a fresh scoped health verification. Failed or inactive task status does not prove settlement." },
   } };
 }

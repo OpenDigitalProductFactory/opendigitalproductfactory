@@ -16,7 +16,8 @@ import {
   resolveAdoptionBacklogBinding,
   type BacklogBindingReader,
 } from "./adopt-backlog-binding";
-import { branchOccupiedResult, invalidScopeResult } from "./mcp-result-errors";
+import { baseRebindRefusedResult, branchOccupiedResult, invalidScopeResult } from "./mcp-result-errors";
+import type { BaseAncestryVerifier } from "./work-capsule-base-rebind";
 import { adoptWorktreeCapsule } from "./work-capsule-store";
 import type { CapsuleDb, WorkCapsuleActor } from "./work-capsule-store-types";
 import { describeRoomOwnership, establishRoomOwnership, resolveRoomOwnershipPrincipals } from "./room-ownership";
@@ -51,6 +52,8 @@ export async function adoptWorktree(args: {
   resolveUserPrincipalId?: (userId: string) => Promise<string | null>;
   /** Test seam; production asks the repository provider and the recorded Workrooms. */
   resolveCommitDeps?: (repositoryFullName: string) => Promise<SourceCommitResolverDeps>;
+  verifyBaseAncestry?: BaseAncestryVerifier;
+  authorizeBaseRebind?: Parameters<typeof adoptWorktreeCapsule>[0]["authorizeBaseRebind"];
 }): Promise<ToolResult> {
   const { params } = args;
   const title = stringParam(params, "title");
@@ -109,39 +112,36 @@ export async function adoptWorktree(args: {
   const principals = boundBacklogItemId && args.db.workroomParticipant
     ? await resolveRoomOwnershipPrincipals(actor, args.resolveUserPrincipalId ?? syncedUserPrincipalId)
     : null;
-  const transact = args.db.$transaction
-    ? <T>(fn: (tx: CapsuleDb) => Promise<T>) => args.db.$transaction!(fn)
-    : <T>(fn: (tx: CapsuleDb) => Promise<T>) => fn(args.db);
   try {
-    capsule = await transact(async (tx) => {
-      const made = await adoptWorktreeCapsule({
-      db: tx,
+    capsule = await adoptWorktreeCapsule({
+      db: args.db,
       input: {
-        title,
-        objective,
-        repositoryFullName,
-        headBranch,
-        worktreePath,
-        baseBranch: stringParam(params, "baseBranch") ?? null,
+        title, objective, repositoryFullName, headBranch, worktreePath,
+        baseBranch: stringParam(params, "baseBranch"),
         baseSha: shas.data.baseSha,
         headSha: shas.data.headSha,
         executorKind: validatedExecutorKind,
-        executorRef: stringParam(params, "sessionRef") ?? null, // session identity; see the tool schema
+        executorRef: stringParam(params, "sessionRef"),
         backlogItemId: boundBacklogItemId,
         scope: parseScopeInput(params),
       },
       actor,
-      });
-      if (adoptionBindingMismatch({ headBranch, requestedBacklogItemId: boundBacklogItemId, capsule: made })) return made;
-      if (principals) ownership = await establishNewRoomOwnership(tx, made.id, actor, "adopt", undefined, principals);
-      if ("$queryRaw" in tx) {
-        await oweRoomSetup(tx as never, { roomRowId: made.id, capsuleId: made.capsuleId, backlogItemId: made.backlogItemId ?? null, title: made.title, source: "adopt" });
-      }
-      return made;
+      allowBaseRebind: true,
+      verifyBaseAncestry: args.verifyBaseAncestry,
+      authorizeBaseRebind: args.authorizeBaseRebind,
+      afterAdoption: async (tx, made) => {
+        if (adoptionBindingMismatch({ headBranch, requestedBacklogItemId: boundBacklogItemId, capsule: made })) return;
+        if (principals) ownership = await establishNewRoomOwnership(tx, made.id, actor, "adopt", undefined, principals);
+        if ("$queryRaw" in tx) {
+          await oweRoomSetup(tx as never, { roomRowId: made.id, capsuleId: made.capsuleId, backlogItemId: made.backlogItemId ?? null, title: made.title, source: "adopt" });
+        }
+      },
     });
   } catch (error) {
     const occupied = branchOccupiedResult(error);
     if (occupied) return occupied;
+    const refusal = baseRebindRefusedResult(error);
+    if (refusal) return refusal;
     throw error;
   }
 

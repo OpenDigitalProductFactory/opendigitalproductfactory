@@ -90,7 +90,9 @@ export async function issuePreviewAutomationSignIn(input: {
   let result;
   try {
     result = await mintAutomationSignIn({ nextPath: input.nextPath, baseUrl: lease.url,
-      requestedBy: `preview:${lease.leaseId}:${actor.principalId}` }, {
+      requestedBy: `preview:${lease.leaseId}:${actor.principalId}`,
+      ...(environment.DPF_PREVIEW_ISOLATED_FIXTURE === "1"
+        ? { isolatedPreview: { leaseId: lease.leaseId, sourceSha: room.headSha } } : {}) }, {
       db: db as unknown as AutomationSignInDb, env: environment, syncPrincipal: userId => syncUserPrincipal(userId, db),
     });
   } finally { await db.$disconnect(); }

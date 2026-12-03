@@ -533,14 +533,16 @@ re-measure (BI-04AECD8A).
 **Equivalent gate requests are single-flight.** Before admission, the gate
 builds the exact merge-tree evidence plan and fingerprints the host toolchain.
 The server derives one immutable key from repository, integration tree, plan
-digest, toolchain fingerprint, and gate kind; caller session identity is only
-attribution and never part of that key. The first caller owns the queued or
+digest, toolchain fingerprint, gate kind, and the committed review diff digest.
+Caller session identity is only attribution and never part of that key. The first caller owns the queued or
 admitted lease. A later equivalent caller receives `subscribed` and observes
 the canonical execution without renewing, releasing, recording evidence, or
 starting the command. Once the owner links a fresh terminal pass or fail
-receipt, later callers receive `reused` and stop without recomputation.
-Mismatched, inconclusive, or expired evidence remains fail-closed: evidence
-exists and does not fit, which is a real conclusion.
+receipt with the matching review diff digest, later callers receive `reused`.
+An old or different digest is not reusable. The earlier evidence is retained,
+and the new request runs the gate. Local PASS records also need the current
+review diff digest before pregate skips preflight. Expired evidence and records
+bound to a different gate key still cannot satisfy the claim.
 
 **A run that DIED is not a verdict.** A terminal lease carrying no
 evidence record describes an execution that never reported — the executor was
@@ -976,9 +978,12 @@ outside that job. If WMI is unavailable, the queued payload says
 `resumerSurvivesSession: false` and the wait ends with the session. For a queued
 claim whose every waiter has ended, `pregate:status` says "no waiter is alive"
 instead of "queued". That is not a verdict on the diff: re-run `pregate`. While
-a live waiter already holds the same branch and SHA, another pregate does not
-spawn a second resumer; it exits 75 and names `detached-resumer` (BI-F63D8202).
-A branch cut before this fix keeps the old resumer until it is rebased.
+a live gate waiter matches the same branch, full SHA, and exact lease ID,
+another pregate does not spawn a second resumer. A DEV preview waiter for the
+same source does not count, and an observer without a lease binding does not
+prove that a particular lease has a waiter (BI-9828DDCE). This is the resumer
+launch decision. The separate `pregate:status` waiter lookup remains scoped to
+branch and SHA until BI-3A1A5C47.
 
 Typecheck writes a separate `web-typecheck` receipt before `next typegen &&
 tsc --noEmit` starts, heartbeats the compiler descendant tree, memory, and a

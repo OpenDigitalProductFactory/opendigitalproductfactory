@@ -316,6 +316,14 @@ describe("responsesAdapter", () => {
     expect(result.text).toBe("Done.");
   });
 
+  it("keeps the prior sampling retry uncertain after a later admission refusal", async () => {
+    mockFetch.mockResolvedValueOnce(new Response('{"detail":"Unsupported parameter: temperature"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response("Authentication refused", { status: 401 }));
+    await expect(responsesAdapter.execute(makeRequest({ plan: { ...makeRequest().plan, temperature: 0.2 } })))
+      .rejects.toMatchObject({ earlierAttemptMayHaveBeenAccepted: true });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     "tools", "tool_choice", "instructions", "input", "model", "store",
     "max_output_tokens", "reasoning", "previous_response_id",

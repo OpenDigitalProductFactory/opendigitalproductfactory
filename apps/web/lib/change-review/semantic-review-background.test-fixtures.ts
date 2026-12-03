@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   resolveFailureEvidence: vi.fn(), previewReview: vi.fn(),
 }));
 export { mocks };
-vi.mock("@dpf/db", () => ({ prisma: mocks.db }));
+vi.mock("@dpf/db", () => ({ prisma: mocks.db, Prisma: { DbNull: null } }));
 vi.mock("@/lib/observability/heartbeat", () => ({ reserveSubmittedTaskRunWorking: mocks.reserve,
   withHeartbeatTicker: (_id: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("@/lib/observability/external-evidence-store", () => ({ recordExternalEvidenceInStore: mocks.evidence }));

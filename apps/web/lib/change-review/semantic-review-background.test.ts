@@ -8,8 +8,41 @@ import { failureAnalysisFixture } from "./failure-analysis.test-fixtures";
 import { currentInferenceOrigin } from "@/lib/inference/inference-admission";
 import { NativeCliExecutionUncertainError } from "../routing/cli-owned-runner";
 import { LocalProviderCapacityDeferredError } from "@/lib/routing/local-provider-capacity";
+import type { ReviewAttemptObserver } from "../routing/request-attempt-observer";
 import { currentGovernedInferenceDeadline } from "@/lib/routing/governed-inference-deadline";
 describe("durable semantic review worker", () => {
+  it("wires the admitted branch to the durable attempt store before provider effects and permits recovery after unusable completion", async () => {
+    let checkpoint: Record<string, unknown> | null = null;
+    mocks.db.taskNode.create.mockImplementationOnce(async ({ data }) => {
+      checkpoint = { ...data, routeDecision: null }; return { id: "node-new" };
+    });
+    mocks.db.taskNode.findUnique.mockImplementation(async () => checkpoint);
+    mocks.db.taskNode.updateMany.mockImplementation(async ({ data }) => {
+      Object.assign(checkpoint!, data); return { count: 1 };
+    });
+    mocks.db.taskNode.update.mockImplementation(async ({ data }) => {
+      Object.assign(checkpoint!, data); return checkpoint;
+    });
+    mocks.db.taskNode.findMany.mockImplementation(async () => checkpoint ? [checkpoint] : []);
+    mocks.dispatch.mockImplementation(async (_prompt, _context, branch) => branch("change-reviewer", async (observer: ReviewAttemptObserver) => {
+      expect(observer.review).toMatchObject({ taskRunId: "TR-1", taskNodeId: "semantic-review:TR-1:change-reviewer",
+        requestDigest: state.packet.digest, generation: expect.any(String) });
+      const attempt = { ...observer.review, attemptId: "attempt", traceId: "trace", providerId: "provider",
+        providerConnectionId: "account", modelId: "model" };
+      await observer.bindAttempt(attempt, { state: "unknown", reason: "provider-observation-unavailable" });
+      expect(checkpoint).toMatchObject({ routeDecision: { semanticReviewSettlement: { attempts: [{ ...attempt }] } } });
+      state.providerCalls++;
+      await observer.observeAttempt!(attempt, { state: "completed", responseId: "attempt", kind: "empty" });
+      return { decision: "inconclusive", issues: [], summary: "Empty provider response", inconclusiveReason: "review-response-truncated" };
+    }));
+    await executePersistedSemanticReview("TR-1");
+    expect(state.providerCalls).toBe(1);
+    expect(state.row.status).toBe("input-required");
+    expect(checkpoint).toMatchObject({ status: "completed" });
+    expect(await retryPersistedSemanticReview("TR-1", "user-1", true)).toMatchObject({ newTaskRunId: "TR-1" });
+    expect(state.providerCalls).toBe(1);
+  });
+
   it("does not treat an error-name lookalike as proof no provider started", async () => {
     mocks.dispatch.mockImplementation(async (_prompt, _context, branch) => branch("change-reviewer", async () => {
       throw Object.assign(new Error("counterfeit capacity refusal"), { name: "LocalProviderCapacityDeferredError", reason: "local-runner-busy" });

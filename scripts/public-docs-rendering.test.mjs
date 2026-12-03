@@ -112,6 +112,14 @@ test("diagram paths reject traversal and markup-bearing source paths", () => {
   );
 });
 
+test("GitHub Pages cannot infer a subpath for the public site", () => {
+  const config = fs.readFileSync(path.join(repoRoot, "docs", "_config.yml"), "utf8");
+  const baseurls = config.match(/^baseurl[ \t]*:.*$/gm) ?? [];
+
+  assert.equal(baseurls.length, 1, 'Declare baseurl: "" once in docs/_config.yml.');
+  assert.match(baseurls[0], /^baseurl[ \t]*:[ \t]*(""|'')[ \t]*(?:#.*)?$/);
+});
+
 test("Jekyll passes its build-time source path without reading DOM text", () => {
   const layout = fs.readFileSync(
     path.join(repoRoot, "docs", "_layouts", "default.html"),

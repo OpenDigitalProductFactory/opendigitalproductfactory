@@ -42,6 +42,7 @@ export async function settleTerminalGateLease(input: {
   tx: EvidenceTx;
   lease: LeaseRow;
   claimKey: string;
+  reviewDiffDigest?: string;
   now: Date;
   ttlMs: number;
 }): Promise<TerminalGateLeaseOutcome> {
@@ -52,6 +53,7 @@ export async function settleTerminalGateLease(input: {
     }) : null;
   const projection = await resolveLocalCiTerminalEvidence({
     claimKey: input.claimKey,
+    reviewDiffDigest: input.reviewDiffDigest,
     evidenceRecordId: input.lease.evidenceRecordId,
     now: input.now,
     loadEvidence: async () => evidence,

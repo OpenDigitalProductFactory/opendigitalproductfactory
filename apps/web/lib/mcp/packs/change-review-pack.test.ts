@@ -221,11 +221,15 @@ describe("change-review MCP pack", () => {
     };
     it("reads the artifact from source and reviews exactly those bytes", async () => {
       const { input } = validReviewInput();
+      const repositoryFullName = "OpenDigitalProductFactory/opendigitalproductfactory";
+      mocks.prisma.workroom.findUnique.mockResolvedValueOnce({ id: "capsule-row-1", ...range,
+        repositoryFullName, pullRequestNumber: 42 });
       mocks.readReviewArtifactFromSource.mockResolvedValue({ ok: true, data: { artifact: input.artifact, root: "/host-dpf" } });
       const out = await changeReviewPack.handlers.review_semantic_change!({ ...withoutArtifact(input), artifactSource: range }, "user-1", { agentId: "codex" });
       expect(out).toMatchObject({ success: true, data: { disposition: "admitted" } });
       expect(mocks.readReviewArtifactFromSource).toHaveBeenCalledWith(expect.objectContaining({
-        source: range, baseTreeHash: input.baseTreeHash, headTreeHash: input.headTreeHash, diffDigest: input.diffDigest }));
+        source: range, baseTreeHash: input.baseTreeHash, headTreeHash: input.headTreeHash, diffDigest: input.diffDigest,
+        publishedPullRequest: { repositoryFullName, number: 42 } }));
       expect(taskRows[0]).toMatchObject({ artifacts: { create: { parts: [{ data: { input: { artifact: input.artifact, artifactSource: range } } }] } } });
     });
     it("recovers a source reference for a pasted code diff only when the Workroom range matches its exact bytes", async () => {
@@ -251,6 +255,16 @@ describe("change-review MCP pack", () => {
       expect(mocks.readReviewArtifactFromSource).toHaveBeenCalledOnce();
       const row = taskRows[0] as { artifacts: { create: { parts: [{ data: { input: object } }] } } };
       expect(row.artifacts.create.parts[0].data.input).not.toHaveProperty("artifactSource");
+    });
+
+    it("explains that prefixed digests are not accepted before reading the diff", async () => {
+      const { input } = validReviewInput();
+      const out = await changeReviewPack.handlers.review_semantic_change!({
+        ...withoutArtifact(input), artifactSource: range, diffDigest: `sha256:${input.diffDigest}`,
+      }, "user-1", { agentId: "codex" });
+      expect(out).toMatchObject({ success: false, error: "invalid_input", message: expect.stringContaining("without a sha256: prefix") });
+      expect(mocks.readReviewArtifactFromSource).not.toHaveBeenCalled();
+      expect(mocks.prisma.taskRun.create).not.toHaveBeenCalled();
     });
 
     it("returns a source refusal before reserving review work, with the server digest", async () => {

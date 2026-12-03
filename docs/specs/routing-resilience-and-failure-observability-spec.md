@@ -76,12 +76,21 @@ positive case remains incomplete.
 The material repo anchors are:
 
 - `apps/web/lib/routing/fallback.ts`
-  - `markModelDegraded()` writes `ModelProfile.modelStatus = "degraded"`.
   - `rateLimitRetried`, `overloadRetried`, and `transientRetried` are scoped to one `callWithFallbackChain()` invocation.
   - The `rate_limit` branch waits up to 60 seconds for the selected endpoint before falling through.
   - Error outcomes are recorded as `RouteOutcome.latencyMs = 0`, so the route outcome row captures the failed attempt but not the wait that preceded the next attempt.
   - A typed local-CI capacity deferral skips a local endpoint without degrading it and preserves an eligible cloud fallback. The policy uses lease ownership; it does not infer RAM consumption from Docker's displayed model residency or conflate GPU VRAM, WSL/shared memory, and Windows physical-memory telemetry.
   - If a cloud call fails and a local fallback is capacity-deferred, the aggregate failure keeps the failed-attempt details and the typed local deferral as its `cause`. Local-only deferral remains a direct typed error. Semantic reviews rely on this provider boundary instead of vetoing eligible cloud routes before dispatch.
+- `apps/web/lib/routing/fallback-runtime-health.ts`
+  - `markModelDegraded()` writes `ModelProfile.modelStatus = "degraded"`.
+- Native semantic review uses the existing generation-fenced settlement
+  attempt to join the decision, outcome and usage ledgers on `traceId`.
+  BI-678F4507 preserves definite pre-admission refusals through chain exhaustion
+  and recovery readback, including prior retries and reconciliation rounds.
+  The bound synchronous review still stops on an unresolved provider request.
+  A returned HTTP status alone, native execution uncertainty and missing usage
+  do not certify that bound request. Local typed admission gates can record
+  their refusal on the existing attempt. No usage or retry grant is fabricated.
 - `apps/web/lib/routing/pipeline-v2.ts`
   - `getExclusionReasonV2()` allows both `active` and `degraded` endpoints through the hard filter.
   - Cost-per-success ranking then applies the normal endpoint scoring path.

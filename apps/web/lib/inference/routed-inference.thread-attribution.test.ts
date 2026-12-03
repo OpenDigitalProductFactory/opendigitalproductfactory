@@ -26,6 +26,7 @@ vi.mock("@dpf/db", () => ({
     agentActionProposal: {
       findMany: mocks.agentActionProposalFindMany,
     },
+    userFact: { findMany: vi.fn(async () => []) },
   },
 }));
 
@@ -76,6 +77,8 @@ vi.mock("@/lib/routing/provider-suitability/provider-onboarding-data", () => ({
 }));
 
 import { routeAndCall } from "./routed-inference";
+import { ProviderReconciliationRequiredError } from "./provider-reconciliation";
+import { RouteChainExhaustedError, type RouteCandidateOutcome } from "../routing/fallback-terminal-outcome";
 import { createResponseProducer } from "../routing/response-producer";
 
 // BI-CCF1ACBB: RouteAndCallOptions already carried threadId; this is the site
@@ -251,6 +254,28 @@ describe("routeAndCall thread attribution", () => {
       { taskType: "summarization", budgetClass: "minimize_cost", persistDecision: false, interactionMode, agentMessageId: "assistant-id", threadId: "thread-id" });
     expect(result.responseProducer).toEqual(responseProducer);
     expect(mocks.callWithFallbackChain.mock.calls[0]?.[7]).toMatchObject({ agentMessageId: "assistant-id", threadId: "thread-id" });
+  });
+
+  it("holds earlier uncertainty across provider reconciliation without minting usage on a refusal", async () => {
+    const disposition = (attribution: { candidateOutcomes: RouteCandidateOutcome[]; traceId: string }) => {
+      expect(attribution.traceId).toMatch(/^[a-f0-9]{32}$/);
+      return attribution.candidateOutcomes;
+    };
+    mocks.callWithFallbackChain.mockImplementationOnce(async (...args) => {
+      const outcomes = disposition(args[7]);
+      outcomes.push({ providerId: "openai", modelId: "old", refusalClass: "transient", providerDispatch: "unknown" });
+      throw new ProviderReconciliationRequiredError(["openai"], []);
+    }).mockImplementationOnce(async (...args) => {
+      const outcomes = disposition(args[7]);
+      outcomes.push({ providerId: "openai", modelId: "new", refusalClass: "auth", providerDispatch: "not-started" });
+      throw new RouteChainExhaustedError("build-review", [], outcomes);
+    });
+
+    await expect(routeAndCall([{ role: "user", content: "Review this change." }], "You review.", "internal",
+      { taskType: "build-review" })).rejects.toMatchObject({
+      providerDispatch: "unknown", candidateOutcomes: [{ modelId: "old" }, { modelId: "new" }],
+    });
+    expect(mocks.logTokenUsage).not.toHaveBeenCalled();
   });
 
   it("passes threadId as null when the caller does not know the thread", async () => {
