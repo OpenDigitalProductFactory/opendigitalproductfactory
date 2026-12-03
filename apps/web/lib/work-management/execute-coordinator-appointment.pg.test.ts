@@ -153,7 +153,6 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
         } finally { await blocker.query("ROLLBACK"); }
         for (const result of await outcomes) {
           if (result.status === "rejected") throw result.reason;
-          if (!result.value.ok && !/stale/i.test(result.value.error)) throw new Error(result.value.error);
         }
       } finally {
         blocker.release();
@@ -166,6 +165,13 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
         ORDER BY "principalId"`);
       const coordinators = rows.map((row) => row.principalId);
       expect(coordinators, `active coordinators: ${coordinators.join(", ")}`).toHaveLength(1);
+      expect([...settled].sort(), "appointment outcomes").toEqual([
+        "accepted", expect.stringMatching(/^stale_coordinator_generation:/),
+      ]);
+      const { rows: generations } = await pool.query<{ coordinatorDecisionGeneration: number }>(
+        `SELECT "coordinatorDecisionGeneration" FROM "WorkCapsule" WHERE id = 'room'`,
+      );
+      expect(generations[0]?.coordinatorDecisionGeneration).toBe(1);
       if (!recover) return;
 
       // Synthetic wake inputs, not receiver records or dispatch receipts. C3

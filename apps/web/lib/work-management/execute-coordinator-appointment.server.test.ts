@@ -104,14 +104,13 @@ it("holds a same-person roll unless the target is the single current coordinator
   expect(mocks.persist).not.toHaveBeenCalled();
 });
 
-it("holds a session roll when the roller is listed first among two current coordinators", async () => {
-  mocks.participants.mockResolvedValueOnce([
-    { id: "new", principalId: "human-new", roles: ["coordinator"] },
-    { id: "old", principalId: "human-old", roles: ["coordinator"] },
-  ]).mockResolvedValueOnce([
-    { principal: { principalId: "PRN-new" } },
-    { principal: { principalId: "PRN-old" } },
-  ]);
+it.each([
+  ["first", ["new", "old"]],
+  ["last", ["old", "new"]],
+] as const)("holds a session roll when the roller is listed %s among two current coordinators", async (_position, order) => {
+  mocks.participants.mockResolvedValueOnce(order.map((id) => ({
+    id, principalId: `human-${id}`, roles: ["coordinator"],
+  }))).mockResolvedValueOnce(order.map((id) => ({ principal: { principalId: `PRN-${id}` } })));
   const result = await executeCoordinatorAppointment({
     capsuleId: "WC-ONE", principalRef: "PRN-new", replaceExisting: true, reason: null,
     expectedGeneration: 0, commandId: "roll-with-ambiguous-custody", kind: "session-roll",
