@@ -99,6 +99,36 @@ describe("readReviewArtifactFromSource (BI-FC2AF393)", () => {
       .toMatchObject({ ok: false, code: "review-source-commit-unavailable" });
   });
 
+  it("hydrates an exact published PR head missing from a stale checkout without changing that checkout", async () => {
+    const stale = mkdtempSync(join(tmpdir(), "review-source-stale-"));
+    const remote = "https://github.com/OpenDigitalProductFactory/opendigitalproductfactory.git";
+    const fetchRoots: string[] = [];
+    const fixtureGit = async (root: string, args: string[], maxBuffer: number) => {
+      if (args.includes(remote)) fetchRoots.push(root);
+      return execFileSync("git", ["-C", root, ...args.map(arg => arg === remote ? `file://${repo}` : arg)],
+        { maxBuffer, stdio: ["ignore", "pipe", "pipe"] });
+    };
+    try {
+      git("update-ref", "refs/pull/42/head", head);
+      const published = git("ls-remote", repo, "refs/pull/42/head").toString().trim();
+      expect(published).toBe(`${head}\trefs/pull/42/head`);
+      await fixtureGit(stale, ["init", "-q", "--bare"], 4096);
+      await fixtureGit(stale, ["fetch", "-q", "--depth=1", `file://${repo}`, base], 4096);
+      const probe = () => fixtureGit(stale, ["rev-parse", "--verify", "--quiet", `${head}^{tree}`], 4096);
+      await expect(probe()).rejects.toThrow();
+
+      const result = await readReviewArtifactFromSource(request({ roots: [stale], git: fixtureGit,
+        publishedPullRequest: { repositoryFullName: "OpenDigitalProductFactory/opendigitalproductfactory", number: 42 } }));
+      expect(result.ok, result.ok ? undefined : result.code).toBe(true);
+      expect(result).toMatchObject({ ok: true, data: { artifact: expected.toString("utf8") } });
+      expect(fetchRoots).toHaveLength(1);
+      expect(fetchRoots[0]).not.toBe(stale);
+      await expect(probe()).rejects.toThrow();
+    } finally {
+      rmSync(stale, { recursive: true, force: true });
+    }
+  });
+
   it.each(["baseTreeHash", "headTreeHash"])("refuses a %s that does not match the commit", async (key) => {
     expect(await readReviewArtifactFromSource(request({ [key]: "d".repeat(40) })))
       .toMatchObject({ ok: false, code: "review-source-tree-mismatch" });
