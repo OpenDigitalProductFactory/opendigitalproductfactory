@@ -28,7 +28,78 @@ async function runFixture(secret: string, timeoutMs: number, delayMs: number, mi
   return { ...result, retained, home, script };
 }
 
+async function runBackpressuredFixture(id: number) {
+  const home = await mkdtemp(join(tmpdir(), "dpf-cli-auth-"));
+  const promptFile = join(home, "prompt");
+  try {
+    await writeFile(promptFile, "synthetic prompt");
+    const terminal = JSON.stringify({ type: "turn.completed", id, summary: "settled ✓" }) + "\n";
+    const child = `
+      const fs = require('node:fs');
+      fs.readFileSync(0); // Wait for the supervisor to start feeding the prompt.
+      const burst = Buffer.alloc(4096, 'x');
+      try {
+        for (let i = 0; i < 512; i++) fs.writeSync(2, burst);
+        fs.writeSync(2, '\\nlast diagnostic for run ${id}\\n');
+      } catch (error) {
+        fs.writeSync(1, error.code + '\\n');
+        process.exit(101);
+      }
+      fs.writeSync(1, ${JSON.stringify(terminal)});
+    `;
+    const runner = renderOwnedCliRunner({
+      command: process.execPath, args: ["-e", child],
+      home, cwd: home, promptFile, timeoutMs: 5000, env: {},
+    });
+    // Model an outer transport switching its end's write descriptor to
+    // non-blocking after spawn. libuv can reset inherited fds during spawn.
+    // Leave the production supervisor's spawn arguments and lifetime intact.
+    const transport = `
+      const transportCp = require('node:child_process');
+      const transportSpawn = transportCp.spawn;
+      transportCp.spawn = (...args) => {
+        const child = transportSpawn(...args);
+        process.stderr._handle.setBlocking(false);
+        return child;
+      };
+    `;
+    return await new Promise<{ code: number | null; stdout: string; stderr: Buffer }>((resolve, reject) => {
+      const proc = spawn(process.execPath, ["-e", transport + runner], { stdio: ["ignore", "pipe", "pipe"] });
+      const stdout: Buffer[] = [], stderr: Buffer[] = [];
+      proc.stdout.on("data", chunk => stdout.push(chunk));
+      const resume = () => proc.stderr.resume();
+      let drain = setTimeout(resume, 250);
+      proc.stderr.on("data", chunk => {
+        stderr.push(chunk);
+        // Keep draining more slowly than the synchronous child can write.
+        proc.stderr.pause();
+        clearTimeout(drain);
+        drain = setTimeout(resume, 5);
+      });
+      proc.stderr.pause();
+      proc.once("error", error => { clearTimeout(drain); reject(error); });
+      proc.once("close", code => {
+        clearTimeout(drain);
+        resolve({ code, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr) });
+      });
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
 describe("owned CLI lifetime", () => {
+  it.skipIf(process.platform === "win32")("isolates concurrent child stderr from a backpressured non-blocking transport", async () => {
+    const results = await Promise.all([1, 2, 3].map(runBackpressuredFixture));
+    expect(results.map(({ code, stdout }) => ({ code, stdout }))).toEqual([1, 2, 3].map(id => ({
+      code: 0, stdout: JSON.stringify({ type: "turn.completed", id, summary: "settled ✓" }) + "\n",
+    })));
+    for (const [index, { stderr }] of results.entries()) {
+      expect(stderr.length).toBeLessThanOrEqual(64 * 1024);
+      expect(stderr.toString()).toMatch(new RegExp(`last diagnostic for run ${index + 1}\\n$`));
+    }
+  }, 10_000);
+
   it("removes staged credentials when preparation fails before starting a child", async () => {
     const result = await runFixture("fake-preparation", 5000, 1, true);
     expect(result.code).toBe(1);
