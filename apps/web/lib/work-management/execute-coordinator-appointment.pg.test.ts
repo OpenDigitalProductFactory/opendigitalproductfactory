@@ -34,18 +34,44 @@ const databaseUrl = testDatabaseUrl();
 const scope = "WC-APPOINTMENT-RACE";
 const successors = ["PRN-successor-a", "PRN-successor-b"] as const;
 
-async function waitForBothDatabaseWaiters(pool: Pool, names: string[]) {
-  const deadline = Date.now() + 4_000;
+type Waiter = { pid: number; state: string; waitEventType: string | null; waitEvent: string | null; blocking: number[] };
+
+class AppointmentFixtureWaitError extends Error {
+  readonly code = "coordinator_pg_fixture_wait_failed";
+  constructor(reason: string, observed: Waiter[], settled: Array<string | undefined>) {
+    super(`coordinator_pg_fixture_wait_failed: ${reason}; observed=${JSON.stringify(observed)}; settled=${JSON.stringify(settled)}`);
+    this.name = "AppointmentFixtureWaitError";
+  }
+}
+
+async function waitForBothDatabaseWaiters(pool: Pool, pids: number[], blockerPid: number, settled: Array<string | undefined>) {
+  const deadline = Date.now() + 6_000;
+  let observed: Waiter[] = [];
   do {
-    const { rows } = await pool.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE application_name = ANY($1::text[]) AND cardinality(pg_blocking_pids(pid)) > 0`,
-      [names],
+    const { rows } = await pool.query<Waiter>(
+      `SELECT pid, state, wait_event_type AS "waitEventType", wait_event AS "waitEvent",
+         pg_blocking_pids(pid) AS blocking
+       FROM pg_stat_activity WHERE pid = ANY($1::int[]) ORDER BY pid`,
+      [pids],
     );
-    if (rows[0]?.n === names.length) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    observed = rows;
+    if (settled.some((result) => result !== undefined)) {
+      throw new AppointmentFixtureWaitError("appointment settled before the fixture released its row lock", observed, settled);
+    }
+    // On the fenced writer, one appointment can wait behind the other on the
+    // Workroom row. On the old writer, both wait on the incumbent participant.
+    const waitingOnFixture = (pid: number, visited = new Set<number>()): boolean => {
+      if (pid === blockerPid) return true;
+      if (visited.has(pid)) return false;
+      visited.add(pid);
+      const backend = rows.find((row) => row.pid === pid);
+      return backend?.waitEventType === "Lock"
+        && backend.blocking.some((holder) => waitingOnFixture(holder, visited));
+    };
+    if (pids.every((pid) => waitingOnFixture(pid))) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
   } while (Date.now() < deadline);
-  throw new Error("V-RED-1 setup: PostgreSQL did not observe both appointment transactions waiting");
+  throw new AppointmentFixtureWaitError("both appointment PIDs did not block behind the fixture row lock", observed, settled);
 }
 
 describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () => {
@@ -54,11 +80,12 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
     { scenario: "restart fixture: reconnects to the stored generation and applies wake policy to fixture report states", recover: true },
   ])("$scenario", async ({ recover }) => {
     const schema = `dpf_appointment_test_${randomUUID().replaceAll("-", "")}`;
-    const options = `-c search_path=${schema} -c lock_timeout=7000`;
+    const options = `-c search_path=${schema} -c lock_timeout=10000`;
     const pool = new Pool({ connectionString: databaseUrl, options, max: 3 });
-    const names = successors.map((_, i) => `${schema}_${i}`);
-    const clients = names.map((application_name) => new PrismaClient({
-      adapter: new PrismaPg({ connectionString: databaseUrl, options, application_name, max: 1 }, { schema }),
+    // One persistent backend per writer, so the warmed PID is also the one
+    // running the admission read and the real appointment transaction.
+    const clients = successors.map(() => new PrismaClient({
+      adapter: new PrismaPg({ connectionString: databaseUrl, options, max: 1, idleTimeoutMillis: 0 }, { schema }),
     }));
     const context = new AsyncLocalStorage<PrismaClient>();
     binding.current = () => {
@@ -74,7 +101,8 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
         CREATE TYPE "WorkroomParticipantAssignmentSource" AS ENUM ('explicit', 'legacy');
         CREATE TYPE "RecordLifecycle" AS ENUM ('active', 'archived');
         CREATE TABLE "WorkCapsule" (id text PRIMARY KEY, "capsuleId" text UNIQUE NOT NULL,
-          "workItemId" text, "coordinatorDecisionGeneration" int NOT NULL DEFAULT 0);
+          "workItemId" text, "coordinatorDecisionGeneration" int NOT NULL DEFAULT 0,
+          "updatedAt" timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE "Principal" (id text PRIMARY KEY, "principalId" text UNIQUE NOT NULL,
           "displayName" text NOT NULL, status text NOT NULL);
         CREATE TABLE "WorkCapsuleParticipant" (id text PRIMARY KEY, "workroomId" text NOT NULL,
@@ -98,23 +126,30 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
           VALUES ('incumbent-row', 'room', 'incumbent', ARRAY['coordinator']::"WorkroomParticipantRole"[],
             'explicit', 'active', CURRENT_TIMESTAMP)`);
 
+      const pids = await Promise.all(clients.map(async (client) =>
+        (await client.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid));
+      expect(new Set(pids).size).toBe(successors.length);
       const blocker = await pool.connect();
       const calls = [];
+      const settled: Array<string | undefined> = [];
       try {
         await blocker.query("BEGIN");
-        // On today's writer both unlocked reads see the incumbent, then both
-        // write transactions wait here. A serialized writer may instead make
-        // the second call wait behind the first call's Workroom row lock.
-        await blocker.query(`SELECT id FROM "WorkCapsuleParticipant" WHERE id = 'incumbent-row' FOR UPDATE`);
-        for (const [index, principalRef] of successors.entries()) {
-          const input = { capsuleId: scope, principalRef, replaceExisting: true, reason: "V-RED-1 fixture",
-            expectedGeneration: 0, commandId: `replace-${index}` };
-          calls.push(context.run(clients[index]!, () => executeCoordinatorAppointment(input)));
-        }
-        // Attach rejection handlers immediately, including on fixture timeout.
-        const outcomes = Promise.allSettled(calls);
-        try { await waitForBothDatabaseWaiters(pool, names); }
-        finally { await blocker.query("ROLLBACK"); }
+        let outcomes;
+        try {
+          const { rows } = await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+          await blocker.query(`SELECT id FROM "WorkCapsuleParticipant" WHERE id = 'incumbent-row' FOR UPDATE`);
+          for (const [index, principalRef] of successors.entries()) {
+            const input = { capsuleId: scope, principalRef, replaceExisting: true, reason: "V-RED-1 fixture",
+              expectedGeneration: 0, commandId: `replace-${index}` };
+            const call = context.run(clients[index]!, () => executeCoordinatorAppointment(input));
+            // Keep failures from the real writer visible even if it never waits.
+            void call.then((result) => { settled[index] = result.ok ? "accepted" : result.error; },
+              (error: unknown) => { settled[index] = error instanceof Error ? error.message : String(error); });
+            calls.push(call);
+          }
+          outcomes = Promise.allSettled(calls);
+          await waitForBothDatabaseWaiters(pool, pids, rows[0]!.pid, settled);
+        } finally { await blocker.query("ROLLBACK"); }
         for (const result of await outcomes) {
           if (result.status === "rejected") throw result.reason;
           if (!result.value.ok && !/stale/i.test(result.value.error)) throw new Error(result.value.error);
@@ -174,5 +209,5 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
       try { await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
       finally { await pool.end(); }
     }
-  }, 15_000);
+  }, 20_000);
 });
