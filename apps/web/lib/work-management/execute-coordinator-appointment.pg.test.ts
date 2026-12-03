@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
+import { getErrorMessage } from "@/lib/shared/get-error-message";
 import { PrismaClient } from "../../../../packages/db/generated/client/client";
 import { executeCoordinatorAppointment } from "./execute-coordinator-appointment.server";
 import { planRoomWake, readRoomMessageAddressing } from "./room-message-addressing";
@@ -144,7 +145,7 @@ describe.skipIf(!databaseUrl)("coordinator appointment (real PostgreSQL)", () =>
             const call = context.run(clients[index]!, () => executeCoordinatorAppointment(input));
             // Keep failures from the real writer visible even if it never waits.
             void call.then((result) => { settled[index] = result.ok ? "accepted" : result.error; },
-              (error: unknown) => { settled[index] = error instanceof Error ? error.message : String(error); });
+              (error: unknown) => { settled[index] = getErrorMessage(error); });
             calls.push(call);
           }
           outcomes = Promise.allSettled(calls);
