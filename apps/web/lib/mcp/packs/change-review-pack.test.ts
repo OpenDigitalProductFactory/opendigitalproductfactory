@@ -253,6 +253,16 @@ describe("change-review MCP pack", () => {
       expect(row.artifacts.create.parts[0].data.input).not.toHaveProperty("artifactSource");
     });
 
+    it("explains that prefixed digests are not accepted before reading the diff", async () => {
+      const { input } = validReviewInput();
+      const out = await changeReviewPack.handlers.review_semantic_change!({
+        ...withoutArtifact(input), artifactSource: range, diffDigest: `sha256:${input.diffDigest}`,
+      }, "user-1", { agentId: "codex" });
+      expect(out).toMatchObject({ success: false, error: "invalid_input", message: expect.stringContaining("without a sha256: prefix") });
+      expect(mocks.readReviewArtifactFromSource).not.toHaveBeenCalled();
+      expect(mocks.prisma.taskRun.create).not.toHaveBeenCalled();
+    });
+
     it("returns a source refusal before reserving review work, with the server digest", async () => {
       const { input } = validReviewInput();
       mocks.readReviewArtifactFromSource.mockResolvedValue({ ok: false, code: "review-artifact-digest-mismatch",

@@ -101,6 +101,7 @@ export const nonprodLeaseDefinitions: RegisteredToolDefinition[] = [
             integrationTreeSha: { type: "string" },
             evidencePlanDigest: { type: "string" },
             toolchainFingerprint: { type: "string" },
+            reviewDiffDigest: { type: "string", description: "SHA-256 of the committed review diff, in bare hex." },
             gateKind: { type: "string", enum: ["local-integration-ci"] },
           },
           required: [

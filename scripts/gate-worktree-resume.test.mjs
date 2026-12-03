@@ -11,6 +11,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
+import { deriveHydratedResumeGateKey } from "./gate-worktree.mjs";
+import { createPreAdmissionGateIdentity } from "./lib/documentation-evidence-lane.mjs";
+import { readFailureEvidenceBinding } from "./lib/semantic-review-gate.mjs";
+import { deriveGateKey } from "../apps/web/lib/gates/gate-run-identity.ts";
 import { EXIT_SOURCE_DRIFT, EXIT_WAIT_CANCELLED } from "./lib/sandbox-freshness.mjs";
 
 // No real resumer may outlive a test that talks to a stub server.
@@ -260,4 +264,31 @@ test("a resumed partial store keeps its existing claim when only merge-tree obje
   } finally {
     await server.close();
   }
+});
+
+test("hydrated resume recheck binds the queued key to the exact review diff (BI-228253DB)", async (t) => {
+  const { dir, sha } = makeWorktree();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { headTreeHash, diffDigest } = readFailureEvidenceBinding(sha, dir);
+  assert.match(diffDigest, /^[a-f0-9]{64}$/);
+  const leaseId = "NPEL-HYDRATED";
+  const repository = "OpenDigitalProductFactory/opendigitalproductfactory";
+  const contentMetadata = {
+    candidateSha: sha,
+    runLeaseId: leaseId,
+    synthesizedTreeSha: headTreeHash,
+    evidencePlan: { digest: "b".repeat(64) },
+    toolchainFingerprint: "c".repeat(64),
+  };
+  const queuedKey = deriveGateKey(createPreAdmissionGateIdentity({
+    repository,
+    plan: { headTreeSha: headTreeHash, digest: contentMetadata.evidencePlan.digest },
+    toolchainFingerprint: contentMetadata.toolchainFingerprint,
+    reviewDiffDigest: diffDigest,
+  }));
+  const recheck = { repository, contentMetadata, sha, leaseId, reviewDiffDigest: diffDigest };
+  assert.equal(await deriveHydratedResumeGateKey(recheck), queuedKey);
+  assert.notEqual(await deriveHydratedResumeGateKey({ ...recheck, reviewDiffDigest: "f".repeat(64) }), queuedKey);
+  assert.equal(await deriveHydratedResumeGateKey({ ...recheck, reviewDiffDigest: null }), "");
+  assert.equal(await deriveHydratedResumeGateKey({ ...recheck, leaseId: "NPEL-OTHER" }), "");
 });

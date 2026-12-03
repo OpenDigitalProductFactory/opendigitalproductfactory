@@ -30,12 +30,28 @@ const PAT_ENV = {
   DPF_MCP_CLIENT_CREDENTIALS_FILE: NO_CREDENTIALS_FILE,
 };
 
+const HOST_PRESSURE = {
+  observedAt: new Date(1_000).toISOString(), totalMemoryBytes: 64 * 1024 ** 3,
+  availableMemoryBytes: 22 * 1024 ** 3, sustainedCpuPercent: 21, diskFreeBytes: 150 * 1024 ** 3,
+  dockerHealthy: true, convergenceActive: false, fencesHealthy: true, evidenceIsolationHealthy: true,
+};
+
 function baseProbeInput(overrides = {}) {
   return {
     mcpUrl: MCP_URL,
     branch: "fix/x",
     sha: "a".repeat(40),
     worktreePath: "/wt/x",
+    rootClone: "/root/dpf",
+    gitCommonDir: "/root/dpf/.git",
+    candidateGitDir: "/root/dpf/.git/worktrees/x",
+    sampleHostPressure: async (context) => {
+      assert.deepEqual(context, {
+        rootClone: "/root/dpf", gitCommonDir: "/root/dpf/.git",
+        candidateGitDir: "/root/dpf/.git/worktrees/x", env: PAT_ENV,
+      });
+      return HOST_PRESSURE;
+    },
     portalUrl: "http://localhost:3001",
     ports: [3001, 5433],
     env: PAT_ENV,
@@ -117,6 +133,7 @@ test("probe: a failed claim yields evidence naming the tool, the failure and nev
   assert.equal(calls[0].tool, PROBE_TOOL);
   assert.equal(calls[0].args.environmentKey, "local-integration-ci");
   assert.equal(calls[0].args.branchName, "fix/x");
+  assert.deepEqual(calls[0].args.hostPressure, HOST_PRESSURE);
   assert.equal(result.evidence.code, GATE_INFRASTRUCTURE_UNAVAILABLE_CODE);
   assert.equal(result.evidence.tool, PROBE_TOOL);
   assert.equal(result.evidence.kind, "credential-rejected");
@@ -176,6 +193,46 @@ test("probe: a queued claim on a closed pool is infrastructure evidence and the 
   assert.equal(classifyGateInfrastructureEvidence(result.evidence).ok, true);
   assert.equal(calls[1].tool, PROBE_RELEASE_TOOL);
   assert.equal(calls[1].args.leaseId, "NPEL-CLOSED");
+});
+
+test("probe: sampleless zero-capacity readback from an older portal is not override evidence", async () => {
+  const calls = [];
+  const call = async (tool) => {
+    calls.push(tool);
+    if (tool === PROBE_RELEASE_TOOL) return { success: true };
+    return { success: true, data: {
+      admission: { status: "queued" },
+      lease: { leaseId: "NPEL-NO-EVIDENCE" },
+      poolPolicy: { effectiveCapacity: 0, rollbackReason: "host-observation-unmeasurable" },
+    } };
+  };
+  const result = await probeGateInfrastructure(baseProbeInput({ call }));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "host-sample-unavailable");
+  assert.deepEqual(calls, [PROBE_TOOL, PROBE_RELEASE_TOOL]);
+  assert.match(result.refusal, /resample/i);
+});
+
+test("probe: a local sampling failure cannot become a transport override", async () => {
+  let called = false;
+  const result = await probeGateInfrastructure(baseProbeInput({
+    sampleHostPressure: async () => { throw new Error("fetch failed"); },
+    call: async () => { called = true; },
+  }));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "host-sample-unavailable");
+  assert.equal(called, false);
+});
+
+test("probe: incomplete numeric measurements cannot establish a closed pool", async () => {
+  let called = false;
+  const result = await probeGateInfrastructure(baseProbeInput({
+    sampleHostPressure: async () => ({ ...HOST_PRESSURE, diskFreeBytes: undefined }),
+    call: async () => { called = true; },
+  }));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "host-sample-unavailable");
+  assert.equal(called, false);
 });
 
 test("probe: a queued claim still means the pool answers — refused, nothing left behind silently", async () => {

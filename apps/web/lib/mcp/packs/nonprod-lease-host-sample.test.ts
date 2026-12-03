@@ -44,6 +44,7 @@ describe("local-CI claim host sample preflight", () => {
     });
     expect(result.message).toMatch(/pnpm run pregate.*governed.*host/s);
     expect(result.message).toContain("No lease was created");
+    expect(result.message).toContain("Resample on the requesting host");
   });
 
   it("forwards complete evidence unchanged even when it reports pressure", async () => {

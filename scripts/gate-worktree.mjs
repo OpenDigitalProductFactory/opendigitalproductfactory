@@ -108,7 +108,7 @@ import {
   writeLocalCiGateState,
 } from "./lib/local-ci-gate-state.mjs";
 import {
-  sampleLocalCiHostPressure,
+  sampleLocalCiWorktreeHostPressure,
   summarizeLocalCiPressureSamples,
 } from "./lib/local-ci-host-pressure.mjs";
 import {
@@ -295,21 +295,7 @@ async function observeLocalCiHostPressure(input) {
   ) {
     return JSON.parse(process.env.DPF_LOCAL_CI_HOST_PRESSURE_JSON);
   }
-  const manifests = LOCAL_CI_SLOT_KEYS.map((slotKey) =>
-    createLocalCiSlotManifest({ ...input, slotKey }));
-  return sampleLocalCiHostPressure({
-    rootPath: input.rootClone,
-    dpf2LockPath: dpf2ReservationPath(),
-    convergenceLockPaths: manifests.map(
-      (manifest) => manifest.dependencies.convergenceLock,
-    ),
-    fencePaths: manifests.map((manifest) => manifest.fence.path),
-    // Phase 2's manifest/cleanup/evidence contract is mechanically tested.
-    // A later schema version must earn this assertion again.
-    evidenceIsolationHealthy: manifests.every(
-      (manifest) => manifest.schemaVersion === 1,
-    ),
-  });
+  return sampleLocalCiWorktreeHostPressure(input);
 }
 
 /**
@@ -1207,6 +1193,22 @@ export function createGateCommand(commandSpec, { cwd, env, allowStub, fullLogFil
   };
 }
 
+// Rebuild a queued gate's key only from metadata produced for this run.
+export async function deriveHydratedResumeGateKey({ repository, contentMetadata, sha, leaseId, reviewDiffDigest }) {
+  if (!reviewDiffDigest || contentMetadata?.candidateSha !== sha || contentMetadata.runLeaseId !== leaseId) return "";
+  try {
+    const { deriveGateKey } = await import("../apps/web/lib/gates/gate-run-identity.ts");
+    return deriveGateKey(createPreAdmissionGateIdentity({
+      repository,
+      plan: { headTreeSha: contentMetadata.synthesizedTreeSha, digest: contentMetadata.evidencePlan?.digest },
+      toolchainFingerprint: contentMetadata.toolchainFingerprint,
+      reviewDiffDigest,
+    }));
+  } catch {
+    return ""; // Unproven integration cannot publish a product verdict.
+  }
+}
+
 function responseData(response) {
   return response?.data ?? response ?? {};
 }
@@ -1429,6 +1431,7 @@ async function main() {
   const baseClaimKey = `local-ci:${ownerSessionId}:${sha}`;
   let claimKey = baseClaimKey;
   let preAdmissionGateIdentity = null;
+  let preAdmissionReviewBinding = null;
   let gateKey = "";
   let resumeForSourcePreflight = false;
   const deadline = Date.now() + options.leaseWaitSeconds * 1000;
@@ -1589,6 +1592,7 @@ async function main() {
         leaseId: state.leaseId || "",
         evidenceId: state.evidenceRecordId,
         status: "passed",
+        diffDigest: state.diffDigest ?? null,
         expiresAt: evidenceValidity.expiresAt,
         leaseExpiresAt: state.leaseExpiresAt || state.expiresAt || "",
         evidenceValidity,
@@ -1636,6 +1640,7 @@ async function main() {
       leaseId: evidence.leaseId || "",
       evidenceId,
       status: pending.recordArgs.status,
+      diffDigest: evidence.diffDigest ?? null,
       expiresAt: evidenceValidity.expiresAt,
       leaseExpiresAt: pending.expiresAt || evidence.expiresAt || "",
       evidenceValidity,
@@ -1739,6 +1744,7 @@ async function main() {
       process.exit(disposition.exitCode);
     }
     preAdmissionGateIdentity = disposition.gateIdentity ?? null;
+    preAdmissionReviewBinding = documentationResult.reviewBinding?.diffDigest ? documentationResult.reviewBinding : null;
     // A missing blob does not invalidate the clean, exact candidate. Read
     // back the existing queued claim rather than computing a replacement key
     // or fetching before the runner has the slot.
@@ -1981,6 +1987,10 @@ async function main() {
       }
       const evidenceId = admission.evidenceRecordId || claimResponse.entityId || "";
       const passed = admission.resultClass === "pass";
+      const expectedDiffDigest = preAdmissionGateIdentity?.reviewDiffDigest;
+      if (expectedDiffDigest && admission.reviewDiffDigest !== expectedDiffDigest) {
+        die(`local-CI admission cannot confirm the review diff binding of reused evidence ${evidenceId}; use a portal that supports reviewDiffDigest`);
+      }
       // BI-03E1139A: a reused PASS is stamped with the EVIDENCE's clock, never
       // the lease's. Evidence validity runs for a day; a pool lease runs for
       // minutes. Writing the lease expiry into the evidence field produced a
@@ -2015,6 +2025,7 @@ async function main() {
           || expiresAt,
         leaseExpiresAt: claimResponse?.data?.lease?.expiresAt || expiresAt,
         evidenceValidity: reusedValidity,
+        diffDigest: expectedDiffDigest ?? null,
         resilience: null,
         leaseEvents: [
           ...leaseEvents,
@@ -2793,22 +2804,19 @@ async function main() {
     sourceMetadataName: basename(metadataFile),
     sourceRefusalReason: sourceFacts?.reason,
   });
+  // A resumed partial store can read the pinned candidate's review diff only
+  // after the leased runner has hydrated its objects. Use the same binding for
+  // the queued-key recheck and for publication.
+  const reviewBinding = preAdmissionReviewBinding ?? readFailureEvidenceBinding(sha, worktreePath);
   let queuedIntegrationMismatch = false;
   if (resumeForSourcePreflight && gateKey && outcome.productEvidence && !testStubRun) {
     // Once the slot has hydrated and assembled the exact tree, prove the
     // produced evidence still belongs to the immutable queued key. A moved
     // accepted base can require a new attempt, but is not a changed candidate.
-    let actualGateKey = "";
-    try {
-      const { deriveGateKey } = await import("../apps/web/lib/gates/gate-run-identity.ts");
-      if (contentMetadata?.candidateSha === sha && contentMetadata.runLeaseId === leaseId) {
-        actualGateKey = deriveGateKey(createPreAdmissionGateIdentity({
-          repository: repositorySlugFromRemote(gitOrEmpty(gitBin, ["remote", "get-url", "origin"], worktreePath)),
-          plan: { headTreeSha: contentMetadata.synthesizedTreeSha, digest: contentMetadata.evidencePlan?.digest },
-          toolchainFingerprint: contentMetadata.toolchainFingerprint,
-        }));
-      }
-    } catch { /* unproven integration cannot publish a product verdict */ }
+    const actualGateKey = await deriveHydratedResumeGateKey({
+      repository: repositorySlugFromRemote(gitOrEmpty(gitBin, ["remote", "get-url", "origin"], worktreePath)),
+      contentMetadata, sha, leaseId, reviewDiffDigest: reviewBinding.diffDigest,
+    });
     if (actualGateKey !== gateKey) {
       queuedIntegrationMismatch = true;
       outcome = {
@@ -2919,7 +2927,7 @@ async function main() {
           ? { owner: "merge-queue", status: "delegated", check: ".github/workflows/ci.yml production build (merge_group)" }
           : { owner: "local-ci", status: "ran" },
       gatePassed: outcome.gatePassed,
-      ...readFailureEvidenceBinding(sha, worktreePath),
+      ...reviewBinding,
       completedAt: new Date().toISOString(),
       freshness,
       commands: [commandLabel],
@@ -3076,6 +3084,7 @@ async function main() {
     leaseId,
     evidenceId,
     status: outcome.status,
+    diffDigest: evidenceArgs.evidence.diffDigest ?? null,
     expiresAt: evidenceValidity?.expiresAt || expiresAt,
     leaseExpiresAt: expiresAt,
     evidenceValidity,
@@ -3179,6 +3188,7 @@ function writeState(stateFile, {
   childExitCode = null,
   testStub = false,
   onPassWritten = null,
+  diffDigest = null,
 }) {
   const result = writeLocalCiGateState(stateFile, {
     branch,
@@ -3203,6 +3213,7 @@ function writeState(stateFile, {
     mergeConflict,
     childExitCode,
     testStub,
+    diffDigest,
   });
   // BI-5529B5AC: only a committed, non-pending PASS may retire sibling losers.
   if (typeof onPassWritten === "function" && gatePassed === true && !evidencePending) {

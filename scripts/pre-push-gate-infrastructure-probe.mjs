@@ -72,6 +72,9 @@ async function main() {
     branch: options.branch || context.headBranch,
     sha: options.sha || context.headSha,
     worktreePath: context.worktreePath,
+    rootClone: context.rootClone,
+    gitCommonDir: context.gitCommonDir,
+    candidateGitDir: context.candidateGitDir,
     portalUrl: manifest.portal.url,
     ports: [manifest.portal.port, manifest.postgres.hostPort],
   });

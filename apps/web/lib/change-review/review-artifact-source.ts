@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { hashReviewDiff, reviewDiffArgs, REVIEW_DIFF_FLAGS } from "../../../../scripts/lib/semantic-review-gate.mjs";
 import { ok, type ActionSuccess } from "@/lib/shared/action-result";
 
 /**
  * Read a review artifact from the install's own source checkout (BI-FC2AF393).
  *
- * `review_semantic_change` needs the exact `git diff --binary <base> <head>`.
+ * `review_semantic_change` needs the exact committed full-index binary diff.
  * Requiring the caller to paste it blocked in-limit PRs whose diff a client
  * cannot carry in one turn (#6845, 147 KB; #6849, 132 KB), and every
  * republish repeated the paste. Given the range, the server reads the same
@@ -92,7 +92,7 @@ export async function readReviewArtifactFromSource(input: {
     }
     let bytes: Buffer;
     try {
-      bytes = await git(root, ["diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", baseSha, headSha], maxBytes + 1);
+      bytes = await git(root, reviewDiffArgs(baseSha, headSha), maxBytes + 1);
     } catch (error) {
       if ((error as { code?: string }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return tooLarge(maxBytes);
       throw error;
@@ -103,10 +103,10 @@ export async function readReviewArtifactFromSource(input: {
       return { ok: false, code: "review-artifact-not-utf8",
         message: "The diff is not valid UTF-8 text, so it cannot be carried in a review request; nothing was reviewed." };
     }
-    const serverDigest = createHash("sha256").update(bytes).digest("hex");
+    const serverDigest = hashReviewDiff(bytes);
     if (serverDigest !== input.diffDigest) {
       return { ok: false, code: "review-artifact-digest-mismatch", serverDigest,
-        message: `The diff read from source has sha256 ${serverDigest}, not the supplied diffDigest; nothing was reviewed. Recompute the digest with git diff --binary <base> <head>.` };
+        message: `The diff read from source has sha256 ${serverDigest}, not the supplied diffDigest; nothing was reviewed. Recompute the digest with git diff ${REVIEW_DIFF_FLAGS.join(" ")} <base> <head>.` };
     }
     return ok({ artifact, root });
   }

@@ -22,6 +22,7 @@
 import { mcpCall } from "./mcp-client.mjs";
 import { resolveMcpCredential } from "./mcp-credential.mjs";
 import { resolveAgentIdentity } from "./agent-identity.mjs";
+import { sampleLocalCiWorktreeHostPressure } from "./local-ci-host-pressure.mjs";
 import {
   GATE_INFRASTRUCTURE_FAILURE_KINDS,
   GATE_INFRASTRUCTURE_UNAVAILABLE_CODE,
@@ -40,6 +41,33 @@ const AUTH_RE =
   /unauthorized|forbidden|invalid or expired token|invalid_client|invalid_token|insufficient_token_scope|insufficient_scope|token exchange|status 401|status 403|\b401\b|\b403\b/i;
 const SERVER_ERROR_RE = /invalid JSON response|status 5\d\d|internal error|-32603/i;
 
+const UNMEASURABLE_HOST_REASONS = new Set([
+  "host-observation-unmeasurable", "host-observation-stale", "host-memory-unmeasurable",
+  "host-disk-unmeasurable", "host-cpu-unmeasurable",
+]);
+
+function hasHostMeasurements(sample) {
+  return sample && typeof sample.observedAt === "string" && Number.isFinite(Date.parse(sample.observedAt))
+    && sample.totalMemoryBytes >= 1 && sample.availableMemoryBytes >= 0
+    && sample.sustainedCpuPercent >= 0 && sample.sustainedCpuPercent <= 100
+    && sample.diskFreeBytes >= 0
+    && [sample.totalMemoryBytes, sample.availableMemoryBytes, sample.sustainedCpuPercent, sample.diskFreeBytes]
+      .every(Number.isFinite)
+    && [sample.dockerHealthy, sample.convergenceActive, sample.fencesHealthy, sample.evidenceIsolationHealthy]
+      .every((signal) => typeof signal === "boolean");
+}
+
+function sampleRefusal(details) {
+  return {
+    ok: false,
+    outcome: "host-sample-unavailable",
+    ...(details ? { details } : {}),
+    refusal: "The physical-host sample could not be verified. Resample on the requesting host before claiming. "
+      + "An unavailable observation does not prove the pool is closed and cannot authorize an override."
+      + (details?.leaseId ? ` Probe lease ${details.leaseId}: ${details.released ?? "not released"}.` : ""),
+  };
+}
+
 function truncate(text) {
   const value = String(text ?? "").replace(/\s+/g, " ").trim();
   return value.length > MAX_MESSAGE_CHARS ? `${value.slice(0, MAX_MESSAGE_CHARS - 1)}…` : value;
@@ -56,7 +84,7 @@ function errorMessage(error) {
  *
  * @param {{ error?: unknown, response?: unknown }} input
  * @returns {{ infrastructureUnavailable: true, kind: string, message: string, statusCode?: number }
- *   | { infrastructureUnavailable: false, outcome: "claim-succeeded" | "claim-refused" | "unclassified", message: string, leaseId?: string, admissionStatus?: string }}
+ *   | { infrastructureUnavailable: false, outcome: "claim-succeeded" | "claim-refused" | "host-sample-unavailable" | "unclassified", message: string, leaseId?: string, admissionStatus?: string }}
  */
 export function classifyLeaseProbeOutcome({ error, response } = {}) {
   if (error !== undefined && error !== null) {
@@ -96,7 +124,16 @@ export function classifyLeaseProbeOutcome({ error, response } = {}) {
     // BI-15E1576D: a closed pool still returns success with admission=queued.
     // That is not a runnable gate. An open pool that queues the probe stays
     // claim-succeeded, and the override stays refused.
-    if (response?.data?.poolPolicy?.effectiveCapacity === 0) {
+    const policy = response?.data?.poolPolicy;
+    if (admissionStatus === "queued" && policy?.effectiveCapacity === 0) {
+      if (typeof policy.rollbackReason !== "string" || !policy.rollbackReason
+        || UNMEASURABLE_HOST_REASONS.has(policy.rollbackReason)) {
+        return {
+          infrastructureUnavailable: false, outcome: "host-sample-unavailable",
+          message: "zero capacity was reported without a measurable host decision",
+          leaseId, admissionStatus,
+        };
+      }
       return {
         infrastructureUnavailable: true,
         kind: "pool-closed",
@@ -134,7 +171,7 @@ export function classifyLeaseProbeOutcome({ error, response } = {}) {
  * Re-attempt the gate's lease claim and turn the outcome into evidence or a refusal.
  *
  * Every side effect is injectable so the contract is testable without a host:
- * `call` (mcpCall), `resolveCredential` (resolveMcpCredential), `env`, `now`.
+ * `call`, `resolveCredential`, `sampleHostPressure`, `env`, and `now`.
  *
  * @returns {Promise<{ ok: true, evidence: object } | { ok: false, refusal: string, outcome: string, details?: object }>}
  */
@@ -143,11 +180,15 @@ export async function probeGateInfrastructure({
   branch,
   sha,
   worktreePath,
+  rootClone,
+  gitCommonDir,
+  candidateGitDir,
   portalUrl,
   ports = [],
   env = process.env,
   call = mcpCall,
   resolveCredential = resolveMcpCredential,
+  sampleHostPressure = sampleLocalCiWorktreeHostPressure,
   now = () => Date.now(),
   timeoutMs = 15_000,
 } = {}) {
@@ -170,6 +211,15 @@ export async function probeGateInfrastructure({
   const identity = resolveAgentIdentity({ env, pid: process.pid });
   const ownerProvider = identity.provider ?? "external";
   const ownerSessionId = identity.sessionId;
+  let hostPressure;
+  try {
+    hostPressure = await sampleHostPressure({ rootClone, gitCommonDir, candidateGitDir, env });
+  } catch {
+    // A local sampler exception is not a transport failure from the portal.
+    return sampleRefusal();
+  }
+  if (!hasHostMeasurements(hostPressure)) return sampleRefusal();
+
   const startedAt = now();
   const probedAt = new Date(startedAt).toISOString();
   const claimArgs = {
@@ -185,6 +235,7 @@ export async function probeGateInfrastructure({
     waitDeadlineAt: probedAt,
     worktreePath,
     branchName: branch,
+    hostPressure,
   };
 
   let outcome;
@@ -228,7 +279,7 @@ export async function probeGateInfrastructure({
     };
   }
 
-  if (outcome.outcome === "claim-succeeded") {
+  if (outcome.outcome === "claim-succeeded" || outcome.outcome === "host-sample-unavailable") {
     let released = null;
     if (outcome.leaseId) {
       try {
@@ -244,10 +295,12 @@ export async function probeGateInfrastructure({
         released = `release failed: ${truncate(errorMessage(error))}`;
       }
     }
+    const details = { leaseId: outcome.leaseId, admissionStatus: outcome.admissionStatus, released };
+    if (outcome.outcome === "host-sample-unavailable") return sampleRefusal(details);
     return {
       ok: false,
       outcome: "claim-succeeded",
-      details: { leaseId: outcome.leaseId, admissionStatus: outcome.admissionStatus, released },
+      details,
       refusal:
         `the local-CI lease claim succeeded (admission=${outcome.admissionStatus || "unknown"}` +
         `${outcome.leaseId ? `, lease ${outcome.leaseId} ${released ?? "not released"}` : ""}) — ` +

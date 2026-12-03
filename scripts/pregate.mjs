@@ -21,6 +21,7 @@ import { runForegroundGate, withForegroundCancellation } from "./lib/foreground-
 export { runForegroundGate } from "./lib/foreground-gate-process.mjs";
 import { createObservedProcessRunner } from "./lib/local-ci-process-observer.mjs";
 import { gitTextOrNull } from "./lib/git.mjs";
+import { readFailureEvidenceBinding } from "./lib/semantic-review-gate.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -924,7 +925,10 @@ async function main() {
   // BI-1669E08A: check BEFORE the preflight. A tree that already has a passing
   // record for this exact HEAD needs neither the three-minute guard parity run
   // nor a lease; starting either can only cost time and risk the record.
-  const reuse = shouldReuseExistingPass({ args, verdictAtHead: readReconciledVerdictAtHead() });
+  const reuse = shouldReuseExistingPass({
+    args,
+    verdictAtHead: readReconciledVerdictAtHead({ requireReviewDigest: true }),
+  });
   if (reuse.reuse) {
     process.stdout.write(
       `pregate: ${reuse.reason} — not starting a second run.\n`
@@ -1094,12 +1098,22 @@ export function readReconciledVerdictAtHead({
   resolveContextImpl = resolveWorktreeContext,
   collectVerdictsImpl = collectSlotVerdicts,
   reconcileImpl = reconcileSlots,
+  requireReviewDigest = false,
+  readBindingImpl = readFailureEvidenceBinding,
 } = {}) {
   try {
     const context = resolveContextImpl();
     if (!context) return "";
     const slots = collectVerdictsImpl(context);
     if (slots.length === 0) return "";
+    if (requireReviewDigest && slots.some((slot) => slot.verdict === "PASS")) {
+      const { diffDigest } = readBindingImpl(context.headSha, context.worktreePath);
+      return reconcileImpl(slots.map((slot) => (
+        slot.verdict === "PASS" && (!diffDigest || slot.diffDigest !== diffDigest)
+          ? { ...slot, verdict: "STALE" }
+          : slot
+      )))?.verdict ?? "";
+    }
     return reconcileImpl(slots)?.verdict ?? "";
   } catch {
     return "";

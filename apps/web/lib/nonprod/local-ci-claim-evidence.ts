@@ -13,6 +13,7 @@ export function localCiClaimSampleIssue(sample: unknown, now: Date): LocalCiClai
   if (!isRecord(sample)) return "unmeasurable";
   const timeIssue = localCiHostObservationTimeIssue(sample.observedAt, now);
   if (timeIssue) return timeIssue === "host-observation-stale" ? "stale" : "unmeasurable";
+  // A measured host has positive total memory. Zero available memory is valid pressure.
   if (!measuredNumber(sample.totalMemoryBytes, 1)
     || !measuredNumber(sample.availableMemoryBytes)
     || !measuredNumber(sample.sustainedCpuPercent, 0, 100)
