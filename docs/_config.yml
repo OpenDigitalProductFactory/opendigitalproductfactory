@@ -1,6 +1,7 @@
 title: Open Digital Product Factory
 description: An open-source, AI-native digital product management platform.
 url: https://opendigitalproductfactory.com
+baseurl: ""
 repository: OpenDigitalProductFactory/opendigitalproductfactory
 
 markdown: kramdown
