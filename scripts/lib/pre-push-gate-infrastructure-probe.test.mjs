@@ -235,6 +235,79 @@ test("probe: incomplete numeric measurements cannot establish a closed pool", as
   assert.equal(called, false);
 });
 
+for (const reason of [
+  "host-probe-unreadable:broker",
+  "host-probe-unreadable:availableMemoryBytes,sustainedCpuPercent",
+  "host-imagined-low",
+  "host-observation-stale",
+  "",
+  undefined,
+]) {
+  test(`probe: zero capacity from ${reason === undefined ? "a missing reason" : JSON.stringify(reason)} cannot authorize an override`, async () => {
+    const calls = [];
+    const result = await probeGateInfrastructure(baseProbeInput({
+      call: async (tool) => {
+        calls.push(tool);
+        if (tool === PROBE_RELEASE_TOOL) return { success: true };
+        return { success: true, data: {
+          admission: { status: "queued" },
+          lease: { leaseId: "NPEL-UNPROVEN" },
+          poolPolicy: { effectiveCapacity: 0, ...(reason === undefined ? {} : { rollbackReason: reason }) },
+        } };
+      },
+    }));
+    assert.equal(result.ok, false);
+    assert.equal(result.outcome, "host-sample-unavailable");
+    assert.deepEqual(calls, [PROBE_TOOL, PROBE_RELEASE_TOOL]);
+  });
+}
+
+for (const status of ["admitted", "subscribed", "reused"]) {
+  test(`classify: a zero-capacity ${status} reply is not a closed-pool wait`, () => {
+    const result = classifyLeaseProbeOutcome({ response: { success: true, data: {
+      admission: { status },
+      poolPolicy: { effectiveCapacity: 0, rollbackReason: "host-memory-low" },
+    } } });
+    assert.equal(result.infrastructureUnavailable, false);
+    assert.equal(result.outcome, "claim-succeeded");
+  });
+}
+
+for (const reason of [
+  "dpf2-ci-reservation", "host-memory-low", "host-disk-low", "host-cpu-high",
+  "docker-unhealthy", "dependency-convergence-active", "slot-fence-unhealthy",
+  "evidence-isolation-unproven", "host-build-headroom-low", "host-remaining-growth-headroom-low",
+  "host-stage-headroom-low",
+]) {
+  test(`classify: a queued measured closure for ${reason} remains evidence`, () => {
+    const result = classifyLeaseProbeOutcome({ response: { success: true, data: {
+      admission: { status: "queued" },
+      poolPolicy: { effectiveCapacity: 0, rollbackReason: reason },
+    } } });
+    assert.equal(result.infrastructureUnavailable, true);
+    assert.equal(result.kind, "pool-closed");
+  });
+}
+
+for (const [name, sample] of [
+  ["missing observedAt", { ...HOST_PRESSURE, observedAt: undefined }],
+  ["non-boolean Docker health", { ...HOST_PRESSURE, dockerHealthy: "true" }],
+  ["missing convergence signal", { ...HOST_PRESSURE, convergenceActive: undefined }],
+  ["non-boolean fence health", { ...HOST_PRESSURE, fencesHealthy: 1 }],
+  ["missing isolation signal", { ...HOST_PRESSURE, evidenceIsolationHealthy: null }],
+]) {
+  test(`probe: ${name} prevents an MCP claim`, async () => {
+    let called = false;
+    const result = await probeGateInfrastructure(baseProbeInput({
+      sampleHostPressure: async () => sample,
+      call: async () => { called = true; },
+    }));
+    assert.equal(result.ok, false);
+    assert.equal(result.outcome, "host-sample-unavailable");
+    assert.equal(called, false);
+  });
+}
+
 test("probe: a queued claim still means the pool answers — refused, nothing left behind silently", async () => {
   const calls = [];
   const call = async (tool) => {

@@ -41,9 +41,21 @@ const AUTH_RE =
   /unauthorized|forbidden|invalid or expired token|invalid_client|invalid_token|insufficient_token_scope|insufficient_scope|token exchange|status 401|status 403|\b401\b|\b403\b/i;
 const SERVER_ERROR_RE = /invalid JSON response|status 5\d\d|internal error|-32603/i;
 
-const UNMEASURABLE_HOST_REASONS = new Set([
-  "host-observation-unmeasurable", "host-observation-stale", "host-memory-unmeasurable",
-  "host-disk-unmeasurable", "host-cpu-unmeasurable",
+// Exact zero-capacity reasons from the local-CI pool policy that identify a
+// measured constraint or explicit fence. Probe errors, contention and new
+// server reasons do not supply closure evidence by default.
+const MEASURED_POOL_CLOSURE_REASONS = new Set([
+  "dpf2-ci-reservation",
+  "host-memory-low",
+  "host-disk-low",
+  "host-cpu-high",
+  "docker-unhealthy",
+  "dependency-convergence-active",
+  "slot-fence-unhealthy",
+  "evidence-isolation-unproven",
+  "host-build-headroom-low",
+  "host-remaining-growth-headroom-low",
+  "host-stage-headroom-low",
 ]);
 
 function hasHostMeasurements(sample) {
@@ -126,8 +138,7 @@ export function classifyLeaseProbeOutcome({ error, response } = {}) {
     // claim-succeeded, and the override stays refused.
     const policy = response?.data?.poolPolicy;
     if (admissionStatus === "queued" && policy?.effectiveCapacity === 0) {
-      if (typeof policy.rollbackReason !== "string" || !policy.rollbackReason
-        || UNMEASURABLE_HOST_REASONS.has(policy.rollbackReason)) {
+      if (!MEASURED_POOL_CLOSURE_REASONS.has(policy.rollbackReason)) {
         return {
           infrastructureUnavailable: false, outcome: "host-sample-unavailable",
           message: "zero capacity was reported without a measurable host decision",
@@ -137,7 +148,7 @@ export function classifyLeaseProbeOutcome({ error, response } = {}) {
       return {
         infrastructureUnavailable: true,
         kind: "pool-closed",
-        message: "a queued claim is not a runnable gate: the local-CI pool effective capacity is 0",
+        message: `a queued claim is not a runnable gate: the local-CI pool effective capacity is 0 (${policy.rollbackReason})`,
         leaseId,
         admissionStatus,
       };
