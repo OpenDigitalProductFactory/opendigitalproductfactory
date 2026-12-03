@@ -89,6 +89,47 @@ async function runBackpressuredFixture(id: number, exitCode = 0) {
   }
 }
 
+async function runSplitOutputFixture(closeOuterStdout: boolean) {
+  const home = await mkdtemp(join(tmpdir(), "dpf-cli-auth-"));
+  const promptFile = join(home, "prompt");
+  const continueFile = join(home, "continue");
+  try {
+    await writeFile(promptFile, "synthetic prompt");
+    const child = `
+      const fs = require('node:fs');
+      // Let the fixture exit normally even if the supervisor requests TERM.
+      process.on('SIGTERM', () => {});
+      fs.readFileSync(0);
+      fs.writeSync(1, Buffer.from([0xe2]));
+      const wait = setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(continueFile)})) return;
+        clearInterval(wait);
+        fs.writeSync(1, Buffer.from([0x9c, 0x93, 0x00, 0xff]));
+      }, 5);
+    `;
+    const runner = renderOwnedCliRunner({
+      command: process.execPath, args: ["-e", child],
+      home, cwd: home, promptFile, timeoutMs: 3000, env: {},
+    });
+    const outcome = await new Promise<{ code: number | null; stdout: Buffer }>((resolve, reject) => {
+      const proc = spawn(process.execPath, ["-e", runner], { stdio: ["ignore", "pipe", "ignore"] });
+      const stdout: Buffer[] = [];
+      proc.stdout.once("data", () => {
+        if (closeOuterStdout) proc.stdout.destroy();
+        // Release the second write only after the first byte traversed the supervisor.
+        void writeFile(continueFile, "").catch(reject);
+      });
+      proc.stdout.on("data", chunk => stdout.push(chunk));
+      proc.once("error", reject);
+      proc.once("close", code => resolve({ code, stdout: Buffer.concat(stdout) }));
+    });
+    const retained = await readFile(promptFile).then(() => true, () => false);
+    return { ...outcome, retained };
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
 describe("owned CLI lifetime", () => {
   it.skipIf(process.platform === "win32")("isolates concurrent child stderr from a backpressured non-blocking transport", async () => {
     const results = await Promise.all([1, 2, 3].map(id => runBackpressuredFixture(id)));
@@ -96,7 +137,8 @@ describe("owned CLI lifetime", () => {
       code: 0, stdout: JSON.stringify({ type: "turn.completed", id, summary: "settled ✓" }) + "\n",
     })));
     for (const [index, { stderr }] of results.entries()) {
-      expect(stderr.length).toBeLessThanOrEqual(64 * 1024);
+      expect(stderr.length).toBe(64 * 1024);
+      expect(stderr.subarray(0, 3).toString("ascii")).toBe("...");
       expect(stderr.toString()).toMatch(new RegExp(`last diagnostic for run ${index + 1}\\n$`));
     }
   }, 10_000);
@@ -105,6 +147,16 @@ describe("owned CLI lifetime", () => {
     const result = await runBackpressuredFixture(4, 17);
     expect(result).toMatchObject({ code: 17, stdout: "" });
     expect(result.stderr.toString()).toMatch(/last diagnostic for run 4\n$/);
+  });
+
+  it("relays split UTF-8 and binary stdout without re-encoding", async () => {
+    const result = await runSplitOutputFixture(false);
+    expect(result).toEqual({ code: 0, stdout: Buffer.from([0xe2, 0x9c, 0x93, 0x00, 0xff]), retained: false });
+  });
+
+  it.skipIf(process.platform === "win32")("returns a failure and cleans up when the outer stdout closes mid-run", async () => {
+    const result = await runSplitOutputFixture(true);
+    expect(result).toEqual({ code: 1, stdout: Buffer.from([0xe2]), retained: false });
   });
 
   it("removes staged credentials when preparation fails before starting a child", async () => {
