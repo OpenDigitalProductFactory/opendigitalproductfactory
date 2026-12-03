@@ -68,6 +68,7 @@ interface DemandOutboxRow {
 }
 
 export interface DemandDeliveryDb extends FederationDeliveryQueueDb {
+  $transaction?<T>(run: (tx: DemandDeliveryDb) => Promise<T>): Promise<T>;
   federationLink: {
     findMany(args: unknown): Promise<Array<{
       linkId: string;
@@ -86,6 +87,7 @@ export interface DemandDeliveryDb extends FederationDeliveryQueueDb {
     findMany(args: unknown): Promise<DemandOutboxRow[]>;
     create(args: unknown): Promise<unknown>;
     update(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<{ count: number }>;
   };
 }
 
@@ -384,6 +386,8 @@ export async function quarantineRejectedLink(
   return count > 0;
 }
 
+const STALE_WORK_CLAIM_DELIVERY = Symbol("stale-work-claim-delivery");
+
 export async function dispatchDueDemand(db: DemandDeliveryDb, options: {
   now?: Date;
   limit?: number;
@@ -395,7 +399,7 @@ export async function dispatchDueDemand(db: DemandDeliveryDb, options: {
   sendGuidance?: typeof sendGuidanceSnapshotToPeer;
   sendA2a?: typeof sendA2aRequestToPeer;
   /** Apply the home's answer to a claim request (BI-30EDDB7F). */
-  applyWorkClaim?: (capsuleId: string, decision: WorkClaimDecision) => Promise<void>;
+  applyWorkClaim?: (capsuleId: string, decision: WorkClaimDecision, request: DemandResponseV1) => Promise<void>;
 } = {}): Promise<{
   attempted: number;
   delivered: number;
@@ -521,10 +525,33 @@ export async function dispatchDueDemand(db: DemandDeliveryDb, options: {
       now,
     });
   }
-  for (const row of deliverableRows) {
+  for (const selectedRow of deliverableRows) {
+    let row = selectedRow;
     const job = jobByMirrorId.get(row.mirrorId);
     if (!job) continue;
     if (!await claimFederationDeliveryJob(db, job.itemId, now)) continue;
+    const selectedEnvelope = decodeDemandOutboxPayload(row.payload)?.envelope;
+    if (selectedEnvelope?.specVersion === "dpf.demand-response/1" && selectedEnvelope.workClaim) {
+      // Reload the exact coalescing slot after claiming the job. If a release
+      // already displaced a renewal, send the release, not the batch snapshot.
+      const current = await db.federatedRecordMirror.findUnique({ where: { mirrorId: row.mirrorId } });
+      if (!current || current.syncStatus !== "pending") {
+        const withdrawClaim = async (tx: DemandDeliveryDb) => {
+          // A newly queued replacement clears the claim; do not cancel it.
+          const stillClaimed = await tx.workItem.updateMany({
+            where: { itemId: job.itemId, status: "in-progress", lastAttemptAt: now }, data: { lastAttemptAt: now },
+          });
+          if (stillClaimed.count !== 1) return;
+          await finishFederationDeliveryJob(tx, {
+            itemId: job.itemId, attemptCount: job.attemptCount, outcome: "withdrawn", error: "envelope no longer pending", now,
+          });
+          withdrawn++;
+        };
+        await (db.$transaction ? db.$transaction(withdrawClaim) : withdrawClaim(db));
+        continue;
+      }
+      row = { ...row, version: current.version, payload: current.payload };
+    }
     const link = linkById.get(row.federationLinkId)!;
     const target = {
       peerAuthorityUrl: link.peerAuthorityUrl,
@@ -618,15 +645,47 @@ export async function dispatchDueDemand(db: DemandDeliveryDb, options: {
           ? (result.body as { responseId?: unknown }).responseId === responseId
           : Number((result.body as { originVersion?: unknown }).originVersion) === Number(row.version));
     }
+    const claimEnvelope = payload?.envelope.specVersion === "dpf.demand-response/1" && payload.envelope.workClaim
+      ? payload.envelope : null;
+    const workClaim = claimEnvelope?.workClaim;
+    const decision = (result.body as { workClaim?: unknown } | undefined)?.workClaim;
+    if (acknowledged && workClaim && claimEnvelope) {
+      const exact = isWorkClaimDecision(decision) && (decision.decision === "released"
+        ? workClaim.action === "release" && decision.requestId === claimEnvelope.responseId
+          && decision.claimGeneration === workClaim.claimGeneration
+        : decision.decision === "refused" || (workClaim.action !== "release"
+          && (decision.claimGeneration === undefined || decision.claimGeneration === workClaim.claimGeneration)));
+      if (!exact) {
+        // A legacy bare release (or a mismatched acknowledgment) is no proof.
+        acknowledged = false;
+        result = { ...result, error: "The peer did not return a decision for this exact work claim request." };
+      } else {
+        if (!db.$transaction) throw new Error("Work claim acknowledgment requires a database transaction.");
+        const settle = async (tx: DemandDeliveryDb) => {
+          // Use the same lock order as the request producer: Workroom, mirror,
+          // delivery job. An in-flight acknowledgment cannot finish a replacement.
+          if (options.applyWorkClaim) await options.applyWorkClaim(workClaim.requesterWorkroomId, decision, claimEnvelope);
+          else await applyWorkClaimDecision(tx as never, workClaim.requesterWorkroomId, decision, now, claimEnvelope);
+          const changed = await tx.federatedRecordMirror.updateMany({
+            where: { mirrorId: row.mirrorId, version: row.version, syncStatus: "pending" },
+            data: { syncStatus: "synced", acknowledgedVersion: row.version, lastSyncedAt: now, deadLetteredAt: null, rehealCount: 0 },
+          });
+          if (changed.count !== 1) throw STALE_WORK_CLAIM_DELIVERY;
+          await finishFederationDeliveryJob(tx, { itemId: job.itemId, attemptCount: job.attemptCount, outcome: "success", now });
+        };
+        try {
+          await db.$transaction(settle);
+          delivered++;
+        } catch (error) {
+          // Catch outside the transaction so a failed mirror fence also
+          // rolls back the Workroom projection and its activity.
+          if (error !== STALE_WORK_CLAIM_DELIVERY) throw error;
+        }
+        continue;
+      }
+    }
     if (acknowledged) {
       delivered++;
-      // A claim request's answer rides its acknowledgement (BI-30EDDB7F).
-      const workClaim = payload?.envelope.specVersion === "dpf.demand-response/1" ? payload.envelope.workClaim : undefined;
-      const decision = (result.body as { workClaim?: unknown } | undefined)?.workClaim;
-      if (workClaim && isWorkClaimDecision(decision)) {
-        await (options.applyWorkClaim
-          ?? ((capsuleId, answer) => applyWorkClaimDecision(db as never, capsuleId, answer, now)))(workClaim.requesterWorkroomId, decision);
-      }
       await db.federatedRecordMirror.update({ where: { mirrorId: row.mirrorId }, data: {
         syncStatus: payload?.activity === "dpf.demand.withdrawn" ? "withdrawn" : "synced",
         acknowledgedVersion: row.version, lastSyncedAt: now,
@@ -656,68 +715,79 @@ export async function dispatchDueDemand(db: DemandDeliveryDb, options: {
       continue;
     }
 
-    const attempts = job.attemptCount + 1;
-    const error = (result.error ?? `peer responded ${result.status}`).slice(0, 1_000);
-    const failureKind = classifyDeliveryFailure(result.status);
-
-    // A peer we never reached tells us nothing about the payload, so it must not
-    // spend the dead-letter budget. An install away from its peer for days holds
-    // its outbox intact and drains it on return; previously the same budget
-    // covered both kinds and everything queued was written off within the hour.
-    // A peer that answered "temporarily unavailable" has said nothing about the
-    // payload either, so it holds the same way (BI-2DE1002F).
-    if (failureKind === "unreachable" || failureKind === "unavailable") {
-      unreachable++;
-      await finishFederationDeliveryJob(db, {
-        itemId: job.itemId,
-        // The attempt is still counted — one was genuinely made — so the backoff
-        // keeps widening and the row records how long the peer has been out of
-        // contact. What changes is that this count can no longer reach the
-        // dead-letter branch above: an unreachable peer defers forever rather
-        // than aging the item out.
-        attemptCount: job.attemptCount,
-        outcome: "retry",
-        error,
-        now,
-        nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts, options.random)),
-      });
-      continue;
-    }
-
-    // A peer answering 401/403 has settled the question; retrying cannot change
-    // a credential decision. Quarantine the link so the whole outbox stops
-    // dialing it, and surface ONE fault instead of thousands of identical ones.
-    if (failureKind === "rejected-auth" && job.attemptCount >= AUTH_REJECTION_QUARANTINE_MIN_ATTEMPTS) {
-      // Persisted state, not an in-memory tally. A cycle usually carries one item
-      // per link, so counting within a single invocation would never reach a
-      // threshold across cycles — the first draft of this did exactly that and
-      // could not have fired. `attemptCount` is the durable record of "we have
-      // already tried this at least once", so a token caught mid-rotation gets
-      // its retry while a standing refusal quarantines on the next pass.
-      if (await quarantineRejectedLink(db, link.linkId, now)) {
-        quarantinedLinks.push(link.linkId);
+    const settleFailure = async (tx: DemandDeliveryDb) => {
+      if (workClaim) {
+        const current = await tx.federatedRecordMirror.updateMany({
+          where: { mirrorId: row.mirrorId, version: row.version, syncStatus: "pending" },
+          data: { syncStatus: "pending" },
+        });
+        if (current.count !== 1) return;
       }
-    }
+      const attempts = job.attemptCount + 1;
+      const error = (result.error ?? `peer responded ${result.status}`).slice(0, 1_000);
+      const failureKind = classifyDeliveryFailure(result.status);
 
-    if (attempts >= MAX_ATTEMPTS) {
-      deadLettered++;
-      await db.federatedRecordMirror.update({ where: { mirrorId: row.mirrorId }, data: {
-        // The cause travels with the record, so digest re-heal can tell a refusal
-        // apart from a dead letter it has no explanation for (BI-2DE1002F).
-        syncStatus: "dead-letter", deadLetteredAt: now, lastDeliveryError: error,
-      } });
-      await finishFederationDeliveryJob(db, { itemId: job.itemId, attemptCount: job.attemptCount, outcome: "dead-letter", error, now });
-    } else {
-      deferred++;
-      await finishFederationDeliveryJob(db, {
-        itemId: job.itemId,
-        attemptCount: job.attemptCount,
-        outcome: "retry",
-        error,
-        now,
-        nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts, options.random)),
-      });
-    }
+      // A peer we never reached tells us nothing about the payload, so it must not
+      // spend the dead-letter budget. An install away from its peer for days holds
+      // its outbox intact and drains it on return; previously the same budget
+      // covered both kinds and everything queued was written off within the hour.
+      // A peer that answered "temporarily unavailable" has said nothing about the
+      // payload either, so it holds the same way (BI-2DE1002F).
+      if (failureKind === "unreachable" || failureKind === "unavailable") {
+        unreachable++;
+        await finishFederationDeliveryJob(tx, {
+          itemId: job.itemId,
+          // The attempt is still counted — one was genuinely made — so the backoff
+          // keeps widening and the row records how long the peer has been out of
+          // contact. What changes is that this count can no longer reach the
+          // dead-letter branch above: an unreachable peer defers forever rather
+          // than aging the item out.
+          attemptCount: job.attemptCount,
+          outcome: "retry",
+          error,
+          now,
+          nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts, options.random)),
+        });
+        return;
+      }
+
+      // A peer answering 401/403 has settled the question; retrying cannot change
+      // a credential decision. Quarantine the link so the whole outbox stops
+      // dialing it, and surface ONE fault instead of thousands of identical ones.
+      if (failureKind === "rejected-auth" && job.attemptCount >= AUTH_REJECTION_QUARANTINE_MIN_ATTEMPTS) {
+        // Persisted state, not an in-memory tally. A cycle usually carries one item
+        // per link, so counting within a single invocation would never reach a
+        // threshold across cycles — the first draft of this did exactly that and
+        // could not have fired. `attemptCount` is the durable record of "we have
+        // already tried this at least once", so a token caught mid-rotation gets
+        // its retry while a standing refusal quarantines on the next pass.
+        if (await quarantineRejectedLink(tx, link.linkId, now)) {
+          quarantinedLinks.push(link.linkId);
+        }
+      }
+
+      if (attempts >= MAX_ATTEMPTS) {
+        deadLettered++;
+        await tx.federatedRecordMirror.update({ where: { mirrorId: row.mirrorId }, data: {
+          // The cause travels with the record, so digest re-heal can tell a refusal
+          // apart from a dead letter it has no explanation for (BI-2DE1002F).
+          syncStatus: "dead-letter", deadLetteredAt: now, lastDeliveryError: error,
+        } });
+        await finishFederationDeliveryJob(tx, { itemId: job.itemId, attemptCount: job.attemptCount, outcome: "dead-letter", error, now });
+      } else {
+        deferred++;
+        await finishFederationDeliveryJob(tx, {
+          itemId: job.itemId,
+          attemptCount: job.attemptCount,
+          outcome: "retry",
+          error,
+          now,
+          nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts, options.random)),
+        });
+      }
+    };
+    if (workClaim && db.$transaction) await db.$transaction(settleFailure);
+    else await settleFailure(db);
   }
   return {
     attempted: deliverableRows.length, delivered, deferred, deadLettered, unreachable,

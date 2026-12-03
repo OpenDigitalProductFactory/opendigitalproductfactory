@@ -60,7 +60,7 @@ const definitions: RegisteredToolDefinition[] = [{
       artifact: { type: "string", description: "Exact committed diff or equivalent immutable assembled-change artifact. Supply this or artifactSource." },
       artifactSource: {
         type: "object",
-        description: "Instead of pasting artifact: the full base and head commit ids. The server reads `git diff --binary <baseSha> <headSha>` from its source checkout and reviews it only if its trees match baseTreeHash/headTreeHash, its sha256 matches diffDigest, and headSha is the Workroom's recorded head.",
+        description: "Instead of pasting artifact: the full base and head commit ids. The server reads the committed full-index binary diff from its source checkout and reviews it only if its trees match baseTreeHash/headTreeHash, its sha256 matches diffDigest, and headSha is the Workroom's recorded head.",
         properties: { baseSha: { type: "string" }, headSha: { type: "string" } },
         required: ["baseSha", "headSha"],
         additionalProperties: false,
@@ -70,7 +70,7 @@ const definitions: RegisteredToolDefinition[] = [{
       changedFiles: { type: "array", items: { type: "string" } },
       baseTreeHash: { type: "string", description: "Git base tree hash for the committed review identity" },
       headTreeHash: { type: "string", description: "Git head tree hash for the committed review identity" },
-      diffDigest: { type: "string", description: "Deterministic digest of the exact reviewed diff" },
+      diffDigest: { type: "string", description: "SHA-256 of the exact reviewed diff. Supply 64 lowercase hex characters with no sha256: prefix." },
       repairRound: { type: "number", description: "Zero-based repair round; after two failed repairs the operation escalates instead of looping" },
       risk: { type: "string", enum: RISKS },
       sensitivityFloor: { type: "string", enum: PROFILES },
@@ -166,6 +166,10 @@ const reviewSemanticChange: ToolPackHandler = async (params, userId, context): P
   const baseTreeHash = stringParam(params, "baseTreeHash");
   const headTreeHash = stringParam(params, "headTreeHash");
   const diffDigest = stringParam(params, "diffDigest");
+  if (diffDigest && !/^[0-9a-f]{64}$/.test(diffDigest)) {
+    return { success: false, error: "invalid_input",
+      message: "Supply diffDigest as 64 lowercase SHA-256 hex characters without a sha256: prefix." };
+  }
   const changedFiles = Array.isArray(params.changedFiles)
     ? params.changedFiles.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];

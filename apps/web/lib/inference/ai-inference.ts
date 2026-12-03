@@ -257,6 +257,8 @@ export async function callProvider(
   mcpSession?: import("@/lib/routing/adapter-types").AdapterMcpSession,
   attribution?: {
     traceId?: string | null;
+    /** ID already reserved by a durable review attempt binding. */
+    boundReviewAttemptId?: string;
     agentId?: string | null;
     threadId?: string | null;
     skillId?: string | null;
@@ -425,7 +427,7 @@ export async function callProvider(
       : getExecutionAdapter(executionAdapterRaw as string);
   const endTimer = aiInferenceDuration.startTimer({ provider: providerId, model: modelId, agent: "unknown" });
   const telemetryStartedAt = new Date();
-  const telemetryAttemptId = randomUUID();
+  const telemetryAttemptId = attribution?.boundReviewAttemptId ?? randomUUID();
   // Phase A7: telemetry kind derived from the structured selector when
   // present; legacy-string paths land as "legacy:<adapter>" so analytics can
   // distinguish unrouted traffic from structured-selector traffic.

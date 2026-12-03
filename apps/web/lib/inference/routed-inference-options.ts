@@ -14,6 +14,7 @@ import type {
 
 /** Caller-owned constraints and preferences for canonical routing plus dispatch. */
 export interface RouteAndCallOptions {
+  semanticReviewSettlement?: import("@/lib/routing/request-attempt-observer").ReviewAttemptObserver;
   /** Server-resolved Workroom boundary for the screened dispatch payload. Never accepted from model tool input. */
   workroomPayloadCeiling?: import("./data-screening/types").InferencePayloadSensitivity;
   /**

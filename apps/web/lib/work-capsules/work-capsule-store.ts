@@ -41,6 +41,7 @@ import {
 } from "./work-capsule-branch-identity";
 import type { CapsuleDb, ClaimBacklogWorkspaceInput, WorkCapsuleActor } from "./work-capsule-store-types";
 import { assertOAuthWorkroomOwner, workroomOwnershipData } from "./oauth-workroom-ownership";
+import { CapsuleBaseRebindRefusedError, planBaseRebind, type BaseAncestryVerifier } from "./work-capsule-base-rebind";
 import { recordWorkCapsuleActivity as recordActivity } from "./work-capsule-activity-store";
 import {
   assertBacklogWorkroomClaimAvailable,
@@ -189,18 +190,31 @@ export async function adoptWorktreeCapsule(args: {
   db: CapsuleDb;
   input: CapsuleAdoptionInput;
   actor: WorkCapsuleActor;
+  /** Only the explicit adopt_worktree command may rebind a live room's base. */
+  allowBaseRebind?: true;
+  verifyBaseAncestry?: BaseAncestryVerifier;
+  authorizeBaseRebind?: (tx: CapsuleDb, roomId: string, actor: WorkCapsuleActor) => Promise<boolean>;
+  /** Compose ownership and setup with ordinary adoption in the same transaction. */
+  afterAdoption?: (tx: CapsuleDb, capsule: Awaited<ReturnType<CapsuleDb["workroom"]["update"]>>) => Promise<void>;
 }) {
   if (args.input.executorKind && !isWorkCapsuleExecutorKind(args.input.executorKind)) {
     throw new Error("Invalid executor kind");
   }
   const scope = normalizePersistedScope(args.input.scope);
+  const transact = <T>(write: (tx: CapsuleDb) => Promise<T>) => inTransaction(args.db, async (tx) => {
+    const room = await write(tx);
+    await args.afterAdoption?.(tx, room);
+    return room;
+  });
+  const readBack = (room: NonNullable<Awaited<ReturnType<typeof readBranchIdentityCapsule>>["existing"]>) =>
+    args.afterAdoption ? transact(async () => room) : room;
 
   const { existing, repositoryUnbound } = await readBranchIdentityCapsule(args.db, args.input);
   if (existing) assertOAuthWorkroomOwner(existing, args.actor);
   const now = new Date();
   const resumePlan = planTerminalCapsuleResume({ existing, input: args.input, actor: args.actor, now });
   if (resumePlan) {
-    return inTransaction(args.db, async (tx) => {
+    return transact(async (tx) => {
       await admitCapsuleWork(tx, "work-capsule:external-adoption");
       const resumed = await tx.workroom.update({ where: scopeWriteWhere(existing!), data: {
         ...resumePlan.update.data, ...adoptionScopePatch(existing!, args.input.scope, now),
@@ -220,11 +234,43 @@ export async function adoptWorktreeCapsule(args: {
     const baseSynced = Boolean(args.input.baseSha) && args.input.baseSha !== existing.baseSha;
     const worktreeMoved = Boolean(args.input.worktreePath) && args.input.worktreePath !== existing.worktreePath;
     const scopePatch = adoptionScopePatch(existing, args.input.scope, now);
+    const baseRebind = args.allowBaseRebind && await planBaseRebind({
+      existing, input: args.input, actor: args.actor, verify: args.verifyBaseAncestry,
+      mixedAdoptionChanges: binding.changed || repoBound || worktreeMoved || Object.keys(scopePatch).length > 0,
+    });
+    if (baseRebind) {
+      return inTransaction(args.db, async (tx) => {
+        if (args.authorizeBaseRebind && !await args.authorizeBaseRebind(tx, existing.id, args.actor)) {
+          throw new CapsuleBaseRebindRefusedError("workroom_action_not_admitted", existing.capsuleId,
+            "The caller is not admitted to act in this Workroom.");
+        }
+        let updated;
+        try {
+          const syncedAt = new Date();
+          updated = await tx.workroom.update({
+            where: { ...scopeWriteWhere(existing), ...baseRebind.where, leaseExpiresAt: { gt: syncedAt } },
+            data: { ...baseRebind.data, lastSyncedAt: syncedAt },
+          });
+        } catch (error) {
+          if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "P2025") throw error;
+          throw new CapsuleBaseRebindRefusedError("room_changed", existing.capsuleId,
+            `${existing.capsuleId} changed while checking the base. Read back the room before retrying.`);
+        }
+        await recordActivity(tx, {
+          workCapsuleId: existing.id,
+          kind: "adopted",
+          summary: `Rebound ${existing.capsuleId} to base ${baseRebind.data.baseBranch}`,
+          payload: baseRebind.evidence,
+          actor: args.actor,
+        });
+        return updated;
+      });
+    }
     if (Object.keys(scopePatch).length && existing.executorRef && existing.executorRef !== args.input.executorRef) {
       throw new CapsuleBranchOccupiedError(existing);
     }
     if (binding.changed || headSynced || baseSynced || repoBound || worktreeMoved || Object.keys(scopePatch).length) {
-      const bound = await inTransaction(args.db, async (tx) => {
+      const bound = await transact(async (tx) => {
         const updated = await tx.workroom.update({
           where: { ...scopeWriteWhere(existing), ...binding.where },
           data: {
@@ -259,14 +305,15 @@ export async function adoptWorktreeCapsule(args: {
       });
       return bound;
     }
-    return existing;
+    return readBack(existing);
   }
   if (existing) {
     throw new CapsuleBranchOccupiedError(existing);
   }
 
+  let created = false;
   try {
-    return await inTransaction(args.db, async (tx) => {
+    return await transact(async (tx) => {
       await admitCapsuleWork(tx, "work-capsule:external-adoption");
       const capsule = await tx.workroom.create({
         data: {
@@ -299,6 +346,7 @@ export async function adoptWorktreeCapsule(args: {
           lastSyncedAt: now,
         },
       });
+      created = true;
       await recordActivity(tx, {
         workCapsuleId: capsule.id,
         kind: "adopted",
@@ -309,7 +357,7 @@ export async function adoptWorktreeCapsule(args: {
       return capsule;
     });
   } catch (error) {
-    if (isUniqueViolation(error)) {
+    if (!created && isUniqueViolation(error)) {
       const winner = await args.db.workroom.findFirst({
         where: {
           repositoryFullName: args.input.repositoryFullName,
@@ -320,7 +368,7 @@ export async function adoptWorktreeCapsule(args: {
       if (winner && isReusableLiveCapsule(winner, args.input)) {
         assertOAuthWorkroomOwner(winner, args.actor);
         assertScopeReadback(winner, args.input.scope);
-        return winner;
+        return readBack(winner);
       }
       if (winner) throw new CapsuleBranchOccupiedError(winner);
     }

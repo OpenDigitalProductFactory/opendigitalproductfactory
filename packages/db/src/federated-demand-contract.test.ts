@@ -250,6 +250,15 @@ describe("validateDemandResponseV1", () => {
       envelopeId: workClaimEnvelopeId("BI-HOME"), originRecordRef: "BI-HOME", message: undefined, workClaim, ...overrides,
     });
 
+    it("validates bounded generations and binds them to the response digest", () => {
+      const request = claim({ workClaim: { ...workClaim, claimGeneration: "rsp_generation_1" } });
+      expect(validateDemandResponseV1(request)).toEqual([]);
+      expect(validateDemandResponseV1({ ...request, workClaim: { ...workClaim, claimGeneration: "rsp_generation_2" } }))
+        .toContain("payloadDigest:mismatch");
+      expect(validateDemandResponseV1(claim({ workClaim: { ...workClaim, claimGeneration: "" } })))
+        .toContain("workClaim.claimGeneration:invalid");
+    });
+
     it("accepts a help-offer whose subject is the work-synced item", () => {
       expect(validateDemandResponseV1(claim())).toEqual([]);
       expect(validateDemandResponseV1(claim({ workClaim: { ...workClaim, action: "release", releaseReason: "finished" } }))).toEqual([]);

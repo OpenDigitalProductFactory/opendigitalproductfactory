@@ -8,12 +8,21 @@ subjects.
 
 ## Standards map
 
+This table is the single canonical list of family members. Indexes, navigation and summary pages
+generate their member lists from it, or link to it, and do not keep a separate list. A member is
+added or retired here first.
+
 | Standard | Canonical source | Question answered | Normative owner |
 |---|---|---|---|
 | Trusted AI Kernel (`TAK`) | [trusted-ai-kernel.md](trusted-ai-kernel.md) | May this agent act, under whose authority, through which tools and data, with what oversight and evidence? | Runtime harness, authority, action gating, memory, audit, safety, and earned-autonomy enforcement |
 | Global AI Agent Identification and Governance (`GAID`) | [GAID.md](GAID.md) | Who is this agent, which operating profile is active, what claims are advertised, and how can a relying party verify their status? | Identity, AIDoc, claims, badges, receipts, lifecycle, and cross-boundary verification |
 | Job-Specific Intelligence profile (`TAK-JSI`) | [job-specific-intelligence.md](job-specific-intelligence.md) | Is this identified operating profile qualified for this job, activity, data scope, and risk context, and what evidence keeps that qualification current? | Job definition, qualification scheme, evidence, surveillance, revalidation, and qualification-to-autonomy boundaries |
 | Gated Permissions Process (`GPP`) — working draft | [gated-permissions-process.md](gated-permissions-process.md) | Which decision, in which owning authority scope, admits this class of tool use for this stage of this work, and is the model of that envelope complete and actually enforced? | The Gated Permission binding (scope gate × capability set × work-shape stage × subject × validity), the capability vocabulary, co-occurrence constraints, model completeness checks, and efficacy measures. Owns no runtime control. |
+| Context Economy Design Constraint (`CEDC`) — working draft | [context-economy-design-constraint.md](context-economy-design-constraint.md) | Is this job shaped so that an AI coworker can actually hold it, within its model's finite context, and does the organization change its structure when a job no longer fits? | The economy envelope per coworker job (context, corpus and tool budgets, session bound, roll rule), coordinator span and delegation depth, the session lifecycle, harness-enforcement obligations, measures, and the split and merge triggers routed to staffing. Owns no runtime control, identity, qualification or permission. |
+| Systemic Oversight And Progression (`SOAP`) — working draft | [systemic-oversight-and-progression.md](systemic-oversight-and-progression.md) | Is committed work moving, who owns it, what is it waiting on, and how does the organization consolidate what it learned today? | Oversight boundaries, the oversight job profile, typed holds and the ownership invariant, affected wake, the work graph and its anomalies, environment authority and the bootstrap rule, event-driven coordination, roles, and the daily consolidation cycle. Owns no execution, permission, identity or qualification. |
+
+`CEDC` and `SOAP` are working drafts. They carry no conformance claim, and no implementation,
+including DPF, claims any of their profiles yet.
 
 The family's relationship to NIST, ISO/IEC, IEEE, W3C, IETF, OpenID, 1EdTech, and adjacent
 protocol work is maintained in the informative
@@ -47,17 +56,41 @@ The standards compose around one governed action:
 5. `GAID` binds the resulting action receipt, the binding and gate-decision references, and the
    current qualification status back to the identifiable subject.
 
+Two members frame that action rather than sit inside it:
+
+- `CEDC` shapes the work before the action exists. It sizes the job and the session, so the
+  coworker that performs step 1 holds a job it can actually carry. It also bounds how many
+  children a coordinator may have and how deep delegation may go.
+- `SOAP` oversees the work around the action. It keeps every open item owned or held with a named
+  reopen event, routes stalls to an owner who can act, and consolidates the day's learning into
+  the corpus in the organization's quiet hours.
+
 No document widens another document's authority:
 
 - a `GAID` claim is not live authorization
 - a `TAK-JSI` qualification is not permission to act
 - a `TAK` permission is not evidence of job competence
 - a `GPP` binding is not a grant; it can only narrow what `TAK` would otherwise allow
+- a `CEDC` envelope is not a grant; it can only narrow what a session is given, or refuse an
+  admission
+- a `SOAP` oversight finding can trigger a request, never an entitlement
 - a model card, system card, or generic benchmark is not a job qualification
+
+### Coordinators and workers
+
+The family assigns role classes in one place and their obligations in the members that own them:
+
+| Concern | Owner |
+|---|---|
+| The coordinator and specialist distinction | `TAK` §11.2 |
+| The coordinator and worker role classes, their economy obligations, span, depth and delegation allowance | `CEDC` §8 |
+| Recording a job's role class among its activities, separating the classes where one job has both, and qualifying the job | `TAK-JSI` job profile (§7, §7.1); a Workroom's canonical coordinator role is qualified under JSI §8.3 |
+| The coordinator's ownership invariant: no open work without a live owner or a typed hold that names its reopen event and that event's owner | `SOAP-04` |
+| What either role may actually do | `GPP` envelope, enforced by `TAK` |
 
 ## Principle-directed work and MBSE composition
 
-The working-draft amendment under EP-B932453F makes the governing loop explicit:
+A working-draft amendment makes the governing loop explicit:
 scoped principles and evidence inform a recommendation; TAK separately checks
 authority and mediates the effect; GAID binds receipts; JSI evaluates the operating
 composition and its continuing qualification. Hard constraints precede preference
@@ -87,18 +120,32 @@ and `TAK` enforces it on every call. The evidence and market context are in the 
 |---|---|
 | AI Coworker | DPF's managed dual-aspect concept: a DigitalProduct owns lifecycle, release, component, and deployment truth; BusinessProductOffering owns commercial terms, OperationalServiceOffering owns service commitments, and CoworkerOffer/CoworkerEngagement own coworker-service terms and acceptance. An AgentSubject/Performer carries a `GAID`, operating profile, job qualifications, assignments, and runtime authority under `TAK` |
 | Portfolio Aligned Agent and Workforce Operating Standard | Owns enterprise portfolio, Product, industry-flow, work-allocation, human/AI composition, conformance, and gap semantics around the agent-assurance family |
-| WSID | Owns profession and craft doctrine: the knowledge, techniques, evidence practices, and decision axes a job requires |
+| [WSID](job-specific-intelligence.md#81-wsid-and-vector-decisioning) | Owns profession and craft doctrine: the knowledge, techniques, evidence practices, and decision axes a job requires |
 | JSI | Composes job requirements, WSID material, data/tool/model constraints, evaluations, and outcome evidence into a qualification lifecycle |
-| Proactivity | Expresses how readily a coworker should initiate or continue work; it cannot widen authority, qualification, or a regulatory/data ceiling |
-| Earned autonomy | The runtime permission level justified by evidence for a specific `(coworker × activity × risk)` scope |
-| Golden Triangle | Compiles human cost/quality/time posture into effort, model tier, verification depth, review depth, and retries; it allocates assurance resources but does not prove competence |
-| Data stewardship | Establishes the classification, quality, provenance, use, retention, residency, and accountable ownership constraints that both qualification and runtime routing must honor |
+| [Proactivity](job-specific-intelligence.md#61-proactivity-is-not-autonomy) | Expresses how readily a coworker should initiate or continue work; it cannot widen authority, qualification, or a regulatory/data ceiling |
+| [Earned autonomy](trusted-ai-kernel.md#712-proactivity-earned-autonomy-and-assurance-posture) | The runtime permission level justified by evidence for a specific `(coworker × activity × risk)` scope |
+| [Golden Triangle](job-specific-intelligence.md#62-the-golden-triangle-is-not-a-qualification-score) | Compiles human cost/quality/time posture into effort, model tier, verification depth, review depth, and retries; it allocates assurance resources but does not prove competence |
+| [Data stewardship](job-specific-intelligence.md#10-data-stewardship-requirements) | Establishes the classification, quality, provenance, use, retention, residency, and accountable ownership constraints that both qualification and runtime routing must honor |
+| Context engineering standards | DPF's [per-call standard](context-engineering-standards.md) for prompt, tool-definition and tool-result economy; under `CEDC` it is the per-call layer beneath job and session sizing |
+| Four portfolios | The partition DPF uses for `CEDC`: coworker scope, tools and corpus divide along portfolio lines first, scaled to the organization's complexity |
+
+## Why the combination matters
+
+Each member solves a different problem, and none is sufficient alone. Identity without
+qualification, qualification without an enforced envelope, an envelope without jobs sized to the
+model's memory, or all of these without anyone keeping the work owned and moving: each pairing
+leaves a gap that shows up in real operations. The aim of the family is that an organization
+implementing all of them together gets AI coworkers that are identifiable, qualified, permitted,
+sized, overseen and improving. DPF intends to be a reference implementation of that combination, packaged so that
+each company archetype receives it out of the box; parts of that substrate exist today, and
+neither new member is claimed as implemented. The standards themselves are written to be
+usable independently of DPF.
 
 ## Word editions
 
-Each standard and the white paper are also published as a Word document, generated from the Markdown
+The standards listed below and the white paper are also published as Word documents, generated from the Markdown
 above by `pnpm docs:agent-standards`. The Markdown is the source of truth; the Word file is a
-publication snapshot and carries its generation date.
+publication snapshot and carries its generation date. `CEDC` and `SOAP` have no Word edition yet.
 
 | Document | Word edition |
 |---|---|
@@ -117,6 +164,10 @@ Normative requirements belong in exactly one standard:
 - job qualification controls go in `TAK-JSI`
 - the gate-to-capability binding model, its vocabulary, completeness checks and efficacy
   measures go in `GPP`
+- coworker job and session sizing, coordinator span and depth, roll before compaction, and the
+  split trigger go in `CEDC`; per-call prompt and tool economy stays with the implementation's
+  context-engineering standard, which serves as CEDC's per-call layer
+- oversight, ownership and holds, the work graph, and the consolidation cycle go in `SOAP`
 - enterprise portfolio, Product/value-flow, work-allocation, and dual-aspect controls go in the
   [Portfolio Aligned Agent and Workforce Operating Standard](four-portfolio-archetype-ai-workforce-operating-standard.md)
 

@@ -830,9 +830,10 @@ Ordered delivery (atomic: each step depends on the one before):
    (including TR-GATE-6DCB71CCA360AF37CF2008A2) are not revived by this slice.
 
 Out of scope, carried by BI-342E1F44: recording a deadline abort while queued
-for admission as not-dispatched, settling a genuinely uncertain provider
-outcome (BI-49AA6BE8 AC-2), and Failure Readiness wording for
-infrastructure-ended reviews (AC-3).
+for admission as not-dispatched, scoped recovery admission and predecessor
+fencing, and Failure Readiness wording for infrastructure-ended reviews.
+BI-346EF529 owns the synchronous provider settlement writer and feeds evidence
+into that admission boundary (BI-49AA6BE8 AC-2).
 
 ## Non-goals
 
@@ -842,3 +843,169 @@ infrastructure-ended reviews (AC-3).
 - Creating a new finding table.
 - Making the authoring Software Engineer its own independent reviewer.
 - Treating a vendor reviewer as the canonical DPF evidence contract.
+
+## Synchronous provider settlement — BI-346EF529
+
+This section is the ordered implementation plan for the atomic fix owned by
+BI-346EF529 (EP-D38F463C). It does not change or authorize the recovery of D62
+or the original reviews on PRs #7324 and #7330. Missing historical proof
+stays UNKNOWN and cannot produce a verdict or a publication receipt.
+
+**Current-source evidence.** On main at
+`e5d13a17d6f43d79f731ae029360ff61ea17293d`,
+`apps/web/lib/change-review/semantic-review-background.ts:175–215` checkpoints
+a running node but calls an opaque execute callback and records ambiguous
+failures as UNKNOWN. `apps/web/lib/routing/fallback.ts:345–361` passes trace
+attribution to the provider without awaiting an exact node-to-attempt join.
+`apps/web/lib/change-review/semantic-review-recovery-policy.ts:125–132`
+preserves uncertainty but offers no actionable settlement owner. Both
+December 2 task readbacks confirmed unknown and unverified outcomes, no
+useful poll and no retry authority. They do not establish a provider outcome.
+
+### Ordered implementation
+
+1. **Reproduce the gap (AC-1, AC-4, AC-5).** Use source-local mocked provider
+   effects to show dispatch without the durable binding, and an ambiguous
+   response that remains UNKNOWN without a scoped settlement handoff. Capture
+   the first failing assertions against the named baseline before modifying
+   the implementation.
+2. **Bind and guard each selected attempt (AC-1, AC-2).** Carry the original
+   TaskRun, TaskNode, request digest, generation and exact source identity
+   into the existing route/adapter attempt boundary. Before each provider
+   effect, check current scoped route health for the selected endpoint,
+   account and model. A known-unavailable route is not dispatched. Await a
+   fenced durable write through the existing TaskNode and routing evidence
+   owners that binds the exact route attempt, including pre-adapter attempts.
+   Separate proven local refusal from partial membership. A failed write or
+   a stale generation prevents the effect. Retain all fallback attempts, not
+   just the selected result. Never use account credentials as correlation data.
+3. **Persist only authenticated terminal facts (AC-2, AC-3, AC-4).** Extend
+   existing AdapterRunTelemetry and route evidence correlation and consolidate
+   the common settlement predicate and writer. Reserve at least 20% of the
+   implementation effort for consolidation. Accept a terminal response or
+   acknowledged cancellation only from a trusted adapter/provider path with
+   exact binding. Timeout, lost transport, restart and missing logs remain
+   UNKNOWN. An authenticated late observation can settle the original attempt
+   without granting a late verdict write, a second dispatch or a successor.
+4. **Route and consume the proof (AC-3, AC-4).** Expose the unresolved exact
+   identity and accountable executor through existing scoped recovery records.
+   If the provider has no supported settlement operation, show the accountable
+   hold rather than suggesting a poll or pretending proof exists. Reject
+   mismatched task, node, digest, source, account, generation, stale proof or
+   incomplete attempt membership. Reuse current authority, health, budget and
+   fenced successor admission from BI-342E1F44 and BI-AB28E80D. Coordinate
+   the BI-AB28E80D interface with its separate writer, without changing their
+   files. No new scheduler, table, retry controller or authority store.
+5. **Verify the joined behavior (AC-5).** Run the original red tests green and
+   cover authenticated completion and cancellation, missing acknowledgement,
+   ambiguous dispatch, lost process, early refusal, failed persistence,
+   fallback membership, mismatched proof, late completion and concurrent
+   settlement without a duplicate effect. Run targeted suites, both
+   typechecks and the canonical exact-tree pregate. Obtain independent
+   exact-SHA review and served acceptance before claiming the repair.
+
+The atomic boundary is the joined prevention path. A write without a
+consumer, or a recovery consumer without authentic evidence, cannot
+independently satisfy the fix. WWMD decision DI-317AE8EC9E53 records the choice
+to extend existing owners.
+
+### Settlement storage, ownership and acceptance detail
+
+- The membership record is the versioned
+  `TaskNode.routeDecision.semanticReviewSettlement.attempts` collection. Each
+  attempt has immutable task, node, digest, generation, source, attempt and
+  trace identifiers plus selected provider ID, connection ID and model ID.
+  Use the existing explicit default connection identity when applicable.
+  Persist no credentials. The fallback binding sink is opt-in from the
+  semantic review caller. Other callers incur no extra lookup, write, await
+  or behavior change.
+- Each uncertain member retains a persisted UNKNOWN sub-classification of
+  client-only abort, provider observation unavailable, or timeout. A process
+  loss with no stronger evidence is provider observation unavailable. A
+  restart reads the recorded state rather than inferring a new outcome.
+  Authenticated completion and cancellation are distinct terminal facts.
+- Terminal proof uses a compare-and-swap on the bound attempt, including its
+  identity and unsettled state. The first authentic proof wins. Identical
+  evidence is idempotent. A conflicting second proof reads as mismatch, not
+  as a replacement or new authority. A late proof does not replace the result
+  of any fenced generation.
+- The scoped recovery hold lives in the existing TaskRun semantic review
+  recovery state, projected with the exact unresolved TaskNode attempt IDs.
+  Resolve the accountable executor from the admitted Workroom execution
+  assignment owning that bound attempt, store its stable actor reference
+  alongside membership, and recheck its remit when routing proof collection.
+  AGT-EXT-CODEX is the coordinator-identified example for #7330, not a
+  hard-coded default or evidence of a historical binding. Where assignment
+  or authenticated provider observation is unavailable, keep the hold owned
+  by the room coordinator for AI Ops routing, without guessing identity.
+  Reopen on exact authenticated settlement plus fresh scoped health and
+  current authority. Health alone never settles or counts as evidence about
+  a past attempt.
+- AC-4 permits only a non-accepting terminal disposition under the existing
+  current semantic-review authority for the scoped task. The accountable
+  release operator authorizes abandonment, not provider settlement, and the
+  existing fenced TaskRun terminal writer in semantic-review-background.ts
+  records failed with an explicit disposition reason, leaving attempt
+  evidence UNKNOWN and issuing no semantic review or publication receipt.
+  No present authorization to change historical records is implied.
+- BI-346EF529 owns binding and the synchronous settlement writer and
+  predicate. BI-342E1F44 owns successor admission and fences. BI-AB28E80D
+  owns its architecture-review successor integration. The predicate stays
+  separate from the October 16 original initiative-review predicate
+  (BI-7906C73E), whose request and fence have a different owner. Consolidate
+  overlapping synchronous route and adapter proof handling, not initiative
+  review policy.
+- Add explicit AC-1/AC-2 test rows for a known-unavailable route being
+  recorded as not-dispatched without a provider call, and for the same route
+  later reading healthy while a prior ambiguous attempt stays UNKNOWN.
+  Exercise each UNKNOWN reason across restart and race two differing
+  authenticated terminal observations, expecting one winner and one mismatch.
+
+### BI-346EF529 medium-fix coverage
+
+The atomic deliverable is synchronous provider settlement. Its flow is
+`#ordered-implementation` and its contract is
+`#settlement-storage-ownership-and-acceptance-detail`.
+
+Medium acceptance criteria as recorded on the implementation item:
+
+- AC-1 / OBJ-1: A durable immutable node/attempt binding exists before dispatch; failed binding prevents the effect. Fallbacks retain all attempts.
+- AC-2 / OBJ-2: Response completion, acknowledged cancellation, client-only abort and unavailable provider observation remain distinct across restart.
+- AC-3 / OBJ-3: Mismatched digest, node, account, generation, source, incomplete attempt set or stale proof refuses recovery; concurrency admits at most the existing single successor.
+- AC-4 / OBJ-4: Historical missing proof remains UNKNOWN and can receive only an authorized non-accepting terminal disposition; it never earns a review pass.
+- AC-5 / OBJ-1,OBJ-2,OBJ-3,OBJ-4: First-failing regression tests, targeted tests, both typechecks, canonical exact-tree integration, independent review and served acceptance demonstrate the contract. Unrun checks stay unrun.
+
+Verification references:
+- `apps/web/lib/routing/fallback-account-isolation.test.ts` (AC-1, AC-2)
+- `apps/web/lib/change-review/semantic-review-attempt-store.test.ts` (AC-1, AC-2, AC-3)
+- `apps/web/lib/change-review/semantic-review-recovery-readback.test.ts` (AC-3, AC-4)
+- `apps/web/lib/change-review/semantic-review-background.test.ts` (AC-1, AC-3, AC-5)
+
+AC-5 also requires both typechecks, the exact-tree pregate, independent
+review and served acceptance. These references describe planned evidence,
+not a claim that the gates have run.
+
+### Returned responses and proof limits
+
+- The synchronous call's return records completion against the attempt ID
+  already assigned to adapter telemetry. A truncated or empty response, or a
+  response whose producer does not match, is completed but unusable as a
+  verdict. An upstream response ID is retained when provided. Otherwise the
+  bound local attempt ID is the stable completion reference, not a claim
+  about an upstream identifier. An unexpected asynchronous start is not a
+  terminal response and remains UNKNOWN.
+- The review path deliberately does not use ordinary fallback, rate-limit
+  retry or auto-disable after an unresolved dispatched request. This includes
+  a returned 401 or 429 error unless the adapter can prove a local pre-dispatch
+  refusal. The tradeoff is reduced availability in exchange for not sending
+  an unverified second request. The receiving routing owner can restore
+  those behaviors only for qualified non-effect receipts.
+- The store accepts only semantic review nodes with no deliberation run.
+  Deliberation route writers require their own run ID in each update. The
+  two writers cannot overwrite each other's `TaskNode.routeDecision`.
+- No authenticated provider-cancellation acknowledgement source was found
+  on the inspected synchronous adapters. An abort therefore cannot create
+  a cancellation receipt. The positive cancellation case exercises the
+  internal writer with a synthetic trusted observation. The compare-and-swap
+  race is covered against a mock store. Real database concurrency and served
+  acceptance remain owed under AC-5.

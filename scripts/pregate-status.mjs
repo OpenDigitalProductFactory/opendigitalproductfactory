@@ -131,6 +131,7 @@ export function collectSlotVerdicts(context, {
     return {
       slotKey,
       logFile: manifest.output.log,
+      ...(state.diffDigest ? { diffDigest: state.diffDigest } : {}),
       ...classifySlotRecord({
         state,
         metadata: readJsonImpl(manifest.evidence.metadata),

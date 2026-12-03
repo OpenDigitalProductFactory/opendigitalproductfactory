@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createPullRequestObservation } from "@/lib/contributor-change-lanes/pull-request-observation";
+
 import { validateDemandResponseV1, workClaimEnvelopeId, type DemandResponseV1 } from "@dpf/db/federated-demand-contract";
 
 vi.mock("@/lib/queue/queue-telemetry", () => ({ recordQueueTransition: vi.fn().mockResolvedValue(undefined) }));
@@ -35,7 +37,12 @@ function claimRequest(overrides: Partial<NonNullable<DemandResponseV1["workClaim
 }
 
 function homeDb(options: { link?: unknown; item?: unknown; held?: unknown } = {}) {
-  const update = vi.fn().mockResolvedValue({});
+  const update = vi.fn().mockResolvedValue({ count: 1 });
+  const find = vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+    if (where.capsuleId) return { capsuleId: where.capsuleId, status: "ready", workspaceState: {} };
+    if ((where.status as { in?: string[] } | undefined)?.in) return null;
+    return options.held ?? null;
+  });
   const activity = vi.fn().mockResolvedValue({});
   const db: WorkClaimHomeDb = {
     federationLink: {
@@ -43,7 +50,7 @@ function homeDb(options: { link?: unknown; item?: unknown; held?: unknown } = {}
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     backlogItem: { findFirst: vi.fn().mockResolvedValue(options.item === undefined ? { id: "row-home", itemId: "BI-HOME", body: "owned here" } : options.item) },
-    workroom: { findFirst: vi.fn().mockResolvedValue(options.held ?? null), update },
+    workroom: { findFirst: find as never, updateMany: update },
     workroomActivity: { create: activity },
   };
   return { db, update, activity };
@@ -61,7 +68,7 @@ describe("handleIncomingWorkClaimRequest — the home decides (AC-PAC-06, AC-PAC
       worktreePath: `federation://${DEV}/WC-DEV`, executorRef: `federation:${DEV}:WC-DEV`, linkId: "link_1",
     });
     expect(update).toHaveBeenCalledWith({
-      where: { capsuleId: "WC-HOME-PROXY" },
+      where: expect.objectContaining({ capsuleId: "WC-HOME-PROXY" }),
       data: { leaseExpiresAt, lastSyncedAt: now, workspaceState: { federatedPeerClaim: { linkId: "link_1", lastRequestAt: now.toISOString() } } },
     });
   });
@@ -98,7 +105,7 @@ describe("handleIncomingWorkClaimRequest — the home decides (AC-PAC-06, AC-PAC
     const decision = await handleIncomingWorkClaimRequest(db, "link_1", claimRequest({ action: "renew" }), { selfInstallationId: HOME, claimForPeer, now });
     expect(decision).toMatchObject({ decision: "renewed", homeWorkroomId: "WC-HOME-PROXY" });
     expect(claimForPeer).not.toHaveBeenCalled();
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ where: { capsuleId: "WC-HOME-PROXY" } }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ capsuleId: "WC-HOME-PROXY" }) }));
   });
 
   it("decides a renewal afresh once the requester's claim is gone, so a takeover holds", async () => {
@@ -110,21 +117,33 @@ describe("handleIncomingWorkClaimRequest — the home decides (AC-PAC-06, AC-PAC
     expect(decision).toMatchObject({ decision: "refused", holder: { workroomId: "WC-NEW" } });
   });
 
-  it("closes the claim on release", async () => {
-    const held = { id: "r1", capsuleId: "WC-HOME-PROXY", backlogItemId: "BI-HOME", status: "ready", executorKind: "federated-peer", executorRef: `federation:${DEV}:WC-DEV`, repositoryFullName: "org/repo", headBranch: "feat/x", leaseExpiresAt: now };
+  it("closes the exact held generation and returns its request-bound acknowledgment", async () => {
+    const claimGeneration = "rsp_generation_1";
+    const held = { id: "r1", capsuleId: "WC-HOME-PROXY", backlogItemId: "BI-HOME", status: "ready",
+      executorKind: "federated-peer", executorRef: `federation:${DEV}:WC-DEV`, repositoryFullName: "org/repo",
+      headBranch: "feat/x", leaseExpiresAt: now, workspaceState: { federatedPeerClaim: {
+        linkId: "link_1", lastRequestAt: now.toISOString(), claimGeneration,
+      } } };
     const { db, update, activity } = homeDb({ held });
-    const decision = await handleIncomingWorkClaimRequest(db, "link_1", claimRequest({ action: "release", releaseReason: "abandoned" }), {
-      selfInstallationId: HOME, claimForPeer: vi.fn(), now,
-    });
-    expect(decision).toEqual({ decision: "released" });
+    const request = claimRequest({ action: "release", releaseReason: "abandoned", claimGeneration });
+    const decide = () => handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer: vi.fn(), now });
+    const exact = { decision: "released", requestId: request.responseId, claimGeneration };
+    expect(await decide()).toEqual(exact);
     expect(update).toHaveBeenCalledWith({
-      where: { capsuleId: "WC-HOME-PROXY" },
+      where: expect.objectContaining({ capsuleId: "WC-HOME-PROXY", status: "ready", workspaceState: { equals: held.workspaceState } }),
       data: {
         status: "abandoned", leaseExpiresAt: now, lastSyncedAt: now,
-        workspaceState: { federatedPeerClaim: { linkId: "link_1", lastRequestAt: now.toISOString() } },
+        workspaceState: { federatedPeerClaim: { linkId: "link_1", lastRequestAt: now.toISOString(), claimGeneration, releaseRequestId: request.responseId } },
       },
     });
-    expect(activity).toHaveBeenCalled();
+    expect(activity).toHaveBeenCalledOnce();
+    vi.mocked(db.workroom.findFirst).mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...held, status: "abandoned", workspaceState: update.mock.calls[0]![0].data.workspaceState });
+    expect(await decide()).toEqual(exact);
+    expect(update).toHaveBeenCalledOnce();
+    update.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 });
+    expect(await decide()).toMatchObject({ decision: "refused", reason: "stale-request" });
+    expect(activity).toHaveBeenCalledOnce();
   });
 
   it("refuses an item that is itself a mirror here, and any link that is not a trusted same-organization peer", async () => {
@@ -146,12 +165,12 @@ function requesterDb(options: { room?: Record<string, unknown>; body?: string | 
   };
   const create = vi.fn().mockResolvedValue({});
   const mirrorUpdate = vi.fn().mockResolvedValue({});
-  const roomUpdate = vi.fn().mockResolvedValue({});
+  const roomUpdate = vi.fn().mockResolvedValue({ count: 1 });
   const activity = vi.fn().mockResolvedValue({});
   const db = {
     workQueue: { upsert: vi.fn().mockResolvedValue({ id: "q" }) },
     workItem: { upsert: vi.fn().mockResolvedValue({ itemId: "job" }), update: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() },
-    workroom: { findUnique: vi.fn().mockResolvedValue(room), findMany: vi.fn().mockResolvedValue([room]), update: roomUpdate },
+    workroom: { findUnique: vi.fn().mockResolvedValue(room), findMany: vi.fn().mockResolvedValue([room]), update: roomUpdate, updateMany: roomUpdate },
     workroomActivity: { create: activity },
     backlogItem: { findFirst: vi.fn().mockResolvedValue({
       id: "row", itemId: "BI-HOME", body: options.body === undefined ? `x\n[origin:federatedWork:${HOME}:BI-HOME]` : options.body,
@@ -214,7 +233,7 @@ describe("handleIncomingWorkClaimRequest — a request speaks only for its own c
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("answers the same request delivered twice the same way, so a lost acknowledgement never turns a held claim into a refusal", async () => {
+  it("answers repeated claim and renewal requests without reacquiring the held Workroom", async () => {
     const appliedAt = now.toISOString();
     const held = { ...heldByDev, workspaceState: { federatedPeerClaim: { linkId: "link_1", lastRequestAt: appliedAt } } };
     for (const action of ["claim", "renew"] as const) {
@@ -224,13 +243,68 @@ describe("handleIncomingWorkClaimRequest — a request speaks only for its own c
       const decision = await handleIncomingWorkClaimRequest(db, "link_1", again, { selfInstallationId: HOME, claimForPeer, now });
       expect(decision).toMatchObject({ decision: action === "claim" ? "granted" : "renewed", homeWorkroomId: "WC-HOME-PROXY" });
       expect(claimForPeer).not.toHaveBeenCalled();
-      expect(update).toHaveBeenCalledWith(expect.objectContaining({ where: { capsuleId: "WC-HOME-PROXY" } }));
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ capsuleId: "WC-HOME-PROXY" }) }));
     }
-    // A release delivered again finds its claim already closed and answers released.
-    const { db } = homeDb({ held: null });
-    const release = { ...claimRequest({ action: "release", releaseReason: "finished" }), createdAt: appliedAt };
-    expect(await handleIncomingWorkClaimRequest(db, "link_1", release, { selfInstallationId: HOME, claimForPeer: vi.fn(), now }))
-      .toEqual({ decision: "released" });
+  });
+
+  it("never acknowledges a release when there is no held claim or exact receipt", async () => {
+    const { db, update } = homeDb({ held: null });
+    const request = claimRequest({ action: "release", releaseReason: "finished", claimGeneration: "rsp_generation_1" });
+    expect(await handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer: vi.fn(), now }))
+      .toMatchObject({ decision: "refused" });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does not release a newer home generation even with an equal request timestamp", async () => {
+    const held = { ...heldByDev, workspaceState: { federatedPeerClaim: {
+      linkId: "link_1", lastRequestAt: now.toISOString(), claimGeneration: "rsp_generation_2",
+    } } };
+    const { db, update } = homeDb({ held });
+    const request = claimRequest({ action: "release", releaseReason: "finished", claimGeneration: "rsp_generation_1" });
+    expect(await handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer: vi.fn(), now }))
+      .toMatchObject({ decision: "refused", reason: "stale-request" });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("gives release priority over an already-sent renewal of the same generation", async () => {
+    const claimGeneration = "rsp_generation_1";
+    const later = now.toISOString();
+    const held = { ...heldByDev, workspaceState: { federatedPeerClaim: {
+      linkId: "link_1", lastRequestAt: later, claimGeneration,
+    } } };
+    const { db, update } = homeDb({ held });
+    const request = { ...claimRequest({ action: "release", releaseReason: "finished", claimGeneration }),
+      createdAt: new Date(now.getTime() - 1).toISOString() };
+    expect(await handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer: vi.fn(), now }))
+      .toEqual({ decision: "released", requestId: request.responseId, claimGeneration });
+    expect(update.mock.calls[0]![0].data.workspaceState.federatedPeerClaim).toMatchObject({ lastRequestAt: later });
+  });
+
+  it("will not reopen an older generation after a newer lifetime ended", async () => {
+    const terminal = { ...heldByDev, status: "abandoned", workspaceState: { federatedPeerClaim: {
+      linkId: "link_1", lastRequestAt: now.toISOString(), claimGeneration: "rsp_new",
+    } } };
+    const { db } = homeDb();
+    vi.mocked(db.workroom.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(terminal);
+    const claimForPeer = vi.fn();
+    const request = claimRequest({ claimGeneration: "rsp_1" });
+    expect(await handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer, now }))
+      .toMatchObject({ decision: "refused", reason: "stale-request" });
+    expect(claimForPeer).not.toHaveBeenCalled();
+  });
+
+  it("can bind a genuinely newer claim when the canonical path resumes the same branch", async () => {
+    const terminal = { ...heldByDev, status: "abandoned", workspaceState: { federatedPeerClaim: {
+      linkId: "link_1", lastRequestAt: new Date(now.getTime() - 1).toISOString(), claimGeneration: "rsp_previous",
+    } } };
+    const { db, update } = homeDb();
+    vi.mocked(db.workroom.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(terminal)
+      .mockResolvedValueOnce({ ...terminal, status: "ready" });
+    const claimForPeer = vi.fn<ClaimForPeer>().mockResolvedValue({ claimed: true, capsuleId: terminal.capsuleId });
+    const request = claimRequest({ claimGeneration: "rsp_1" });
+    expect(await handleIncomingWorkClaimRequest(db, "link_1", request, { selfInstallationId: HOME, claimForPeer, now }))
+      .toMatchObject({ decision: "granted", homeWorkroomId: terminal.capsuleId, claimGeneration: request.responseId });
+    expect(update.mock.calls[0]![0].data.workspaceState.federatedPeerClaim).toMatchObject({ claimGeneration: request.responseId });
   });
 
   it("closes a lapsed claim and decides the request afresh, so a takeover is not undone by a late renewal", async () => {
@@ -241,7 +315,7 @@ describe("handleIncomingWorkClaimRequest — a request speaks only for its own c
     });
     const decision = await handleIncomingWorkClaimRequest(db, "link_1", claimRequest({ action: "renew" }), { selfInstallationId: HOME, claimForPeer, now });
     expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { capsuleId: "WC-HOME-PROXY" }, data: expect.objectContaining({ status: "abandoned" }),
+      where: expect.objectContaining({ capsuleId: "WC-HOME-PROXY" }), data: expect.objectContaining({ status: "abandoned" }),
     }));
     expect(decision).toMatchObject({ decision: "refused", reason: "held-elsewhere", holder: { workroomId: "WC-TAKEOVER" } });
   });
@@ -256,6 +330,24 @@ describe("handleIncomingWorkClaimRequest — a request speaks only for its own c
 });
 
 describe("requestWorkClaim — the requester asks the home (§5.2, §5.3)", () => {
+  it.each(["claim", "renew", "release"] as const)("opens one transaction for a %s even when its client exposes nested transactions", async action => {
+    const f = requesterDb({ room: { workspaceState: { federatedClaim: {
+      state: "granted", lastAction: "claim", claimGeneration: "rsp_opening",
+    } } } });
+    const nested = vi.fn(async () => { throw new Error("Unexpected nested requester transaction"); });
+    const lock = vi.fn().mockResolvedValue([]);
+    const tx = { ...f.db, $transaction: nested, $queryRaw: lock };
+    const root = vi.fn(async (run: (tx: WorkClaimRequesterDb) => Promise<unknown>) => run(tx));
+    const db = { ...f.db, $transaction: root } as WorkClaimRequesterDb;
+
+    await expect(requestWorkClaim(db, { capsuleId: "WC-DEV", action, identity, now })).resolves.toMatchObject({ queued: true });
+    expect(root).toHaveBeenCalledOnce();
+    expect(nested).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining([expect.stringContaining("FOR UPDATE")]), "WC-DEV");
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(f.db.workroom.findUnique).mock.invocationCallOrder[0]!);
+    expect(f.roomUpdate).toHaveBeenCalledOnce();
+  });
+
   it("queues a valid help-offer naming the item, the requester, its Workroom and branch, and marks the Workroom unconfirmed", async () => {
     const { db, create, roomUpdate } = requesterDb();
     const result = await requestWorkClaim(db, { capsuleId: "WC-DEV", action: "claim", identity, now });
@@ -285,6 +377,19 @@ describe("requestWorkClaim — the requester asks the home (§5.2, §5.3)", () =
     expect(mirrorUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { mirrorId: "fwc_old" } }));
   });
 
+  it("does not replace a release with a renewal from a stale cadence read", async () => {
+    const { db, mirrorUpdate, roomUpdate } = requesterDb({
+      existing: { mirrorId: "fwc_old" },
+      room: { workspaceState: { federatedClaim: {
+        state: "releasing", lastAction: "release", lastRequestId: "rsp_release", claimGeneration: "rsp_generation_1",
+      } } },
+    });
+    expect(await requestWorkClaim(db, { capsuleId: "WC-DEV", action: "renew", identity, now }))
+      .toMatchObject({ queued: false });
+    expect(mirrorUpdate).not.toHaveBeenCalled();
+    expect(roomUpdate).not.toHaveBeenCalled();
+  });
+
   it("asks nothing for an item that lives here, or one no connection carries", async () => {
     expect(await requestWorkClaim(requesterDb({ body: "local item" }).db, { capsuleId: "WC-DEV", action: "claim", identity, now }))
       .toMatchObject({ queued: false });
@@ -298,15 +403,29 @@ describe("applyWorkClaimDecision", () => {
 
   it("confirms the Workroom when the home grants the claim", async () => {
     const { db, roomUpdate, activity } = requesterDb({ room: { workspaceState: { federatedClaim: requested } } });
-    await applyWorkClaimDecision(db, "WC-DEV", { decision: "granted", homeWorkroomId: "WC-HOME", leaseExpiresAt: "2026-11-18T00:00:00.000Z" }, now); // clock-bomb-guard: allow fixture string
+    await applyWorkClaimDecision(db, "WC-DEV", { decision: "granted", homeWorkroomId: "WC-HOME", leaseExpiresAt: "2026-11-18T00:00:00.000Z" }, now, claimRequest()); // clock-bomb-guard: allow fixture string
     expect(roomUpdate.mock.calls[0]![0].data.workspaceState.federatedClaim).toMatchObject({ state: "granted", homeWorkroomId: "WC-HOME" });
     expect(activity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { decision: "released" },
+    { decision: "released", requestId: "rsp_old", claimGeneration: "rsp_generation_2" },
+    { decision: "released", requestId: "rsp_release_2", claimGeneration: "rsp_generation_1" },
+  ])("ignores a release acknowledgment that does not match the current request and generation (%j)", async decision => {
+    const releasing = { ...requested, state: "releasing", lastAction: "release",
+      lastRequestId: "rsp_release_2", claimGeneration: "rsp_generation_2" };
+    const { db, roomUpdate } = requesterDb({ room: { workspaceState: { federatedClaim: releasing } } });
+    const request = { ...claimRequest({ action: "release", releaseReason: "finished", claimGeneration: "rsp_generation_2" }), responseId: "rsp_release_2" };
+    // The untyped network boundary is defensive even when called without the reply validator.
+    await applyWorkClaimDecision(db, "WC-DEV", decision as never, now, request);
+    expect(roomUpdate).not.toHaveBeenCalled();
   });
 
   it("records the refusal and the holder, telling the Workroom to stop before a pull request", async () => {
     const { db, roomUpdate, activity } = requesterDb({ room: { workspaceState: { federatedClaim: requested } } });
     const holder = { installationId: HOME, workroomId: "WC-LOCAL", leaseExpiresAt: null };
-    await applyWorkClaimDecision(db, "WC-DEV", { decision: "refused", reason: "held-elsewhere", holder, message: "BI-HOME is already being worked." }, now);
+    await applyWorkClaimDecision(db, "WC-DEV", { decision: "refused", reason: "held-elsewhere", holder, message: "BI-HOME is already being worked." }, now, claimRequest());
     expect(roomUpdate.mock.calls[0]![0].data.workspaceState.federatedClaim).toMatchObject({ state: "refused", holder });
     expect(activity.mock.calls[0]![0].data).toMatchObject({ workCapsuleId: "room-1", kind: "federated-claim-refused" });
     expect(activity.mock.calls[0]![0].data.summary).toContain("Stop before opening a pull request");
@@ -314,7 +433,7 @@ describe("applyWorkClaimDecision", () => {
 });
 
 describe("reconcileFederatedWorkClaims (§5.2 step 4)", () => {
-  const granted = (requestedAt: Date) => ({ state: "granted", federationLinkId: "link_1", homeInstallationId: HOME, homeItemId: "BI-HOME", lastAction: "claim", requestedAt: requestedAt.toISOString(), decidedAt: null, homeWorkroomId: "WC-HOME", leaseExpiresAt: null, holder: null, message: null });
+  const granted = (requestedAt: Date) => ({ state: "granted", federationLinkId: "link_1", homeInstallationId: HOME, homeItemId: "BI-HOME", lastAction: "claim", requestedAt: requestedAt.toISOString(), decidedAt: null, homeWorkroomId: "WC-HOME", leaseExpiresAt: null, holder: null, message: null, claimGeneration: "rsp_generation_1" });
 
   it("renews a live granted claim once an hour", async () => {
     const stale = requesterDb({ room: { workspaceState: { federatedClaim: granted(new Date(now.getTime() - 2 * 60 * 60 * 1000)) } } });
@@ -322,6 +441,22 @@ describe("reconcileFederatedWorkClaims (§5.2 step 4)", () => {
     expect((stale.create.mock.calls[0]![0].data.payload.envelope as DemandResponseV1).workClaim?.action).toBe("renew");
     const fresh = requesterDb({ room: { workspaceState: { federatedClaim: granted(new Date(now.getTime() - 60_000)) } } });
     expect(await reconcileFederatedWorkClaims(fresh.db, { identity, now })).toEqual({ renewed: 0, released: 0 });
+  });
+
+  it("queues release instead of renewal when the exact merged scope is settled, even if the room stays open", async () => {
+    const headSha = "b".repeat(40);
+    const mergedAt = new Date(now.getTime() - 45_000).toISOString();
+    const exactMergedPrScope = createPullRequestObservation({
+      repositoryFullName: "org/repo", number: 8, url: "https://github.com/org/repo/pull/8", title: "First slice",
+      headBranch: "feat/x", headSha, state: "merged", isDraft: false, mergeStateStatus: null,
+      mergeCommitSha: "c".repeat(40), mergedAt, providerUpdatedAt: mergedAt, observedAt: mergedAt,
+    });
+    const settled = requesterDb({ room: { headSha, baseSha: "a".repeat(40), scopeClaims: [], status: "working",
+      workspaceState: { exactMergedPrScope, federatedClaim: granted(new Date(now.getTime() - 2 * 60 * 60 * 1000)) } } });
+    expect(await reconcileFederatedWorkClaims(settled.db, { identity, now })).toEqual({ renewed: 0, released: 1 });
+    expect(settled.create.mock.calls[0]![0].data.payload.envelope.workClaim).toMatchObject({
+      action: "release", claimGeneration: "rsp_generation_1", releaseReason: "finished",
+    });
   });
 
   it("releases the claim once the Workroom has ended", async () => {

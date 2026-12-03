@@ -1,5 +1,6 @@
 import type { ToolResult } from "@/lib/mcp-tool-types";
 import { scopeEpochEnrollmentRefusal } from "./scope-epoch-enrollment.server";
+import { CapsuleBaseRebindRefusedError } from "./work-capsule-base-rebind";
 import { CapsuleBranchOccupiedError } from "./work-capsule-branch-identity";
 import { ScopeClaimLeaseHeldError } from "./scope-claim-lease";
 import { ScopeOverlapError } from "./work-capsule-store";
@@ -40,6 +41,12 @@ export function branchOccupiedResult(error: unknown): ToolResult | null {
       backlogItemId: error.backlogItemId,
     },
   };
+}
+
+export function baseRebindRefusedResult(error: unknown): ToolResult | null {
+  if (!(error instanceof CapsuleBaseRebindRefusedError)) return null;
+  return { success: false, error: "base_rebind_refused", message: error.message,
+    data: { reason: error.reason, capsuleId: error.capsuleId } };
 }
 
 export function invalidScopeResult(error: unknown): ToolResult {

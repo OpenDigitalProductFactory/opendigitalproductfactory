@@ -199,6 +199,14 @@ prefix through the repository provider, using `work-capsules/source-commit-resol
 They refuse an ambiguous or unknown prefix, name the recorded candidates, and return the
 caller's own call corrected. Both tool descriptions carry one complete worked call.
 
+After a stacked parent lands, the current executor holding the Workroom lease can
+call `adopt_worktree` with the new `baseBranch` and `baseSha` together (BI-BC3CB9E7).
+The server verifies that the recorded head contains the new base commit. If supplied,
+`headSha` must match the recorded head. Only the base and its sync timestamp change.
+An existing PR, unverified ancestry or a concurrent change refuses the rebind. The
+Workroom keeps its identity, scope and head, so an exact-head PR to the new base can
+bind to it. This does not retarget an existing PR.
+
 `queue_workroom_pull_request` (BI-53BED66C) queues a room's own PR into the merge
 queue from the server, for clients that may not run `gh pr merge` unattended. It
 declares `irreversible`. Its refiner narrows the call to ordinary only for the room's

@@ -23,10 +23,12 @@ import {
 
 /** The home records a peer's claim through the same path a local claim takes:
  *  the item row is locked and the ordinary live-Workroom check decides. */
-export const claimForPeer: ClaimForPeer = async (input) => {
+export const claimForPeer: ClaimForPeer = (input) => claimAtHome(input);
+
+async function claimAtHome(input: Parameters<ClaimForPeer>[0], transaction?: CapsuleDb): ReturnType<ClaimForPeer> {
   try {
-    const result = await prisma.$transaction((tx) => claimBacklogItemWorkspace({
-      db: tx as unknown as CapsuleDb,
+    const claim = (db: CapsuleDb) => claimBacklogItemWorkspace({
+      db,
       input: {
         backlogItemId: input.itemId,
         repositoryFullName: input.repositoryFullName,
@@ -37,7 +39,13 @@ export const claimForPeer: ClaimForPeer = async (input) => {
         title: `Claimed for the paired installation: ${input.itemId}`,
       },
       actor: { userId: `system:federation:${input.linkId}`, agentId: null, principalId: null },
-    }));
+    });
+    // A refusal must not commit any part of the ordinary claim. Within the
+    // home's transaction, let Prisma roll back this savepoint before we catch it.
+    if (transaction && !transaction.$transaction) throw new Error("Federated home claim savepoint is unavailable.");
+    const result = transaction?.$transaction
+      ? await transaction.$transaction(claim)
+      : await prisma.$transaction(tx => claim(tx as unknown as CapsuleDb));
     return { claimed: true, capsuleId: result.capsuleId };
   } catch (error) {
     if (error instanceof BacklogItemAlreadyClaimedError) {
@@ -57,14 +65,14 @@ export const claimForPeer: ClaimForPeer = async (input) => {
     // unconfirmed indefinitely.
     return { claimed: false, refusedReason: getErrorMessage(error) };
   }
-};
+}
 
 export async function handleWorkClaimFromPeer(linkId: string, response: DemandResponseV1): Promise<WorkClaimDecision> {
   const identity = await resolveFederationIdentity(prisma as unknown as FederationIdentityDb);
-  return handleIncomingWorkClaimRequest(prisma as unknown as WorkClaimHomeDb, linkId, response, {
+  return prisma.$transaction(tx => handleIncomingWorkClaimRequest(tx as unknown as WorkClaimHomeDb, linkId, response, {
     selfInstallationId: identity.installationId,
-    claimForPeer,
-  });
+    claimForPeer: input => claimAtHome(input, tx as unknown as CapsuleDb),
+  }));
 }
 
 export async function requestWorkClaimAtHome(capsuleId: string, action: WorkClaimAction) {
