@@ -186,7 +186,7 @@ const definitions: RegisteredToolDefinition[] = [
         headBranch: { type: "string", description: "Existing branch to adopt." },
         worktreePath: { type: "string", description: "Local worktree path for the branch." },
         backlogItemId: { type: "string", description: "BacklogItem this work delivers (BI-*). Bound onto the Workroom and read back; an unknown id is refused rather than dropped." },
-        baseBranch: { type: "string", description: "Optional base branch (defaults to main)." },
+        baseBranch: { type: "string", description: "Defaults to main for a new Workroom. To change an existing Workroom's base, its current executor and lease holder must supply the new branch and baseSha together. The base must be an ancestor of the recorded head and the room must not already have a bound PR. Change other room fields separately." },
         baseSha: { type: "string", description: "Optional current base SHA: full, or a prefix of 7+ hex characters the server expands against the repository." },
         headSha: { type: "string", description: "Optional current head SHA: full, or a prefix of 7+ hex characters the server expands against the repository (an unpushed head must be full)." },
         executorKind: { type: "string", enum: ENUMS.executors, description: "Optional executor adopting the worktree." },

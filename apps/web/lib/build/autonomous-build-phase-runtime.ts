@@ -269,6 +269,8 @@ export async function resolveAutonomousBuildPhaseEligibility(
     checkpoint: AutonomousBuildCheckpoint;
     gateOutcome: DecisionOutcomeType;
     sensitivityOverride?: DeliverableSensitivity;
+    /** Independently resolved consequence of starting design, not payload clearance. */
+    ideateTransitionSensitivity?: DeliverableSensitivity;
     deliveryStatusOverride?: import(
       "@/lib/build/build-pr-delivery-state"
     ).BuildPrDeliveryStatus | null;
@@ -315,7 +317,9 @@ export async function resolveAutonomousBuildPhaseEligibility(
     },
     eligibility: {
       checkpoint: input.checkpoint,
-      sensitivity,
+      sensitivity: input.checkpoint === "ideate"
+        ? input.ideateTransitionSensitivity ?? sensitivity
+        : sensitivity,
       workType: build.kind,
       effortSize: size,
       gateOutcome: input.gateOutcome,
