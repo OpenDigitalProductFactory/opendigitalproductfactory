@@ -541,5 +541,236 @@
         ]
       }
     }
+  ],
+  "boundary": [
+    {
+      "name": "64-authority-keys",
+      "valid": true,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"},
+        "authorityKeys": [
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "qualification-epoch", "authorityScopeRef": "qualification-fixture"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-000"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-001"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-002"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-003"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-004"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-005"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-006"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-007"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-008"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-009"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-010"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-011"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-012"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-013"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-014"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-015"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-016"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-017"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-018"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-019"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-020"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-021"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-022"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-023"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-024"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-025"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-026"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-027"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-028"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-029"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-030"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-031"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-032"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-033"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-034"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-035"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-036"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-037"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-038"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-039"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-040"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-041"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-042"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-043"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-044"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-045"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-046"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-047"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-048"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-049"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-050"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-051"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-052"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-053"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-054"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-055"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-056"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-057"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-058"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-059"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-060"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-061"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-062"}
+        ]
+      }
+    },
+    {
+      "name": "65-authority-keys",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"},
+        "authorityKeys": [
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "qualification-epoch", "authorityScopeRef": "qualification-fixture"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-000"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-001"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-002"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-003"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-004"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-005"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-006"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-007"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-008"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-009"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-010"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-011"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-012"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-013"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-014"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-015"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-016"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-017"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-018"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-019"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-020"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-021"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-022"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-023"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-024"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-025"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-026"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-027"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-028"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-029"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-030"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-031"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-032"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-033"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-034"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-035"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-036"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-037"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-038"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-039"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-040"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-041"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-042"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-043"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-044"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-045"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-046"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-047"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-048"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-049"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-050"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-051"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-052"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-053"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-054"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-055"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-056"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-057"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-058"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-059"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-060"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-061"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-062"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:bound-063"}
+        ]
+      }
+    },
+    {
+      "name": "192-character-ref",
+      "valid": true,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+      }
+    },
+    {
+      "name": "193-character-ref",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+      }
+    },
+    {
+      "name": "epoch-zero",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 0},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"}
+      }
+    },
+    {
+      "name": "epoch-max-safe",
+      "valid": true,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 9007199254740991},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"}
+      }
+    },
+    {
+      "name": "epoch-over-max-safe",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 9007199254740992},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"}
+      }
+    },
+    {
+      "name": "two-distinct-qualification-keys",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "complete",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture"},
+        "authorityKeys": [
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "qualification-epoch", "authorityScopeRef": "qualification-fixture"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "qualification-epoch", "authorityScopeRef": "qualification-other"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:scope-A"},
+          {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "authorityKind": "subject-binding", "authorityScopeRef": "t2:scope-B"}
+        ]
+      }
+    },
+    {
+      "name": "ref-with-trailing-newline",
+      "valid": false,
+      "message": {
+        "schemaVersion": "s6-protected-authority-read.v1",
+        "kind": "read",
+        "attempt": {"workroomId": "WC-FIXTURE", "sessionRef": "session-fixture", "stageKey": "coordinate", "stageAttemptRef": "stage-attempt-fixture", "epoch": 7},
+        "receiver": {"sourceInstallationRef": "install-fixture", "receiverHostRef": "host-fixture", "receiverRef": "control-fixture", "registrationRef": "registration-fixture\n"}
+      }
+    }
   ]
 }

@@ -511,6 +511,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.10
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
