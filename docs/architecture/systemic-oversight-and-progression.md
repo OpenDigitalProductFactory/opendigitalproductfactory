@@ -344,6 +344,16 @@ Repair never waits on the thing that is broken.
 - Coordination usage is booked to the organization's foundational or overhead budget and reported
   next to delivery usage.
 
+### Completion is an event
+
+This section and the role-scaling section below draw on **SOAP — Systemic Oversight And
+Progression (DPF2 design standard, v0.2 draft)**.
+
+Teams practice these handoffs manually today. In the target platform, a finished thread is an
+observation, not proof that the work passed acceptance. When a result is accepted for the exact
+prerequisite revision, the work graph wakes each eligible dependent once. A wake does not bypass
+approval, dispatch, or retry rules.
+
 ## SOAP-11: Roles and the work-session lifecycle
 
 | Role | Owns | Does not |
@@ -363,6 +373,31 @@ next step of the same root starts a fresh session from a context packet (the wor
 evidence links and the brief), never by reviving a long transcript. Coordination is the long-lived
 role. Its state lives in the work graph, and each pass runs in a fresh session that reads that
 state, so the coordinator can be restarted at any time without loss.
+
+### How the coordinator role changes as work scales
+
+One coordinator can route a small program, commission review, and track acceptance. When the span
+becomes too wide, product-aligned leads each direct their own workers. A specialist can also
+coordinate several bounded jobs for an unusually large assignment, then return to delivery when
+they settle. In coordination mode, delivery workers do the research, source reading, drafting,
+and coding. See [CEDC §8](context-economy-design-constraint.md#8-coordinator-and-worker-roles) for
+span and roles and [CEDC §11](context-economy-design-constraint.md#11-partitioning-and-the-split-trigger)
+for the split trigger.
+
+The role persists when its thread changes. Before context compaction, a successor takes over the
+open work, schedules, and return routes. The predecessor only forwards late reports. Measure
+context use, time between rolls, and handoff delays to distinguish useful coordination from
+overhead that consumes time and cache capacity. See
+[CEDC §9](context-economy-design-constraint.md#9-session-lifecycle) for the roll and handoff.
+
+Under a recorded delegation, a coordinator acting as the owner's chief operating officer (COO)
+can designate accountable owners and writers. Technical release stays separate. Staffing grants
+no permission to execute or spend. Routine questions go to the scope that owns the decision.
+
+For example, one coordinator can route a small update across two products. If the work outgrows
+that span, each product lead directs its own delivery workers while the program coordinator tracks
+acceptance. A new coordinator thread takes over the open work and return routes without changing
+who can release the update.
 
 ## SOAP-12: Where the graph lives
 
