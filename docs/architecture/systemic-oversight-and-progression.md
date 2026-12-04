@@ -402,6 +402,28 @@ that span, each track lead directs its own delivery workers while the program co
 acceptance. A new coordinator thread takes over the open work and return routes without changing
 who can release the update.
 
+**Related practice.** Incident response shows how growing workload prompts delegation, and how
+an explicit handoff keeps work moving when command changes.
+
+- FEMA's [*National Incident Management System*](https://www.fema.gov/sites/default/files/2020-07/fema_nims_doctrine-2017.pdf#page=30)
+  (third edition, 2017) describes how the Incident Command System adds units as an incident grows
+  in size or complexity, keeps each supervisor's span manageable, and transfers command with a
+  briefing.
+- Andrew Stribblehill's “Managing Incidents” in Google's *Site Reliability Engineering*
+  (online edition, 2017) describes
+  [delegating responsibilities at successive levels](https://sre.google/sre-book/managing-incidents/#recursive-separation-of-responsibilities)
+  and [explicitly handing off command and receiving acknowledgment](https://sre.google/sre-book/managing-incidents/#clear-live-handoff).
+- Melvin Conway's [“How Do Committees Invent?”](https://www.melconway.com/Home/Committees_Paper.html)
+  (*Datamation*, April 1968, “Conclusion”) links a system's design to its designers' communication
+  paths. Shaping coordination spans around product boundaries is SOAP's application of that
+  observation, not a staffing rule from Conway.
+
+SOAP sets out this pattern in a working draft for any coordinating role, human or AI, beyond
+incident response. Teams practice the handoffs by hand today. DPF has
+[some of the supporting pieces](#annex-a-informative-dpf-realization-status). The target is to
+carry the pattern into the platform and measure coordination overhead, including roll intervals
+and handoff delays.
+
 ## SOAP-12: Where the graph lives
 
 An implementation `SHOULD` build the graph on records it already has, rather than on a parallel
