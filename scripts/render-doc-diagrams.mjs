@@ -24,6 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { isEntryModule } from "./lib/entry-module.mjs";
 import { diagramSlug, DIAGRAMS_DIR } from "../apps/web/lib/docs/diagram-assets.mjs";
 import { availableMermaidRenderer, renderMermaid, MERMAID_RENDERER_HINT } from "./lib/mermaid-renderer.mjs";
 import {
@@ -190,4 +191,4 @@ function main() {
   }
 }
 
-main();
+if (isEntryModule(import.meta.url)) main();
