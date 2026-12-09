@@ -732,6 +732,12 @@ browser, code execution, delegation and model-provider calls. Prompt instruction
 alone do not establish complete mediation. Host compromise and controls outside
 the declared boundary remain explicit assurance limits.
 
+How decision scopes are registered and take precedence, how their doctrine is kept
+current, and how judgment attaches to jobs and work-shape stages are specified in the
+working-draft [Distributed Agentic Decisioning System (`DADS`)](distributed-agentic-decisioning-system.md).
+The `TAK-PD` clauses stay in TAK. A DADS recommendation is an input to them and never
+an authorization.
+
 The [assertion rubric](tak-conformance-tests.md#principle-directed-amendment-assertions)
 maps these clauses to observable challenges. The informative
 [composition design](https://github.com/OpenDigitalProductFactory/opendigitalproductfactory/blob/250447587496308226abc10aca79ee006ecd10f6/docs/superpowers/specs/2026-09-27-principle-directed-agent-composition-design.md)
@@ -1068,6 +1074,9 @@ declared activity shape. Each shape `MUST` declare:
 A conforming implementation `MUST NOT` allow recurring or agent-initiated work to run without stop
 conditions and a review point. An activity that can start itself and cannot stop itself is an
 unbounded grant of authority, however narrow each individual tool call may be.
+
+The activity shape and its runtime safety rules stay here. Which scope's judgment resolves each
+governed advance is declared under [`DADS`](distributed-agentic-decisioning-system.md) DADS-05.
 
 #### 8.11.1 Trigger Classes
 

@@ -916,7 +916,9 @@ A sub-room is a contained Workroom instance with an independently meaningful obj
 boundary. A cycle is not a sub-room unless it needs its own accountability, authority, lifecycle, or
 outcome evidence. Work coordination distinguishes structural containment, spawn provenance,
 dependency, blocking, and outcome contribution. These coordination relations do not replace Section
-6.3 portfolio dependencies or the authoritative relations of a domain system.
+6.3 portfolio dependencies or the authoritative relations of a domain system. They use the thread-link
+vocabulary of the [SOAP](systemic-oversight-and-progression.md) work graph (SOAP-07, SOAP-14), which
+carries them for oversight and impact analysis; this standard does not keep a second vocabulary.
 
 Portfolio placement remains aspect-based. A Workroom definition may declare a default primary
 coordinated portfolio role and directional dependencies; an instance records their effective values
@@ -1390,6 +1392,32 @@ or evidence. Treating any of these as one "AI agent" record creates ambiguous ow
 authority, and lifecycle gaps. A CSDM Product Model is not a CI; an AI Application/AI Function is a
 runtime projection, never an enduring AgentSubject identity; and a Product Model lifecycle state is
 not Product Release approval.
+
+### 11.7 Post-go-live lifecycle of an AI coworker
+
+Sections 11.1 to 11.6 carry an AI coworker to its first approved or active binding. An AI coworker
+then remains an operated DigitalProduct for the rest of its life. This section closes that lifecycle.
+Its requirement identifiers will be assigned during the rule-prefix migration (*Revision 0.2.0*,
+step 2); until then the statements below are normative candidate text without catalog identifiers.
+
+| Concern | Requirement | Related owner |
+|---|---|---|
+| Service targets | A managed AI-coworker DigitalProduct **SHOULD** declare service targets for its coworker service, at least outcome acceptance rate, time to accepted outcome, escalation rate and availability of its active bindings, and measure them per active binding against the commitments of its OperationalServiceOffering (Section 5). | Observation through [SOAP](systemic-oversight-and-progression.md) SOAP-05 measures |
+| Cost per accepted outcome | Coworker economics **SHOULD** report usage cost (tokens, money, elapsed time) over accepted outcomes in a declared window. Work that was not accepted stays in the cost. Unknown usage **MUST** be reported as unknown, never as zero. This standard owns the economics record (UsageOccurrence, price, showback); TAK enforces budgets. | [CEDC](context-economy-design-constraint.md) §12 measures |
+| Staged rollout | A new release **SHOULD** reach active bindings in declared stages, such as shadow, limited scope and general, each its own DeploymentIntent with acceptance criteria and a rollback path to the previous approved binding. A stage advances on evidence, not on elapsed time. Each new operating profile is qualified under TAK-JSI before its binding becomes `approved`. | TAK-JSI; [DADS](distributed-agentic-decisioning-system.md) for the stakes threshold of each advance |
+| Deprecation | Deprecation **SHOULD** be announced to consumers with an end date, stop new WorkAssignments to the deprecated binding, move consumers to the successor through a `replaces` edge (Section 6.3), and keep support until the end date. | Release and Consume streams |
+| Retirement | A binding **MUST NOT** move to `retired` until its open work is settled or reassigned under the SOAP ownership invariant (SOAP-04), its grants and Gated Permission bindings are revoked, its memory and data are handled under their retention rules, its GAID status is updated, its TAK-JSI qualifications are withdrawn and its Offerings are withdrawn or transferred. Retirement never rewrites historical evidence (Section 11.3). | TAK, GAID, TAK-JSI, GPP, SOAP |
+| Asset blast radius | The model, provider route, prompt, corpus and doctrine, skill packages and tools of a coworker are versioned DigitalProductAssets (Section 11.3). Their dependencies **SHOULD** be recorded with Section 6.3 semantics, so that an impact query (SOAP-14) can answer which coworkers, bindings, assignments and outcomes a change or outage in one asset reaches. A change to any of them is a material change (`FPAW-AI-008`). | SOAP-14 computes reach; DADS-06 scores severity |
+
+These concerns sit in the IT4IT 3.0.1 value streams of Section 11.5: staged rollout in Deploy,
+deprecation in Release and Consume, and service targets, cost, retirement and asset blast radius in
+Operate, which feeds Evaluate. The four functional groups (Strategy to Portfolio, Requirement to
+Deploy, Request to Fulfill, Detect to Correct) group the components those streams use; Section 13.3
+gives the mapping. No IT4IT conformance is claimed.
+
+Decisions along this lifecycle, such as whether to advance a rollout stage, deprecate a release or
+accept a blast-radius risk, are resolved by the owning scope under DADS. DADS supplies a
+recommendation; it does not authorize the change.
 
 ## 12. Archetype profile composition
 

@@ -424,6 +424,12 @@ These clauses refine §§8.1, 8.2 and 13. TAK owns live authorization and the
 Independent review remains pending; no existing qualification is upgraded by this
 draft amendment.
 
+The scopes, doctrine lifecycle and stage attachment that principle-directed work
+relies on are specified in the working-draft
+[`DADS`](distributed-agentic-decisioning-system.md). `JSI-PD` stays in TAK-JSI.
+DADS-05 states how a job profile references doctrine versions, and DADS-04 makes a
+change to pinned doctrine a §13 material-change trigger.
+
 ## 9. Model and Provider Suitability
 
 ### 9.1 Eligibility before ranking

@@ -1,9 +1,10 @@
-# TAK, GAID, and TAK-JSI Shared Threat Model Companion
+# Agent Standards Family Shared Threat Model Companion
 
 ## Purpose
 
-This companion document provides a shared starter threat model for the `TAK`, `GAID`, and
-`TAK-JSI` standards family.
+This companion document provides a shared starter threat model for the agent standards family:
+`TAK`, `GAID`, `TAK-JSI`, and the working drafts `GPP`, `CEDC`, `SOAP` and `DADS`, together with
+the adjacent `PAAW` standard. The working drafts carry no conformance claim yet.
 
 It is not a substitute for an implementation-specific threat model. It is a structured baseline that helps implementers identify the minimum assets, actors, trust boundaries, and abuse paths that trustworthy agent platforms must account for.
 
@@ -22,6 +23,11 @@ The standards family assumes at least the following protected assets:
 - job profiles, qualification schemes, operating-profile fingerprints, and qualification status
 - profession corpora, decision axes, stewarded evaluation data, and routed-model eligibility policy
 - receipts, trace context, and parent-child delegation lineage
+- Gated Permission bindings, gate decisions, and work-shape versions
+- economy envelopes, context packets, and session checkpoints
+- the work graph, typed holds, wake records, and impact query results
+- decision scope registries, doctrine, rulings, precedents, and calibration records
+- AI-coworker product releases, rollout stages, and retirement records
 
 ## Threat Actors
 
@@ -67,6 +73,16 @@ The shared baseline should cover at least these abuse paths:
 - cross-principal or cross-tenant memory leakage
 - forged delegation lineage or missing parent-child traceability
 - public identity spoofing through issuer or certificate confusion
+- binding widening through an unreviewed stage rebind or capability co-occurrence
+- forced compaction that drops governing constraints mid-session
+- stale or partial work-graph views that show an unreadable source as idle and hide a stoppage
+- forged reopen events or wakes that release held work
+- doctrine poisoning: an unattributed or out-of-scope record admitted as a ruling or precedent
+- recency abuse: newer guidance used to overturn a standing rule silently
+- recommendation laundering: a high-confidence recommendation treated as a grant
+- calibration gaming: agreement counted as correctness, or maybe outcomes rounded to true
+- risk suppression: an unknown loss input entered as zero
+- retired coworker bindings that keep grants, memory, or open work
 
 ## Control Families
 
@@ -95,6 +111,36 @@ The shared baseline should cover at least these abuse paths:
 - stale qualifications surviving material change
 - model routing that optimizes quality, cost, or latency before data and job eligibility
 
+`GPP` primarily mitigates:
+
+- approval fatigue from per-call prompts and blanket approval
+- capability classes admitted without a decision in their owning scope
+- capability combinations that no accountable person reviewed
+
+`CEDC` primarily mitigates:
+
+- jobs and sessions too large for the routed model to hold
+- silent loss of context through compaction
+- coordinator overload from unbounded span or delegation depth
+
+`SOAP` primarily mitigates:
+
+- ownerless or silently parked work
+- stoppages hidden by stale or partial views
+- duplicate or missing wakes, and repair that waits on the broken system
+
+`DADS` primarily mitigates:
+
+- doctrine applied outside its owning scope
+- silent supersession of standing rules
+- recommendations mistaken for authority
+- unmeasured decision quality and repeated questions
+
+`PAAW` primarily mitigates:
+
+- AI coworkers operated without product ownership, rollout or retirement procedure
+- blast radius from a shared model, provider, corpus or tool that no one has mapped
+
 Cross-standard enforcement is required for threats that span ownership. For example, `TAK-JSI`
 defines the qualification ceiling, `GAID` carries its status, and `TAK` must still enforce the
 effective action boundary at runtime.
@@ -106,6 +152,9 @@ Implementations should map relevant scenarios to:
 - `OWASP Top 10 for Agentic Applications`
 - `CSA MAESTRO`
 - `MITRE ATLAS`
+
+Where loss is quantified, map the relevant abuse paths to loss scenarios expressed in Open FAIR
+terms, as `DADS` DADS-06 describes.
 
 The exact mapping will vary by platform, but conformance claims should make clear which threat categories were actually exercised.
 

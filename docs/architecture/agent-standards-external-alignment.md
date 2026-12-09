@@ -2,9 +2,13 @@
 
 ## Abstract
 
-This document defines the external-standards alignment model for the Trusted AI Kernel (`TAK`),
-Global AI Agent Identification and Governance (`GAID`), and Job-Specific Intelligence
-(`TAK-JSI`) standards family.
+This document defines the external-standards alignment model for the agent standards family:
+the Trusted AI Kernel (`TAK`), Global AI Agent Identification and Governance (`GAID`),
+Job-Specific Intelligence (`TAK-JSI`), and the working drafts Gated Permissions Process (`GPP`),
+Context Economy Design Constraint (`CEDC`), Systemic Oversight And Progression (`SOAP`) and
+Distributed Agentic Decisioning System (`DADS`). It also covers the adjacent Portfolio Aligned Agent
+and Workforce Operating Standard (`PAAW`). The working drafts carry no conformance claim yet, and no
+implementation, including DPF, claims any of their profiles.
 
 The standards family does not replace organization-level AI governance, model evaluation,
 identity and authorization protocols, credential formats, software testing, or conformity
@@ -24,7 +28,8 @@ enduring agent identity
   -> surveillance, drift detection, and revalidation
 ```
 
-This document is informative. Normative requirements remain in the three canonical standards.
+This document is informative. Normative requirements remain in the canonical members named in the
+[family map](agent-standards-family.md).
 
 ## 1. Scope
 
@@ -83,6 +88,35 @@ The family occupies a composition layer between broad governance and protocol im
 | Conformity assessment | ISO/IEC SC 42 JWG 6, ISO/IEC 42006, ISO/IEC 17065, ISO/IEC 17067 | `TAK-JSI` defines the candidate specified requirements and qualification lifecycle for an AI agent operating profile; accredited assessment remains with recognized conformity-assessment schemes |
 | Runtime interoperability | MCP, A2A, HTTP, W3C Trace Context, RFC 9421 | `TAK` and `GAID` define governance semantics carried across these protocols rather than redefining the protocols |
 | Security and threat knowledge | OWASP Agentic Top 10, MITRE ATLAS, CSA MAESTRO, CoSAI | `TAK` maps threats to runtime controls and evaluation cases; threat catalogs remain externally owned |
+| Enterprise operating model and digital product lifecycle | The Open Group IT4IT Reference Architecture 3.0.1 | `PAAW` `maps-to` its four functional groups and seven value streams; members cite PAAW's rows (§3.1) |
+| Risk quantification | The Open Group Open FAIR risk taxonomy and risk analysis standards | `DADS` `profiles` FAIR loss terms as a decision input; it does not redefine the taxonomy (§3.1) |
+
+### 3.1 IT4IT 3.0.1, Open FAIR and the working-draft members
+
+**IT4IT 3.0.1.** The IT4IT Reference Architecture 3.0.1 has four functional groups (Strategy to
+Portfolio, Requirement to Deploy, Request to Fulfill, Detect to Correct) and seven value streams
+(Evaluate, Explore, Integrate, Deploy, Release, Consume, Operate). The groups are not aliases for the
+streams. `PAAW` §11.5 and §13.3 hold the family's single source-reviewed mapping. The members touch it
+as follows:
+
+| Member | Main IT4IT touchpoint (via PAAW §13.3) | Relationship |
+|---|---|---|
+| `TAK` | Event and Monitoring (Detect to Correct): action receipts as attributable event evidence | `maps-to` |
+| `GAID` | Identity (Request to Fulfill): the agent subject; identity does not grant authority | `maps-to` |
+| `TAK-JSI` | Test (Requirement to Deploy): qualification evidence; a passing test is not release approval | `augments` |
+| `GPP` | Policy (Strategy to Portfolio) and the Governance, Risk & Compliance supporting function | `augments` |
+| `CEDC` | Workforce Management supporting function: sizing AI coworker jobs | `augments` |
+| `SOAP` | Incident, Problem and Knowledge (Detect to Correct) and Intelligence & Reporting: the work graph is the work-side counterpart of Configuration's running-system graph | `augments` |
+| `DADS` | Policy and Portfolio decisions (Strategy to Portfolio; Evaluate and Explore) and Governance, Risk & Compliance | `augments` |
+
+No member claims IT4IT conformance. Each relationship is an orientation through PAAW, not a semantic
+equivalence.
+
+**Open FAIR.** Open FAIR expresses risk through the probable frequency of loss events and the
+probable magnitude of loss. `DADS` (DADS-06) uses those terms, as ranges, where data supports
+quantification, keeps unknown inputs unknown, and feeds the result to stakes thresholds (DADS-07). It
+does not redefine the taxonomy, does not require FAIR for every decision, and claims no FAIR
+certification. `TAK` consequence classes remain the runtime floor.
 
 ## 4. NIST Alignment
 
@@ -404,6 +438,27 @@ policy engine, and it is carried by the protocol's own authorization. The eviden
 prior work (including arXiv 2606.03518 and ITIL change enablement) and its limits are recorded in
 the informative [market and thought-leadership landscape](agent-governance-market-landscape-2026.md).
 
+### 10.8 A Recommendation Is Not Permission
+
+Decision-modeling standards such as DMN describe how a decision is computed. They do not say which
+organizational scope owns it, how its doctrine stays current, or how its accuracy is measured. The
+working-draft [`DADS`](distributed-agentic-decisioning-system.md) supplies scopes and precedence, a
+doctrine lifecycle, attachment to work-shape stages and true, false and maybe calibration, while
+keeping every recommendation separate from the grant that `TAK` and `GPP` decide.
+
+### 10.9 Oversight Is Not Execution
+
+Service management practice tracks incidents and problems on running systems. The working-draft
+[`SOAP`](systemic-oversight-and-progression.md) applies the same discipline to committed work: a
+live work graph, typed holds with named reopen events, capacity bottlenecks and impact queries. An
+oversight finding can trigger a request, never an entitlement.
+
+### 10.10 Job Size Is a Design Constraint
+
+Organizational design has long bounded span of control and role scope. The working-draft
+[`CEDC`](context-economy-design-constraint.md) applies those bounds to AI coworkers, whose models
+have finite context, and enforces them in the harness rather than in instructions.
+
 ## 11. Standards-Contribution Profile
 
 A contribution derived from this family should contain:
@@ -508,6 +563,8 @@ The standards should therefore progress through coordinated contributions:
 - `TAK` as runtime-governance requirements
 - `GAID` as an identity and assurance semantic profile
 - `TAK-JSI` as a job-specific operating-profile qualification scheme
+- `GPP`, `CEDC`, `SOAP` and `DADS` as working drafts for review, with no conformance claim yet
+- `PAAW` as the enterprise operating-model bridge, including IT4IT 3.0.1
 
 This positioning preserves existing protocol and conformity-assessment authorities while filling
 the operational gap between organization-level governance, model evaluation, identity, and

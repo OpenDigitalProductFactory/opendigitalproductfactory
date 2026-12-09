@@ -997,6 +997,10 @@ its issuer, scope, revision and current status before reliance. Independent revi
 and a versioned implementation statement are required before claiming support for
 this proposed amendment.
 
+Where the decision drew on scoped doctrine, the decision reference resolves the
+scope and doctrine versions recorded under the working-draft
+[`DADS`](distributed-agentic-decisioning-system.md) (DADS-09). `GAID-PD` stays in GAID.
+
 ### 10.3 Trace Context and Delegation
 
 For multi-step or multi-agent flows:
