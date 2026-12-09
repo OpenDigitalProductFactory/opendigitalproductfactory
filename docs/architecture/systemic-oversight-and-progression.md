@@ -183,6 +183,27 @@ blocked occurrence and resolution identity. Receipt replay, restart and concurre
 job execution or external effect. Readiness alone is not a wake, and a wake does not grant
 execution.
 
+**Carrier boundary.** SOAP defines no wire protocol. Its wakes, holds and receipts travel on
+external carriers, checked against their primary specifications on 2026-12-09
+([external alignment](agent-standards-external-alignment.md) §9.1):
+
+- **CloudEvents 1.0** is the outer envelope of a wake, hold or receipt event. Its `source` names
+  the owning outbox, and `source` + `id` carries the deduplication key above.
+- **A2A 1.0.0** applies only where work crosses to another organization or agent system. There,
+  hold types map onto A2A task states. A2A push delivery is at least once and unordered, so it
+  never replaces the effective-wake rule.
+- **MCP 2026-07-28** notifications are hints, never the wake of record. MCP removed stream
+  resumption: a broken stream requires re-issue under a new request ID. On a consequential call,
+  a broken stream `MUST` become an uncertain-effect hold, reconciled under `TAK-PD-007` before any
+  re-issue. It is never retried blindly.
+- SOAP, `TAK` and `CEDC` keep what no carrier defines. An executor or coordinator whose lease or
+  assignment has passed to a successor is fenced out and cannot write. A run whose effect is
+  uncertain is not retried. Wakes are rate-limited so autonomous threads cannot wake each other
+  in loops or storms: wakes are coalesced per dependent revision, and a wake never re-triggers the
+  owner whose event produced it on the same revision. Thresholds live in the implementation. A
+  wake grants no authority. A parked session whose warm context cache is near expiry (`CEDC` §7,
+  element 6) is more urgent to wake. Every hold names its reopen event.
+
 ## SOAP-05: Active-first reporting and measurement
 
 Lead with the active business outcome, the observed change, the action taken, the accountable
@@ -549,4 +570,4 @@ No DPF component claims any SOAP profile at this draft.
 |---|---|---|
 | 0.1–0.3 | 2026-11 to 2026-12-01 | Private candidates. They introduced oversight boundaries, typed holds, the work graph, structural anomalies, environment authority, the bootstrap rule, event-driven operation and roles. |
 | 0.4 | 2026-12-02 | First public working draft, with organization-specific material removed. Adds the ownership invariant to SOAP-04, the coordinator-over-span and consolidation-debt anomalies, the relationship to `CEDC`, the consolidation cycle (SOAP-13) and receiving scenarios R4 and R5. |
-| 0.5 | 2026-12-09 | Adds SOAP-14, the live work graph and impact analysis: freshness and event-to-view latency, one thread-link vocabulary shared with `PAAW` §9.5, capacity bottlenecks next to blockers, the impact query contract including cross-portfolio closure and warm-context loss, and cross-references to `DADS`, `CEDC`, `PAAW` and IT4IT 3.0.1. Adds the thread-link relations to SOAP-07, two capacity anomalies to SOAP-08 and receiving scenario R6. |
+| 0.5 | 2026-12-09 | Adds SOAP-14, the live work graph and impact analysis: freshness and event-to-view latency, one thread-link vocabulary shared with `PAAW` §9.5, capacity bottlenecks next to blockers, the impact query contract including cross-portfolio closure and warm-context loss, and cross-references to `DADS`, `CEDC`, `PAAW` and IT4IT 3.0.1. Adds the thread-link relations to SOAP-07, two capacity anomalies to SOAP-08 and receiving scenario R6. Adds the SOAP-04 carrier boundary: CloudEvents 1.0 as the wake envelope, A2A 1.0.0 at external boundaries, MCP 2026-07-28 notifications as hints, and a broken consequential MCP stream as an uncertain-effect hold. |

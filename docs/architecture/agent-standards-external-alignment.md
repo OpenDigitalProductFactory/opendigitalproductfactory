@@ -86,7 +86,7 @@ The family occupies a composition layer between broad governance and protocol im
 | Identity, authentication, and delegation | W3C agent identity work, IETF WIMSE, OAuth, GNAP, SPIFFE, OpenID AIIM | `GAID` profiles established identifiers and credentials while adding subject/operating-state separation, assurance claims, and qualification lifecycle semantics |
 | Credentials and badges | W3C Verifiable Credentials, 1EdTech Open Badges | `GAID` profiles credential envelopes for AI-agent claims; it does not define new cryptography or a competing badge transport |
 | Conformity assessment | ISO/IEC SC 42 JWG 6, ISO/IEC 42006, ISO/IEC 17065, ISO/IEC 17067 | `TAK-JSI` defines the candidate specified requirements and qualification lifecycle for an AI agent operating profile; accredited assessment remains with recognized conformity-assessment schemes |
-| Runtime interoperability | MCP, A2A, HTTP, W3C Trace Context, RFC 9421 | `TAK` and `GAID` define governance semantics carried across these protocols rather than redefining the protocols |
+| Runtime interoperability | MCP 2026-07-28, A2A 1.0.0, ACP, CloudEvents 1.0, HTTP, W3C Trace Context, RFC 9421; IETF agentproto (chartered, no adopted drafts) | `TAK` and `GAID` define governance semantics carried across these protocols rather than redefining the protocols; `SOAP` defines wake and hold semantics over them (§9.1) |
 | Security and threat knowledge | OWASP Agentic Top 10, MITRE ATLAS, CSA MAESTRO, CoSAI | `TAK` maps threats to runtime controls and evaluation cases; threat catalogs remain externally owned |
 | Enterprise operating model and digital product lifecycle | The Open Group IT4IT Reference Architecture 3.0.1 | `PAAW` `maps-to` its four functional groups and seven value streams; members cite PAAW's rows (§3.1) |
 | Risk quantification | The Open Group Open FAIR risk taxonomy and risk analysis standards | `DADS` `profiles` FAIR loss terms as a decision input; it does not redefine the taxonomy (§3.1) |
@@ -143,9 +143,12 @@ fitness for one declared job and context.
 
 ### 4.2 NIST AI Agent Standards Initiative
 
-The [NIST AI Agent Standards Initiative](https://www.nist.gov/artificial-intelligence/ai-agent-standards-initiative)
-organizes current U.S. work around industry-led standards, community protocols, agent identity,
-and security evaluation.
+The [NIST AI Agent Standards Initiative](https://www.nist.gov/super-intelligence/si-agent-standards-initiative)
+was [announced on 2026-02-17](https://www.nist.gov/news-events/news/2026/02/announcing-ai-agent-standards-initiative-interoperable-and-secure).
+It organizes U.S. work around three pillars: industry-led standards, community protocols and
+research, including agent identity and security evaluation. As of the initiative page's
+2026-11-09 update, it lists no normative deliverables. The family therefore cites it as a
+coordination venue, not as a source of requirements.
 
 The family supplies candidate material for the initiative's stated gap-analysis and measurement
 work:
@@ -356,12 +359,27 @@ interoperability with open identity standards.
 OpenID/OAuth deployments. It does not replace OAuth authorization servers, OpenID providers,
 tokens, proof-of-possession, or enterprise identity policy.
 
+### 8.3 IETF agentproto
+
+The [IETF agentproto working group](https://datatracker.ietf.org/wg/agentproto/about/) is
+chartered (`charter-ietf-agentproto-01`, approved) to define "a common baseline agentic dialog
+management protocol": dialog identifiers, lifecycle semantics, context propagation, and resumption
+after an interruption or a change of device. The charter names MCP and A2A as carriers. Its
+milestones are a use-cases document by 2026-12-31, an architecture by 2027-02-28 and proposed
+standards by 2027-03-31. No working-group drafts had been adopted when checked on 2026-12-09.
+
+agentproto is the closest venue for the family's wake and hold semantics (§9.1). The `SOAP`
+effective wake and typed hold are candidate input to its use-cases document. Until the group adopts
+text, the family cites it as work in progress only.
+
 ## 9. Protocol and Evidence Carriers
 
 | External specification | Adopted or profiled use |
 |---|---|
-| Model Context Protocol | Tool discovery and invocation carrier; `TAK` supplies tool policy, approval, data, and evidence controls behind the transport |
-| [Agent2Agent Protocol v1.0](https://a2a-protocol.org/latest/specification/) | Agent discovery, task, artifact, security-scheme, signed-card, multi-tenancy, and extension carrier; `GAID` supplies the agent-subject identity, private/public boundary mapping, protected participation graph, and minimized external identity view that A2A deliberately leaves to the implementation, while `TAK` supplies delegation narrowing |
+| [Model Context Protocol 2026-07-28](https://modelcontextprotocol.io/specification/versioning) | Tool discovery and invocation carrier; `TAK` supplies tool policy, approval, data, and evidence controls behind the transport. This revision [removed](https://modelcontextprotocol.io/specification/2026-07-28/changelog) `Mcp-Session-Id`, SSE event IDs, `Last-Event-ID` and stream redelivery: a client whose response stream breaks "MUST re-issue it as a new request with a new request ID". Resource subscriptions became [`subscriptions/listen`](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) with filters. Tasks moved out of the core into the optional [`io.modelcontextprotocol/tasks`](https://modelcontextprotocol.io/extensions/tasks/overview) extension (SEP-2663), which polls by default and makes notifications opt-in; a server must not return `CreateTaskResult` until the task is durably created. [Cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation) is cooperative and eventually consistent, so a cancel is no proof that nothing happened. The previous revision was 2025-11-25 |
+| [Agent2Agent Protocol 1.0.0](https://a2a-protocol.org/latest/specification/) | Agent discovery, task, artifact, security-scheme, signed-card, multi-tenancy, and extension carrier; `GAID` supplies the agent-subject identity, private/public boundary mapping, protected participation graph, and minimized external identity view that A2A deliberately leaves to the implementation, while `TAK` supplies delegation narrowing. Task states are `SUBMITTED`, `WORKING`, `COMPLETED`, `FAILED`, `CANCELED`, `REJECTED`, `INPUT_REQUIRED` and `AUTH_REQUIRED`. Push notifications are delivered at least once, and clients "SHOULD process notifications idempotently". Webhook delivery is authenticated by a bearer credential only, with no payload signature and no delivery order; the Agent Card JWS signs the card, not events. Streamed events arrive in generation order, and a resubscribing client receives the current task first but "MAY not receive all status update messages". Cancel success is not guaranteed, `referenceTaskIds` carries context rather than dependency, and `AUTH_REQUIRED` is not itself authorization (§7.6.4). A2A has no uncertain-effect state |
+| [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md) | Event envelope for wake, hold and receipt events. A [CNCF graduated](https://www.cncf.io/projects/cloudevents/) project (2024-01-25) with required `id`, `source`, `specversion` and `type`. Producers "MUST ensure that `source` + `id` is unique for each distinct event", and consumers may treat events with the same `source` and `id` as duplicates. The core text defines no delivery guarantee, and [extensions](https://github.com/cloudevents/spec/tree/main/cloudevents/extensions) such as `sequence` "have no official standing" |
+| [Agent Client Protocol (ACP)](https://agentclientprotocol.com/protocol/v1/overview.md) | Client-to-agent session carrier between an editor or other client and one coding agent: `session/update`, `session/cancel` and `session/resume`. Version 1 is stable; the [version 2 preview](https://agentclientprotocol.com/announcements/acp-v2-preview.md) (2026-11-20, not frozen) adds a prompt `idempotencyKey`, `replay_complete` on resume, background work and subagents. ACP covers only the client-agent pair: no agent-to-agent or cross-machine wake |
 | W3C Trace Context | Correlation identifiers across agent, tool, model, queue, and delegate boundaries |
 | RFC 9421 HTTP Message Signatures | Message integrity and signer binding for cross-boundary evidence |
 | RFC 9449 DPoP | Sender-constrained OAuth token use where bearer-token replay is unacceptable |
@@ -372,6 +390,28 @@ tokens, proof-of-possession, or enterprise identity policy.
 The family defines the semantics that these carriers transport. Implementations should preserve
 the native identifiers and verification material of adopted protocols instead of translating them
 into opaque, unverifiable prose.
+
+### 9.1 Wake and transport boundary
+
+The behaviors above were checked against the primary specifications on 2026-12-09. No external
+standard yet covers how autonomous agents inside one organization wake each other across machines.
+The family therefore composes the carriers and keeps the remaining semantics in its own members:
+
+| Concern | Owner |
+|---|---|
+| Outer envelope and duplicate identity of wake, hold and receipt events | CloudEvents 1.0: `source` names the owning outbox, and `source` + `id` carries the `SOAP`-04 deduplication key |
+| Work that crosses to another organization or another agent system | A2A 1.0.0, with `SOAP`-04 hold types mapped onto A2A task states at that boundary |
+| Tool-server progress and change signals | MCP 2026-07-28 notifications, as hints only; never the wake of record |
+| A broken MCP stream during a consequential call | An uncertain-effect hold under `TAK-PD-007`, reconciled before any re-issue; never a blind retry under a new request ID |
+| Ownership fencing across coordinator handoff, no retry of an uncertain run, anti-loop and storm limits between autonomous threads, wakes that grant no authority, urgency from a warm context cache, and typed holds tied to a named reopen event | `SOAP`, `TAK` and `CEDC` (no external standard covers them) |
+| Dialog identity and resumption across machines | IETF agentproto, in progress (§8.3) |
+
+Transport across these carriers is at least once. `SOAP`-04's guarantee of one durable effective
+wake is defined at the effect, not at delivery, so it is stronger than any carrier's delivery
+semantics and does not depend on them. Consumers resume from the current snapshot and then apply
+updates; the durable outbox is the record, and streams only accelerate it. Sender authenticity of
+wake and receipt events across machines remains a gap in A2A and CloudEvents; `GAID` receipts and
+`TAK` carry it.
 
 A2A's enterprise guidance covers transport security, standard web authentication, authorization,
 data minimization, observability, audit, and API management. Its core leaves identity outside A2A
@@ -483,6 +523,7 @@ The preferred contribution allocation is:
 | Agent harness, authority, proactivity, and autonomy controls | IEEE P3709; ISO/IEC SC 42 WG 3/JWG 2 | Requirements clauses and conformance profile |
 | Agent identity, operating-state, and assurance manifest | W3C ADACG and Agent Identity Registry groups; OpenID AIIM | Use cases, schema profile, lifecycle requirements, and test vectors |
 | Workload identifier, delegation, and signed action evidence | IETF WIMSE and related OAuth work | Focused protocol requirements or profile contributions |
+| Effective wake, typed hold and uncertain-effect semantics | IETF agentproto (use-cases milestone 2026-12-31) | Use cases, then lifecycle and resumption requirements |
 | Job-specific operating-profile qualification | NIST measurement work; ISO/IEC SC 42 WG 3/WG 4/JWG 6 | Evaluation framework, use cases, and conformity-scheme proposal |
 | Qualification badge portability | W3C VC and 1EdTech Open Badges communities | Credential profile, JSON-LD context, and verification tests |
 
