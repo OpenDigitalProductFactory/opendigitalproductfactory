@@ -43,6 +43,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
 
+import { DERIVED_ARTIFACTS } from "./lib/derived-artifacts-registry.mjs";
+import { extractFenceBodies } from "./render-doc-diagrams.mjs";
 import { probeWorktreeReadiness } from "./lib/bootstrap-worktree-deps.mjs";
 import { fetchOriginMainSharedSafe } from "./lib/git-fetch-shared-safe.mjs";
 import { gitText } from "./lib/git.mjs";
@@ -70,6 +72,27 @@ export function run(cmd, args, { capture = false, allowFail = false, cwd = ROOT 
 }
 
 const git = (...args) => run("git", args, { capture: true, allowFail: true }).out.trim();
+
+const diagrams = DERIVED_ARTIFACTS.find((entry) => entry.id === "doc-diagrams");
+
+/** Compare inputs with the branch base even if the candidate already refreshed its manifest. */
+export function diagramCommand(mergeBase, cwd = ROOT) {
+  const readGit = (args) => gitText(args, { cwd, trim: false });
+  const sources = [...diagrams.sourceGlobs, "**/*.mmd", "**/*.mermaid"].map((glob) => `:(glob)${glob}`);
+  const tracked = readGit(["diff", "--name-status", "--no-renames", "-z", mergeBase, "--", ...sources]).split("\0");
+  const added = readGit(["ls-files", "--others", "--exclude-standard", "-z", "--", ...sources]).split("\0");
+  const changes = [];
+  for (let i = 0; i < tracked.length - 1; i += 2) changes.push([tracked[i], tracked[i + 1]]);
+  for (const path of added) if (path) changes.push(["A", path]);
+
+  for (const [status, path] of changes) {
+    if (!path.endsWith(".md") || !["A", "M", "D"].includes(status)) return diagrams.generate;
+    const before = status === "A" ? [] : extractFenceBodies(readGit(["show", `${mergeBase}:${path}`]));
+    const after = status === "D" ? [] : extractFenceBodies(readFileSync(join(cwd, path), "utf8"));
+    if (before.length !== after.length || before.some((body, i) => body !== after[i])) return diagrams.generate;
+  }
+  return diagrams.check;
+}
 
 /** Steps are named so a failure says which one stopped, and what to do next. */
 export const STEPS = [
@@ -561,18 +584,23 @@ function main() {
   if (missing.length > 0) return failMissingAttestations(missing);
 
   // ── 3. regenerate derived artifacts, from the commands the registry carries ─
-  for (const d of derived) {
-    if (!d.generate) {
+  // Standalone Mermaid files and deleted/renamed pages can fall outside
+  // gate:context's Markdown source matches. Always verify the diagram group.
+  const groups = derived.some((d) => d.id === diagrams.id) ? derived : [...derived, diagrams];
+  for (const d of groups) {
+    let command = d.generate;
+    if (d.id === diagrams.id) {
+      try { command = diagramCommand(context.mergeBase); }
+      catch (error) { return fail("regenerate", error.message, "restore a readable diagram diff and re-run pnpm land"); }
+    }
+    if (!command) {
       log(`! ${d.id}: no generate command recorded — regenerate it yourself`);
       continue;
     }
-    log(`regenerating ${d.id}: ${d.generate.join(" ")}`);
+    log(`${d.id}: ${command.join(" ")}`);
     if (dry) continue;
-    const r = run(d.generate[0], d.generate.slice(1), { capture: true, allowFail: true });
-    if (!r.ok) {
-      return fail("regenerate", `${d.id} failed to regenerate.\n${r.out.slice(-1200)}`,
-        d.generate.join(" "));
-    }
+    const r = run(command[0], command.slice(1), { capture: true, allowFail: true });
+    if (!r.ok) return fail("regenerate", `${d.id} failed.\n${r.out.slice(-1200)}`, command.join(" "));
   }
 
   // ── 4. local gates, against the working tree and the PLANNED message ───────

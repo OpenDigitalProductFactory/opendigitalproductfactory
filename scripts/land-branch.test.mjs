@@ -13,7 +13,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildGateContext } from "./lib/gate-context.mjs";
-import { run, STEPS, bodyRequiredTrailers, missingBodyAttestations, parseContext, syncAction, parseGateStatus, gateFailureSite, recordedPassAction, publish, localCiGateAction } from "./land-branch.mjs";
+import { run, diagramCommand, STEPS, bodyRequiredTrailers, missingBodyAttestations, parseContext, syncAction, parseGateStatus, gateFailureSite, recordedPassAction, publish, localCiGateAction } from "./land-branch.mjs";
 import { parseArgs as gateLocalArgs } from "./gate-local.mjs";
 import { obligationLines } from "./pregate-preflight.mjs";
 
@@ -30,6 +30,53 @@ test("a stale derived artifact carries the command that regenerates it", () => {
   assert.match(entry.generate.join(" "), /measure-capability-completeness/);
   // The paths are still there — this adds to the contract, it does not replace it.
   assert.ok(entry.artifacts.some((a) => a.endsWith(".generated.json")));
+});
+
+test("diagram landing compares committed and pending sources with the branch base", async (t) => {
+  const { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "dpf-land-diagrams-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = run("git", args, { cwd: dir, capture: true });
+    assert.ok(result.ok, result.out);
+  };
+  git("init", "-q");
+  const docs = join(dir, "docs", "architecture");
+  mkdirSync(docs, { recursive: true });
+  const page = join(docs, "a page.md");
+  const fence = "~~~Mermaid\ngraph TD\nA --> B\n~~~\n";
+  writeFileSync(page, fence);
+  const commit = () => {
+    git("add", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-q", "-s", "-m", "fixture");
+  };
+  commit();
+  git("branch", "base");
+  const render = ["node", "scripts/render-doc-diagrams.mjs"];
+  const check = [...render, "--check"];
+  const action = () => diagramCommand("base", dir);
+  writeFileSync(page, "New prose\n" + fence.replaceAll("\n", "\r\n"));
+  assert.deepEqual(action(), check);
+  const added = join(docs, "added.md");
+  writeFileSync(added, "Just prose");
+  assert.deepEqual(action(), check);
+  writeFileSync(added, fence);
+  assert.deepEqual(action(), render);
+  rmSync(added);
+  renameSync(page, added);
+  assert.deepEqual(action(), render);
+  rmSync(added);
+  assert.deepEqual(action(), render);
+  writeFileSync(page, fence.replace("A --> B", "B --> A"));
+  commit();
+  assert.deepEqual(action(), render);
+  writeFileSync(page, fence);
+  assert.deepEqual(action(), check);
+  writeFileSync(join(docs, "separate.mmd"), "graph TD");
+  assert.deepEqual(action(), render);
+  assert.throws(() => diagramCommand("missing-base", dir));
 });
 
 test("the obligation banner names the attestation AND where it goes", () => {

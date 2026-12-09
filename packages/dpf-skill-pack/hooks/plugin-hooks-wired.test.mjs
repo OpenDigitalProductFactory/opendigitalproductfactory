@@ -317,7 +317,7 @@ test("surface manifests wire the hooks file so guards ship on every surface", ()
   );
 });
 
-test("repo .claude/settings.json ALSO wires every PreToolUse guard (belt-and-braces vs the plugin-install/hook-registration race)", () => {
+test("repo .claude/settings.json wires the project PreToolUse guards (belt-and-braces vs the plugin-install/hook-registration race)", () => {
   // Deliberate INVERSION of the former anti-duplication assertion. Evidence
   // (2026-07-06, session e07d5d79 / worktree stoic-fermat-b18696): plugin hooks
   // register at session init, but in the FIRST session of a freshly created
@@ -347,7 +347,11 @@ test("repo .claude/settings.json ALSO wires every PreToolUse guard (belt-and-bra
       if (typeof h?.command === "string") commands.push(h.command);
     }
   }
-  for (const script of GUARD_SCRIPTS) {
+  // The old Workroom service is retired for this checkout. The plugin still
+  // owns its claim guard for installs that use Workrooms.
+  const claimGuard = "workroom-claim-guard.mjs";
+  assert.ok(!commands.some((command) => command.includes(claimGuard)));
+  for (const script of GUARD_SCRIPTS.filter((name) => name !== claimGuard)) {
     assert.ok(
       commands.some((c) => c.includes(script)),
       `${script} is missing from .claude/settings.json PreToolUse — the settings plane is the race-immune fallback for fresh-worktree first sessions (see test comment); wire it alongside the plugin plane.`,
