@@ -69,7 +69,9 @@ It does not:
 - define agent identity, operating profiles or receipts; `GAID` owns those
 - define job qualification; `TAK-JSI` owns that
 - define the doctrine inside a decision scope (WWMD, WWWD, WSID or another implementation's
-  equivalent); the scope owner owns its doctrine
+  equivalent); the scope owner owns its doctrine, and the working-draft
+  [`DADS`](distributed-agentic-decisioning-system.md) specifies how scoped doctrine is registered,
+  kept current and attached to stages
 - prescribe a policy engine, a scoring algorithm or a model vendor
 - claim that a complete model makes an agent safe; a model is evidence of intent, and
   enforcement evidence is separate (§11)
@@ -178,7 +180,7 @@ Three consequences follow:
 | `GAID` | Who is acting, under which operating profile? | The actor and profile a binding applies to; the receipt that records each admitted call | The binding reference to place in the receipt |
 | `TAK-JSI` | Is this profile qualified for this job? | A qualification precondition a binding may require (§7, element 8) | The tool classes a job's work shapes actually reach, so assessment targets the real envelope |
 | `TAK` | May this actor act now? | Runtime enforcement: effective-permission intersection, consequence classes, proposal mode, gate coverage | The envelope that the route/workflow/context term of TAK §7.2 intersects |
-| Decision scopes (WWMD/WWWD/WSID) | What does doctrine say about this choice? | The gate's resolver and doctrine | The specific classes of action each scope must rule on |
+| [`DADS`](distributed-agentic-decisioning-system.md) decision scopes (WWMD/WWWD/WSID in DPF) | What does the owning scope's doctrine say about this choice? | The gate's resolver and doctrine | The specific classes of action each scope must rule on |
 
 Composition order for one governed action:
 

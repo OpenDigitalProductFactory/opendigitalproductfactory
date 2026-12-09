@@ -1,8 +1,8 @@
 # Systemic Oversight And Progression (SOAP)
 
-**Status:** working draft 0.4 · **Date:** 2026-12-02 · **Maturity:** design candidate. Earlier
-versions were private candidates. This is the first public text. No implementation conforms to it
-yet, and none is claimed.
+**Status:** working draft 0.5 · **Date:** 2026-12-09 · **Maturity:** design candidate. Earlier
+versions were private candidates. Version 0.4 was the first public text. No implementation conforms
+to it yet, and none is claimed.
 **Placement:** a member of the [standards family](agent-standards-family.md). It owns oversight of
 whether committed work is moving, who owns it, and how the organization consolidates what it
 learns. It owns no execution, permission, identity or qualification.
@@ -48,6 +48,7 @@ This standard specifies:
 - roles and the work-session lifecycle (SOAP-11)
 - where the graph lives in an implementation (SOAP-12)
 - the consolidation cycle (SOAP-13)
+- the live work graph and impact analysis (SOAP-14)
 
 It applies to any organization in which human and AI coworkers carry committed work, whatever its
 industry. The graph describes commitments, not software. "Animal ready for adoption," "Friday
@@ -77,11 +78,14 @@ activate a release, commandeer an executor, or count delivery of a message as de
 qualifies an operating composition for its task. [`TAK`](trusted-ai-kernel.md) and
 [`GPP`](gated-permissions-process.md) constrain real invocations and preserve required accountable
 human decisions. [`CEDC`](context-economy-design-constraint.md) bounds how much work each session
-and coordinator carries. An oversight finding can trigger a request, never an entitlement.
+and coordinator carries. [`DADS`](distributed-agentic-decisioning-system.md) supplies the scoped
+judgment that decision blockers are routed to. An oversight finding can trigger a request, never an
+entitlement.
 
 Decisions are resolved in the scope that owns them: the platform's defaults and mechanisms, the
 organization's own value, priority and business choices, and the profession's methods and
-judgment. (DPF names these scopes WWMD, WWWD and WSID. Other implementations name their own.)
+judgment (`DADS-01`). (DPF names these scopes WWMD, WWWD and WSID. Other implementations name their
+own.)
 Oversight performs none of those functions by implication. It routes a decision to its owning
 scope's decision path before it asks a person.
 
@@ -179,6 +183,27 @@ blocked occurrence and resolution identity. Receipt replay, restart and concurre
 job execution or external effect. Readiness alone is not a wake, and a wake does not grant
 execution.
 
+**Carrier boundary.** SOAP defines no wire protocol. Its wakes, holds and receipts travel on
+external carriers, checked against their primary specifications on 2026-12-09
+([external alignment](agent-standards-external-alignment.md) §9.1):
+
+- **CloudEvents 1.0** is the outer envelope of a wake, hold or receipt event. Its `source` names
+  the owning outbox, and `source` + `id` carries the deduplication key above.
+- **A2A 1.0.0** applies only where work crosses to another organization or agent system. There,
+  hold types map onto A2A task states. A2A push delivery is at least once and unordered, so it
+  never replaces the effective-wake rule.
+- **MCP 2026-07-28** notifications are hints, never the wake of record. MCP removed stream
+  resumption: a broken stream requires re-issue under a new request ID. On a consequential call,
+  a broken stream `MUST` become an uncertain-effect hold, reconciled under `TAK-PD-007` before any
+  re-issue. It is never retried blindly.
+- SOAP, `TAK` and `CEDC` keep what no carrier defines. An executor or coordinator whose lease or
+  assignment has passed to a successor is fenced out and cannot write. A run whose effect is
+  uncertain is not retried. Wakes are rate-limited so autonomous threads cannot wake each other
+  in loops or storms: wakes are coalesced per dependent revision, and a wake never re-triggers the
+  owner whose event produced it on the same revision. Thresholds live in the implementation. A
+  wake grants no authority. A parked session whose warm context cache is near expiry (`CEDC` §7,
+  element 6) is more urgent to wake. Every hold names its reopen event.
+
 ## SOAP-05: Active-first reporting and measurement
 
 Lead with the active business outcome, the observed change, the action taken, the accountable
@@ -236,6 +261,8 @@ nothing.
 | `requires-authority` | work → the authority it needs, resolving to a live performer, a standing grant that cites the organization's environment policy (SOAP-09), or an accountable person |
 | `runs-on`, `funded-by` | execution → environment; outcome → budget |
 | `duplicates`, `supersedes` | identity merges and replacements |
+| `contained-in`, `spawned-by` | execution → parent execution or room: structural containment and spawn provenance (SOAP-14) |
+| `reviews`, `hands-off-to` | execution → execution or work: independent review, and transfer of the next step to another performer (SOAP-14) |
 
 - One canonical identity per unit of work across environments and repositories.
 - State is derived from relations and receipts: **active** (an owner is acting), **parked**
@@ -275,6 +302,8 @@ response. Queries and tools compute them, not instructions that an agent must re
 | Done drift | Acceptance added after the work started | Open a new outcome; the original settles on its own acceptance |
 | Decision path degraded | A decision path reports degraded retrieval, or escalates although the recorded stance aligns | Restore it as a root before routing more decisions through it; meanwhile batch the affected questions into one review |
 | Consolidation debt | Missed consolidation cycles, or unintegrated learning older than one cycle (SOAP-13) | Run a catch-up cycle before new non-urgent work in that partition |
+| Capacity bottleneck | One Resource or Performer serves dependents whose waiting time grows over the declared window (SOAP-14) | One owner for the constraint; add capacity, re-route or re-sequence before adding more work behind it |
+| Work in progress over limit | A performer, coordinator or resource above its declared work-in-progress limit | Stop admitting new work to it until it drains; route the excess through the existing assignment path |
 
 ## SOAP-09: Environment authority and the bootstrap rule
 
@@ -462,6 +491,50 @@ and a debt measure, instead of separate habits that each depend on someone remem
 5. How is the benefit of a cycle measured: by fewer repeated questions, less rework, faster
    stall-to-action, or a combination?
 
+## SOAP-14: Live work graph and impact analysis
+
+Oversight needs the current state of work, not yesterday's. This clause makes the work graph live,
+shows capacity limits next to blockers, and defines what an impact query returns.
+
+1. **Freshness and latency.** Every node, rollup and view `MUST` state its as-of time and the
+   freshness of each source it draws on, extending SOAP-06 from nested environments to every view.
+   The implementation `MUST` measure event-to-view latency, from the trusted time of a canonical
+   event to its appearance in the graph, and report it with the SOAP-05 measures. A source that
+   cannot be read is shown as `unknown`, never as zero, empty or idle.
+2. **Thread links.** Links between executions use one vocabulary: `contained-in`, `spawned-by`,
+   `depends-on` and `blocks`, `contributes-to`, `reviews` and `hands-off-to` (SOAP-07). The same
+   vocabulary carries the Workroom coordination relations of
+   [`PAAW`](four-portfolio-archetype-ai-workforce-operating-standard.md) §9.5. An implementation does
+   not keep a second one. A session host that records thread lineage binds it to these relations and
+   keeps no second work registry (SOAP-12).
+3. **Capacity bottlenecks.** Oversight shows capacity limits alongside blockers. For each performer,
+   coordinator and resource it records work in progress, queue age, flow time, time waiting against
+   time worked, and throughput, over a declared window. A provider quota, a single reviewer or a
+   coordinator at its `CEDC` span is a Resource or Performer node, so that its stoppage appears as one
+   shared root, and growing waits behind it appear as a capacity bottleneck (SOAP-08).
+4. **Impact queries.** An implementation `MUST` answer "what does pausing, changing or losing X
+   affect?" for a node X. The answer returns the affected set across work, outcomes, portfolios and,
+   where linked, running instances and doctrine and decision lineage. Each member carries its path,
+   whether the effect is observed or potential, and the expected unblock time where known. The answer
+   as a whole carries its as-of time, coverage and unknown reach.
+   - Cross-portfolio reach follows the directional and closure rules of `PAAW` §6.3. Reach beyond
+     them is reported as potential exposure, never as observed reach.
+   - Loss of warm context is a cost class. A dependent that would stay parked past its cache lifetime
+     rolls to a context packet ([`CEDC`](context-economy-design-constraint.md) §9, SOAP-11) rather
+     than holding a warm session, and the query reports the cost of re-warming it.
+   - An upstream revision change marks downstream work built on that revision as stale. Stale work
+     takes a typed hold (SOAP-04) until it is rebased or accepted.
+   - Risk propagates along `contributes-to`, so that an outcome at risk from a deep hold is reported
+     with its blocking root and wake (SOAP-05).
+5. **Reach, not severity.** The graph computes reach. The severity of an affected set, and any
+   decision about it, belong to the owning scope under `DADS` (DADS-06). A decision blocker shows its
+   owning scope and the doctrine version it waits on.
+
+The work graph is the work-side counterpart of the running-system graph that the IT4IT Reference
+Architecture 3.0.1 places in its Detect to Correct functional group. An impact query may join both,
+through the mapping in `PAAW` §13.3: what a running-system fault stalls, and what a stalled thread
+delays. Neither graph replaces the other.
+
 ## Receiving scenarios
 
 These cases describe what an implementation must show. They are not evidence that any
@@ -474,6 +547,7 @@ implementation has shown it.
 | SOAP-R3 · Deadlock replay | A replayed set of stalled items in which the repair of the admitting system waits on that system's own admission. The repair is flagged as a bootstrap cycle. Non-production requests resolve through standing grants that cite the environment policy, with normal runtime, qualification and permission checks and without a human question. Remaining vacancies collapse into one root, dependents park without reads, and at most one routine human question is produced. A capability combination that requires an accountable human decision still receives that decision. Negative controls: a genuine external hold with a live resolver stays held, and outward, monetary, credential or irreversible actions still reach a person. |
 | SOAP-R4 · Ownerless work | A seeded open set contains an item with no owner, an item whose owner's lease expired past grace, and a hold whose reopen event has fired. One coordinator pass finds all three and assigns a next bounded step or raises attention for each, and a valid typed hold with a live reopen owner is left alone. |
 | SOAP-R5 · Consolidation | A seeded day includes a direction from a person, a break-fix with a prevention step, a duplicated corpus item and a contradiction. One cycle proposes the integration, proposes the merge, raises one typed hold for the contradiction, re-baselines measures, archives settled state and produces one digest. A skipped cycle increases recorded consolidation debt, and the next run catches up first. |
+| SOAP-R6 · Impact of a pause | A provider quota node is paused. One impact query returns the affected executions, work, outcomes and portfolios with paths and observed or potential effect, plus its as-of time and coverage. An unreadable machine is reported as unknown, dependents past their cache lifetime are reported with their re-warming cost, and cross-portfolio reach beyond `PAAW` §6.3 closure is labeled potential exposure. The quota appears as one shared root, not one blocker per dependent. |
 
 ## Annex A (informative): DPF realization status
 
@@ -496,3 +570,4 @@ No DPF component claims any SOAP profile at this draft.
 |---|---|---|
 | 0.1–0.3 | 2026-11 to 2026-12-01 | Private candidates. They introduced oversight boundaries, typed holds, the work graph, structural anomalies, environment authority, the bootstrap rule, event-driven operation and roles. |
 | 0.4 | 2026-12-02 | First public working draft, with organization-specific material removed. Adds the ownership invariant to SOAP-04, the coordinator-over-span and consolidation-debt anomalies, the relationship to `CEDC`, the consolidation cycle (SOAP-13) and receiving scenarios R4 and R5. |
+| 0.5 | 2026-12-09 | Adds SOAP-14, the live work graph and impact analysis: freshness and event-to-view latency, one thread-link vocabulary shared with `PAAW` §9.5, capacity bottlenecks next to blockers, the impact query contract including cross-portfolio closure and warm-context loss, and cross-references to `DADS`, `CEDC`, `PAAW` and IT4IT 3.0.1. Adds the thread-link relations to SOAP-07, two capacity anomalies to SOAP-08 and receiving scenario R6. Adds the SOAP-04 carrier boundary: CloudEvents 1.0 as the wake envelope, A2A 1.0.0 at external boundaries, MCP 2026-07-28 notifications as hints, and a broken consequential MCP stream as an uncertain-effect hold. |

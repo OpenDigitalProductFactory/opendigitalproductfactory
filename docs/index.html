@@ -705,6 +705,29 @@
     grid-template-columns: repeat(4, 1fr);
   }
 
+  .standards-grid-drafts {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .standards-drafts-intro {
+    margin: 32px 0 0;
+  }
+
+  .standard-card.draft-card {
+    min-height: 0;
+    border-top-style: dashed;
+  }
+
+  .standard-card.draft-card .standard-code .draft-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 8px;
+    border: 1px solid var(--gold);
+    border-radius: 999px;
+    color: var(--text);
+    letter-spacing: 0.08em;
+  }
+
   .standard-card {
     display: flex;
     min-height: 220px;
@@ -1150,6 +1173,7 @@
     .proof-strip,
     .card-grid,
     .standards-grid,
+    .standards-grid-drafts,
     .business-paths,
     .capability-grid,
     .status-grid,
@@ -1275,6 +1299,7 @@
       <a href="#trust">Trust</a>
       <a href="#why-dpf">Why DPF</a>
       <a href="#standards">Standards</a>
+      <a href="#working-drafts">Working drafts</a>
       <a href="#install">Install</a>
       <a href="#docs">Documentation</a>
     </div>
@@ -1944,6 +1969,46 @@
         </a>
       </div>
 
+      <div id="working-drafts" class="standards-drafts-intro">
+        <p class="eyebrow">Working drafts &middot; open for review</p>
+        <h4>Three newer drafts frame the work around the action.</h4>
+        <p>
+          The family is growing. These three drafts are the newest and the least settled. They carry no
+          conformance claim, and no implementation, including DPF, claims any of them yet. Read them as
+          proposals to review and challenge.
+        </p>
+      </div>
+
+      <div class="card-grid standards-grid standards-grid-drafts">
+        <a class="card standard-card draft-card" href="/architecture/distributed-agentic-decisioning-system">
+          <span class="standard-code">DADS &middot; How does the company decide?<span class="draft-badge">Working draft</span></span>
+          <strong>Distributed Agentic Decisioning System.</strong>
+          <span class="standard-question">
+            Distribute each scope&rsquo;s recorded judgment to jobs and work-shape stages, keep it
+            current, and calibrate it from true, false and maybe outcomes. A recommendation is never a grant.
+          </span>
+          <span class="standard-link">Read the DADS working draft &rarr;</span>
+        </a>
+        <a class="card standard-card draft-card" href="/architecture/systemic-oversight-and-progression">
+          <span class="standard-code">SOAP &middot; Is committed work moving?<span class="draft-badge">Working draft</span></span>
+          <strong>Systemic Oversight And Progression.</strong>
+          <span class="standard-question">
+            Keep every open item owned or held with a named reopen event, route stalls to an owner who
+            can act, and consolidate each day&rsquo;s learning into the corpus.
+          </span>
+          <span class="standard-link">Read the SOAP working draft &rarr;</span>
+        </a>
+        <a class="card standard-card draft-card" href="/architecture/context-economy-design-constraint">
+          <span class="standard-code">CEDC &middot; Can the coworker hold this job?<span class="draft-badge">Working draft</span></span>
+          <strong>Context Economy Design Constraint.</strong>
+          <span class="standard-question">
+            Size each coworker job and session to the model&rsquo;s finite context, bound coordinator
+            span and delegation depth, and split a job when it no longer fits.
+          </span>
+          <span class="standard-link">Read the CEDC working draft &rarr;</span>
+        </a>
+      </div>
+
       <h4>Connect the model to the working system</h4>
       <p>
         Model-based systems engineering has long described complex systems as connected models of
@@ -1967,7 +2032,8 @@
 
       <p class="standards-posture">
         <strong>Current posture:</strong> TAK, GAID, TAK-JSI, and GPP are open working drafts, with
-        DPF as their initial reference implementation. They define proposed conformance evidence and
+        DPF as their initial reference implementation. DADS, SOAP and CEDC are newer working drafts with no
+        conformance claim. They define proposed conformance evidence and
         a path toward candidate specifications and independent assessment; they do not claim that
         DPF or its coworkers are presently accredited or certified. Publishing a clause or a diagram
         does not establish that its control is implemented &mdash; each GPP element is listed with
@@ -1980,6 +2046,7 @@
 
     <div class="deep-links" aria-label="Standards deep dives">
       <a href="/architecture/agent-standards-family">Standards family map</a>
+      <a href="#working-drafts">Working drafts: DADS, SOAP and CEDC</a>
       <a href="/architecture/gated-permissions-process">Gated Permissions Process (GPP)</a>
       <a href="/architecture/agent-governance-market-landscape-2026">Market and thought-leadership brief</a>
       <a href="/architecture/agent-standards-contribution-roadmap">Standards contribution roadmap</a>
@@ -1990,7 +2057,7 @@
     <p class="standards-posture">
       <strong>Word editions are dated snapshots.</strong> The white paper is discussion
       draft 2.2, generated on October 16, 2026. The other Word editions were generated on
-      October 1&ndash;2; use the linked Markdown drafts for the current sources.
+      October 1&ndash;2. DADS, SOAP and CEDC have no Word edition yet. Use the linked Markdown drafts for the current sources.
       The GPP Word edition contains draft 0.8 while its current Markdown source is draft 0.20.
       Download delivery, source currency and runtime conformance are separate checks;
       the remaining refreshed editions are tracked work.

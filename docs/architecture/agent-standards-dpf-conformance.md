@@ -1,9 +1,12 @@
-# DPF Conformance Assessment for TAK, GAID, and TAK-JSI
+# DPF Conformance Assessment for the Agent Standards Family
 
 ## Purpose
 
 This document retains accumulated, source-declared first-pass notes about `DPF`
-and the `TAK`, `GAID`, and `TAK-JSI` standards family. The canonical ownership map is
+and the agent standards family (`TAK`, `GAID`, `TAK-JSI`, `GPP`, `CEDC`, `SOAP` and
+`DADS`), together with the adjacent `PAAW` standard. The detailed tables below cover
+`TAK`, `GAID` and `TAK-JSI`; the working-draft members and `PAAW` are summarized in
+[Working-Draft Members and PAAW](#working-draft-members-and-paaw). The canonical ownership map is
 [agent-standards-family.md](agent-standards-family.md).
 
 **Publication review: October 16, 2026.** Source locators and claim boundaries
@@ -123,6 +126,27 @@ Assessed against `docs/architecture/context-engineering-standards.md` (P1–P13)
 
 Recommended next steps for this area are tracked in `docs/superpowers/specs/2026-06-20-context-engineering-tool-efficiency-design.md` (R3, R4, R6, R7, R8, R9) and kept current by `docs/architecture/agent-client-capability-parity.md`.
 
+## Working-Draft Members and PAAW
+
+`GPP`, `CEDC`, `SOAP` and `DADS` are working drafts. They carry no conformance claim, and
+DPF claims none of their profiles. Each draft keeps its own DPF realization status in an
+informative annex, so this document points to that annex rather than repeating it.
+
+| Standard | DPF claim | DPF realization status | Next step |
+|---|---|---|---|
+| `GPP` | None claimed | [GPP Annex A](gated-permissions-process.md#annex-a-informative-dpf-realization-status) | Assessed evidence for the bindings already enforced |
+| `CEDC` | None claimed | [CEDC Annex A](context-economy-design-constraint.md#annex-a-informative-dpf-realization-status) | Declare economy envelopes per coworker job |
+| `SOAP` | None claimed | [SOAP Annex A](systemic-oversight-and-progression.md#annex-a-informative-dpf-realization-status) | Deliver the ownership invariant and one typed hold view |
+| `DADS` | None claimed | [DADS Annex A](distributed-agentic-decisioning-system.md#annex-a-informative-dpf-realization-status) | Pin doctrine versions into admitted work and record calibration outcomes |
+| `PAAW` | None claimed here | [PAAW §18](four-portfolio-archetype-ai-workforce-operating-standard.md#18-dpf-implementation-baseline-and-convergence-plan) | Evidence the managed AI-coworker qualification and the §11.7 lifecycle |
+
+The [Context Economy Conformance](#context-economy-conformance) section above assesses
+DPF's per-call layer only. It is not a `CEDC` profile claim.
+
+DPF claims no IT4IT Reference Architecture conformance and no Open FAIR certification.
+Its IT4IT 3.0.1 and FAIR relationships are informative mappings, recorded in the
+[external alignment](agent-standards-external-alignment.md#31-it4it-301-open-fair-and-the-working-draft-members).
+
 ## Recommended Roadmap
 
 ### Short-Term
@@ -156,6 +180,7 @@ The most important prototype outcomes implied by the current standards refresh a
 - Stand up an accredited-issuer-ready public identity model with revocation and transparency logging.
 - Expose `GAID` claims through `MCP`, `A2A`, and HTTP transport profiles.
 - Build repeatable `TAK`, `GAID`, and `TAK-JSI` conformance suites and preserve the resulting evidence.
+- Turn the receiving scenarios of `SOAP` and `DADS` into executable assessment cases once those drafts stabilize.
 - Extend `DPF` from platform-local identity into a demonstrable cross-boundary trust implementation suitable for standards-body review.
 
 ### MCP discovery refusal conformance

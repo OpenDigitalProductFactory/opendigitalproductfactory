@@ -101,6 +101,8 @@ of JSI §8). A material envelope change is therefore also a JSI material-change 
   capability set
 - [Systemic Oversight And Progression (`SOAP`)](systemic-oversight-and-progression.md), working
   draft: work graph, ownership invariant, consolidation cycle
+- [Distributed Agentic Decisioning System (`DADS`)](distributed-agentic-decisioning-system.md),
+  working draft: doctrine references and their versions (DADS-03, DADS-05)
 
 ### 3.2 Informative references
 
@@ -167,6 +169,7 @@ Three consequences follow:
 | `GPP` | Which decision admits this class of tool use for this stage? | The capability set a stage may reach | A tool-surface budget that limits which of the admitted tools are offered in one session; the binding itself is unchanged |
 | `TAK` | May this actor act now? | Enforcement through the harness and action gating; delegation narrowing (§11.1); the coordinator and specialist distinction (§11.2); memory and context-window governance (§12) | The limits the harness enforces: surface, session bound, roll, and span and depth admission |
 | `SOAP` | Is the work moving, and who owns it? | The work graph, the ownership invariant and the consolidation cycle | Session and coordinator limits that oversight must respect, and measures that the consolidation cycle re-baselines |
+| `DADS` | Which scope's judgment applies, and how current is it? | Doctrine that a job and session carry as versioned references (DADS-05) | A corpus budget that keeps doctrine retrieved by reference rather than copied into sessions |
 
 No member widens another. An economy envelope never adds a tool, grant, data reach or
 qualification. It can only narrow what a session is given, or refuse an admission.

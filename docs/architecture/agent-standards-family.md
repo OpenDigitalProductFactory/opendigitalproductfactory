@@ -20,8 +20,9 @@ added or retired here first.
 | Gated Permissions Process (`GPP`) — working draft | [gated-permissions-process.md](gated-permissions-process.md) | Which decision, in which owning authority scope, admits this class of tool use for this stage of this work, and is the model of that envelope complete and actually enforced? | The Gated Permission binding (scope gate × capability set × work-shape stage × subject × validity), the capability vocabulary, co-occurrence constraints, model completeness checks, and efficacy measures. Owns no runtime control. |
 | Context Economy Design Constraint (`CEDC`) — working draft | [context-economy-design-constraint.md](context-economy-design-constraint.md) | Is this job shaped so that an AI coworker can actually hold it, within its model's finite context, and does the organization change its structure when a job no longer fits? | The economy envelope per coworker job (context, corpus and tool budgets, session bound, roll rule), coordinator span and delegation depth, the session lifecycle, harness-enforcement obligations, measures, and the split and merge triggers routed to staffing. Owns no runtime control, identity, qualification or permission. |
 | Systemic Oversight And Progression (`SOAP`) — working draft | [systemic-oversight-and-progression.md](systemic-oversight-and-progression.md) | Is committed work moving, who owns it, what is it waiting on, and how does the organization consolidate what it learned today? | Oversight boundaries, the oversight job profile, typed holds and the ownership invariant, affected wake, the work graph and its anomalies, environment authority and the bootstrap rule, event-driven coordination, roles, and the daily consolidation cycle. Owns no execution, permission, identity or qualification. |
+| Distributed Agentic Decisioning System (`DADS`) — working draft | [distributed-agentic-decisioning-system.md](distributed-agentic-decisioning-system.md) | Which owning scope's recorded judgment applies to this decision, in this job and work-shape stage, how current is it, and how does it improve? | Decision scopes and precedence, the doctrine, ruling and precedent record and its lifecycle, attachment of judgment to jobs and work-shape stages, risk and governance decision inputs, stakes thresholds, and true, false and maybe calibration. Owns no runtime control, permission, identity or qualification. |
 
-`CEDC` and `SOAP` are working drafts. They carry no conformance claim, and no implementation,
+`CEDC`, `SOAP` and `DADS` are working drafts. They carry no conformance claim, and no implementation,
 including DPF, claims any of their profiles yet.
 
 The family's relationship to NIST, ISO/IEC, IEEE, W3C, IETF, OpenID, 1EdTech, and adjacent
@@ -40,7 +41,9 @@ is an adjacent enterprise standard, not a member of the agent-assurance family. 
 AI coworkers sit in the four portfolios, how business Products and industry value streams relate to
 DigitalProducts, how human/AI work is allocated, and how the resulting trace and gaps are assessed.
 It composes this family whenever an AI coworker is realized as both a managed DigitalProduct and an
-identity-bearing Performer; it does not redefine TAK, GAID, or TAK-JSI controls.
+identity-bearing Performer; it does not redefine TAK, GAID, or TAK-JSI controls. PAAW also carries the
+family's source-reviewed bridge to the IT4IT Reference Architecture 3.0.1: four functional groups and
+seven value streams (PAAW §11.5, §13.3). Members cite those rows rather than keep their own IT4IT map.
 
 ## Composition rule
 
@@ -56,7 +59,7 @@ The standards compose around one governed action:
 5. `GAID` binds the resulting action receipt, the binding and gate-decision references, and the
    current qualification status back to the identifiable subject.
 
-Two members frame that action rather than sit inside it:
+Three members frame that action rather than sit inside it:
 
 - `CEDC` shapes the work before the action exists. It sizes the job and the session, so the
   coworker that performs step 1 holds a job it can actually carry. It also bounds how many
@@ -64,6 +67,9 @@ Two members frame that action rather than sit inside it:
 - `SOAP` oversees the work around the action. It keeps every open item owned or held with a named
   reopen event, routes stalls to an owner who can act, and consolidates the day's learning into
   the corpus in the organization's quiet hours.
+- `DADS` supplies the judgment the action relies on. It distributes each scope's recorded doctrine
+  to jobs and work-shape stages, keeps it current, calibrates it from true, false and maybe
+  outcomes, and returns a recommendation that `TAK` and `GPP` still decide on.
 
 No document widens another document's authority:
 
@@ -74,6 +80,7 @@ No document widens another document's authority:
 - a `CEDC` envelope is not a grant; it can only narrow what a session is given, or refuse an
   admission
 - a `SOAP` oversight finding can trigger a request, never an entitlement
+- a `DADS` recommendation is not a grant; `TAK` and `GPP` decide what may happen
 - a model card, system card, or generic benchmark is not a job qualification
 
 ### Coordinators and workers
@@ -97,6 +104,9 @@ composition and its continuing qualification. Hard constraints precede preferenc
 ranking. The normative owners are [TAK §7.13](trusted-ai-kernel.md#713-principle-directed-decision-contract),
 [GAID §10.2.1](GAID.md#1021-principle-directed-execution-binding) and
 [JSI §8.4](job-specific-intelligence.md#84-qualification-of-principle-directed-work).
+The scopes, doctrine lifecycle and distribution of judgment that feed those clauses are specified
+in the working-draft [`DADS`](distributed-agentic-decisioning-system.md); the clauses keep their
+owners.
 
 The informative [MBSE composition design](https://github.com/OpenDigitalProductFactory/opendigitalproductfactory/blob/250447587496308226abc10aca79ee006ecd10f6/docs/superpowers/specs/2026-09-27-principle-directed-agent-composition-design.md)
 connects requirements, work shapes, decisions, controls and outcome evidence using
@@ -120,6 +130,7 @@ and `TAK` enforces it on every call. The evidence and market context are in the 
 |---|---|
 | AI Coworker | DPF's managed dual-aspect concept: a DigitalProduct owns lifecycle, release, component, and deployment truth; BusinessProductOffering owns commercial terms, OperationalServiceOffering owns service commitments, and CoworkerOffer/CoworkerEngagement own coworker-service terms and acceptance. An AgentSubject/Performer carries a `GAID`, operating profile, job qualifications, assignments, and runtime authority under `TAK` |
 | Portfolio Aligned Agent and Workforce Operating Standard | Owns enterprise portfolio, Product, industry-flow, work-allocation, human/AI composition, conformance, and gap semantics around the agent-assurance family |
+| Decision scopes (WWMD, WWWD, WSID) | DPF's names for the platform, organization and profession scopes whose registration, precedence and doctrine lifecycle `DADS` specifies |
 | [WSID](job-specific-intelligence.md#81-wsid-and-vector-decisioning) | Owns profession and craft doctrine: the knowledge, techniques, evidence practices, and decision axes a job requires |
 | JSI | Composes job requirements, WSID material, data/tool/model constraints, evaluations, and outcome evidence into a qualification lifecycle |
 | [Proactivity](job-specific-intelligence.md#61-proactivity-is-not-autonomy) | Expresses how readily a coworker should initiate or continue work; it cannot widen authority, qualification, or a regulatory/data ceiling |
@@ -133,19 +144,20 @@ and `TAK` enforces it on every call. The evidence and market context are in the 
 
 Each member solves a different problem, and none is sufficient alone. Identity without
 qualification, qualification without an enforced envelope, an envelope without jobs sized to the
-model's memory, or all of these without anyone keeping the work owned and moving: each pairing
-leaves a gap that shows up in real operations. The aim of the family is that an organization
+model's memory, judgment that never reaches the job that needs it, or all of these without anyone
+keeping the work owned and moving: each pairing leaves a gap that shows up in real operations. The aim of the family is that an organization
 implementing all of them together gets AI coworkers that are identifiable, qualified, permitted,
-sized, overseen and improving. DPF intends to be a reference implementation of that combination, packaged so that
+sized, guided by current judgment, overseen and improving. DPF intends to be a reference implementation of that combination, packaged so that
 each company archetype receives it out of the box; parts of that substrate exist today, and
-neither new member is claimed as implemented. The standards themselves are written to be
+no working-draft member is claimed as implemented. The standards themselves are written to be
 usable independently of DPF.
 
 ## Word editions
 
 The standards listed below and the white paper are also published as Word documents, generated from the Markdown
 above by `pnpm docs:agent-standards`. The Markdown is the source of truth; the Word file is a
-publication snapshot and carries its generation date. `CEDC` and `SOAP` have no Word edition yet.
+publication snapshot and carries its generation date. `DADS`, `SOAP` and `CEDC` have no Word edition
+yet.
 
 | Document | Word edition |
 |---|---|
@@ -167,7 +179,11 @@ Normative requirements belong in exactly one standard:
 - coworker job and session sizing, coordinator span and depth, roll before compaction, and the
   split trigger go in `CEDC`; per-call prompt and tool economy stays with the implementation's
   context-engineering standard, which serves as CEDC's per-call layer
-- oversight, ownership and holds, the work graph, and the consolidation cycle go in `SOAP`
+- oversight, ownership and holds, the live work graph and its impact queries, and the consolidation
+  cycle go in `SOAP`
+- decision scopes and precedence, the doctrine, ruling and precedent lifecycle, attachment of
+  judgment to jobs and work-shape stages, risk and governance decision inputs, stakes thresholds,
+  and decision calibration go in `DADS`
 - enterprise portfolio, Product/value-flow, work-allocation, and dual-aspect controls go in the
   [Portfolio Aligned Agent and Workforce Operating Standard](four-portfolio-archetype-ai-workforce-operating-standard.md)
 
