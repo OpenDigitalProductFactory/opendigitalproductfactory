@@ -136,7 +136,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "catalog:",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "tsx": "catalog:",
     "typescript7": "npm:typescript@7.0.2"
   },
