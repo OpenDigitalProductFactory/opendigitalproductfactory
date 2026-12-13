@@ -89,10 +89,14 @@ export async function readWorkroomDetail(params: Record<string, unknown>, userId
     now: new Date(), providerRows: await capacity.loadProviderCapacityRows(prisma as never), checkpoint: capacity.checkpointOf(capsule.workspaceState) });
   const capacityWait = wait ? { reason: capacity.describeCapacityWait(wait, new Date()), executorKind: wait.executorKind, provider: wait.provider,
     resetAt: wait.resetAt.toISOString(), source: wait.source, alternatives: wait.alternatives } : null;
+  const personWait = userId && capsule.workItemId
+    ? await (await import("@/lib/work-management/person-wait.server")).readPersonWait({
+      workroomId: capsule.id, userId, agentId: context?.agentId,
+    }) : null;
   const message = `Loaded ${capsule.capsuleId}.`;
   const data = boundWorkroomRecoveryReadback({ capsule: { ...capsule, delivery: projectDeliveryAgreement({ workspaceState: capsule.workspaceState, currentObjective: capsule.objective, terminal: ["complete", "archived", "abandoned"].includes(capsule.status) }), recovery: projectWorkroomRecovery(capsule, reviews,
     recoveryItems.get(capsule.backlogItemId ?? "") ?? null, new Date(), failedHandoffRecovery), nestedCoordination, investment,
-    ...(ownedReviewRecovery ? { ownedReviewRecovery } : {}), ...(capacityWait ? { capacityWait } : {}) },
+    ...(personWait ? { personWait } : {}), ...(ownedReviewRecovery ? { ownedReviewRecovery } : {}), ...(capacityWait ? { capacityWait } : {}) },
     ...(log ? { log } : {}) }, value => !clampToolResultForModel({ success: true, message, data: value },
       { maxChars: MCP_ROUTE_TOOL_RESULT_CHAR_CAP, toolName: "get_workroom" }).truncated);
   if (!data) return { success: false, error: "workroom_recovery_budget_exceeded",

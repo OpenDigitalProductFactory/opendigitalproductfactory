@@ -82,7 +82,7 @@ export const WORK_CASE_ACTION_REGISTRY = [
     requiresDecisionInteraction: false,
     requiresCoworkerEnvelope: "when-supervised",
     requiresReceipt: true,
-    sanctionedMutators: ["screen_propose_action", "WorkItemMessage"],
+    sanctionedMutators: ["screen_propose_action", "WorkItemMessage", "screen_dispatch_action"],
   },
   {
     action: "needs-auth",
@@ -93,7 +93,7 @@ export const WORK_CASE_ACTION_REGISTRY = [
     requiresDecisionInteraction: true,
     requiresCoworkerEnvelope: "always",
     requiresReceipt: true,
-    sanctionedMutators: ["screen_propose_action"],
+    sanctionedMutators: ["screen_propose_action", "screen_dispatch_action"],
   },
   {
     action: "respond",
@@ -115,7 +115,7 @@ export const WORK_CASE_ACTION_REGISTRY = [
     requiresDecisionInteraction: false,
     requiresCoworkerEnvelope: "never",
     requiresReceipt: true,
-    sanctionedMutators: ["update_workroom_status", "update_backlog_item_status"],
+    sanctionedMutators: ["update_workroom_status", "update_backlog_item_status", "screen_dispatch_action"],
   },
   {
     action: "propose",

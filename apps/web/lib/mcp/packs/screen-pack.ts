@@ -19,6 +19,11 @@
 
 import { prisma } from "@dpf/db";
 import { getErrorMessage } from "@/lib/shared/get-error-message";
+import { approvalLifetimeMs } from "@/lib/coworker/approval-lifetime";
+import {
+  parsePersonWaitRequest, PERSON_WAIT_ACTIONS, PERSON_WAIT_SCREEN, PersonWaitError, workroomCaseRouteId,
+  type PersonWaitAction,
+} from "@/lib/work-management/person-wait";
 import type { RegisteredToolDefinition, ToolExecutionContext, ToolResult } from "@/lib/mcp-tool-types";
 import type { ToolPack, ToolPackHandler } from "../tool-pack";
 
@@ -184,7 +189,7 @@ const definitions: RegisteredToolDefinition[] = [
       type: "object",
       properties: {
         manifestActionId: { type: "string", description: "actionId from the active manifest's domainActions list." },
-        args: { type: "object", description: "Arguments to pass to the underlying MCP tool when the envelope is approved." },
+        args: { type: "object", description: "Arguments to pass to the underlying action after approval. For a Workroom needs-input or needs-auth, use assignedToUserId or assignedToAgentId (exactly one) and optional dueAt. needs-auth requires a room-bound decisionInteractionId. resume takes no args." },
         rationale: { type: "string", description: "One-line plain-English reason shown to the user in the approval card." },
       },
       required: ["manifestActionId", "rationale"],
@@ -422,7 +427,7 @@ async function screenScrollTo(params: Record<string, unknown>): Promise<ToolResu
 async function screenProposeAction(
   params: Record<string, unknown>,
   userId: string,
-  context?: { agentId?: string; threadId?: string },
+  context?: ToolExecutionContext,
 ): Promise<ToolResult> {
   const manifestActionId =
     typeof params["manifestActionId"] === "string" ? params["manifestActionId"].trim() : "";
@@ -434,7 +439,7 @@ async function screenProposeAction(
       message: "screen_propose_action requires manifestActionId and rationale.",
     };
   }
-  const args =
+  let args =
     params["args"] && typeof params["args"] === "object" && !Array.isArray(params["args"])
       ? (params["args"] as Record<string, unknown>)
       : {};
@@ -464,6 +469,19 @@ async function screenProposeAction(
     };
   }
 
+  const personWait = PERSON_WAIT_ACTIONS.find(action => action === manifestActionId);
+  if (personWait) {
+    const capsuleId = workroomCaseRouteId(context?.routeContext ?? "");
+    if (!capsuleId) return { success: false, error: "missing_context", message: "A person wait must be proposed from its exact Workroom screen." };
+    try {
+      parsePersonWaitRequest(personWait, args);
+    } catch (error) {
+      if (error instanceof PersonWaitError) return { success: false, error: error.code, message: error.message };
+      throw error;
+    }
+    args = { ...args, capsuleId };
+  }
+
   let envelope;
   try {
     envelope = await prisma.coworkerActionEnvelope.create({
@@ -476,6 +494,7 @@ async function screenProposeAction(
         manifestActionId,
         argsJson: args as import("@dpf/db").Prisma.InputJsonValue,
         rationale,
+        ...(personWait ? { expiresAt: new Date(Date.now() + approvalLifetimeMs(null)) } : {}),
         // status defaults to "proposed" via schema.prisma column default.
       },
     });
@@ -599,12 +618,12 @@ async function screenDispatchAction(
   // route-matching the client registry uses (matchesRoute is
   // exported from screen-manifest-registry).
   const { findManifestForRoute } = await import("@/lib/coworker/manifests/index");
-  const manifest = findManifestForRoute(routeContext);
+  const manifest = findManifestForRoute(routeContext.split(/[?#]/, 1)[0]!);
   if (!manifest) {
     return {
       success: false,
       error: "no_manifest",
-      message: `No ScreenManifest is registered for routeContext '${routeContext}'. ALL_MANIFESTS may still be empty (first consumer lands in BI-6C9CC0EC).`,
+      message: `No ScreenManifest is registered for routeContext '${routeContext}'.`,
     };
   }
   const domainAction = manifest.domainActions.find(
@@ -641,6 +660,29 @@ async function screenDispatchAction(
       success: false,
       error: "delegating_user_mismatch",
       message: `Envelope ${envelopeId} was approved for another user; only the delegating user's session can dispatch it.`,
+    };
+  }
+
+  if (manifest.surfaceId === PERSON_WAIT_SCREEN) {
+    const action: PersonWaitAction | undefined = PERSON_WAIT_ACTIONS.find(action => action === domainAction.actionId);
+    const capsuleId = workroomCaseRouteId(routeContext);
+    if (!action || !capsuleId || !context?.agentId || context.agentId !== envelope.coworkerAgentId
+        || !context.threadId || context.threadId !== envelope.threadId) {
+      return { success: false, error: "envelope_context_mismatch", message: "Use the approved coworker's thread and exact Workroom." };
+    }
+    const { dispatchWorkroomPersonWaitEnvelope } = await import("@/lib/coworker/envelope-actions");
+    const toolResult = await dispatchWorkroomPersonWaitEnvelope({
+      envelopeId, action, capsuleId, userId, agentId: context.agentId, threadId: context.threadId,
+    });
+    return {
+      ...toolResult, entityId: envelopeId,
+      data: {
+        event: {
+          type: "screen:action_dispatched",
+          payload: { envelopeId, tool: underlyingToolName, manifestActionId: action, ok: toolResult.success },
+        },
+        toolResult,
+      },
     };
   }
 
