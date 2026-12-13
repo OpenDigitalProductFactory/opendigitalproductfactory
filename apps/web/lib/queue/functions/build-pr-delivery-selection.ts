@@ -17,6 +17,8 @@ const roomSelect = {
   baseBranch: true,
   headBranch: true,
   headSha: true,
+  baseSha: true,
+  executorRef: true,
   worktreePath: true,
   pullRequestNumber: true,
   pullRequestUrl: true,

@@ -66,6 +66,7 @@ export type BuildPrDeliveryStateV1 = {
   /** CI follow-through: classification, holds and the reused recovery budget. */
   followThrough: PrFollowThroughV1;
   queueHold?: BuildPrQueueHold | null;
+  reviewAttentionHeadSha?: string | null;
   conversationHold?: BuildPrConversationHold | null;
   /** Only a governed publication may write an intent for the commit it published. */
   queueIntentHeadSha?: string | null;
@@ -180,6 +181,7 @@ export function readBuildPrDeliveryState(workspaceState: unknown): BuildPrDelive
     unknownObservations: integer(value.unknownObservations),
     nextObservationAt: typeof value.nextObservationAt === "string" ? value.nextObservationAt : null,
     followThrough: readPrFollowThrough(value.followThrough),
+    ...(typeof value.reviewAttentionHeadSha === "string" ? { reviewAttentionHeadSha: value.reviewAttentionHeadSha } : {}),
     ...(typeof value.lastActuatedAt === "string" ? { lastActuatedAt: value.lastActuatedAt } : {}),
     ...(typeof pendingUpdate.fromHeadSha === "string" && typeof pendingUpdate.baseSha === "string"
       ? { pendingQueueUpdate: { fromHeadSha: pendingUpdate.fromHeadSha, baseSha: pendingUpdate.baseSha } } : {}),

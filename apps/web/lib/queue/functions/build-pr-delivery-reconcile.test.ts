@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
+  reviewEffect: vi.fn(), reviewLive: vi.fn(), reviewTurn: vi.fn(), reviewExists: vi.fn(), reviewFlight: vi.fn(),
   findMany: vi.fn(), roomFindUnique: vi.fn(),
   jobUpsert: vi.fn(), jobUpdateMany: vi.fn(),
   updateMany: vi.fn(),
@@ -23,6 +24,8 @@ vi.mock("@dpf/db", () => {
   const delegates = {
     workroom: { findMany: mocks.findMany, findUnique: mocks.roomFindUnique, updateMany: mocks.updateMany },
     workroomActivity: { create: mocks.activityCreate, findFirst: mocks.activityFindFirst },
+    workroomEffect: { findFirst: mocks.reviewEffect },
+    externalEvidenceRecord: { findFirst: mocks.reviewExists }, taskRun: { findFirst: mocks.reviewFlight },
     scheduledJob: { upsert: mocks.jobUpsert, updateMany: mocks.jobUpdateMany },
     featureBuild: { findUnique: mocks.buildLookup },
     $queryRaw: mocks.lockRoom,
@@ -69,9 +72,11 @@ vi.mock("@/lib/build/pr-ci-repair", async (importOriginal) => {
 vi.mock("@/lib/work-capsules/work-capsule-store", () => ({
   updateWorkCapsuleStatus: mocks.updateWorkCapsuleStatus,
 }));
+vi.mock("@/lib/workroom-runtime/runtime-tools", () => ({ workroomRuntimeSupervisor: () => ({ isLive: mocks.reviewLive, turn: mocks.reviewTurn }) }));
 import { observesRoomHead, planPrTerminalCloseout, runBuildPrDeliveryReconcile } from "./build-pr-delivery-reconcile";
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
-import { registerQueueTransitionTests } from "./build-pr-delivery-reconcile-queue.test-support";
+import { registerAuthorReviewTests } from "./build-pr-delivery-reconcile-author-review.test-support";
+import { publicationIntentWorkspace, registerQueueTransitionTests } from "./build-pr-delivery-reconcile-queue.test-support";
 import { registerRepairHandoffTests } from "./build-pr-delivery-reconcile-handoff.test-support";
 import { registerCaseOutcomeTests } from "./build-pr-delivery-reconcile-case-outcomes.test-support";
 import { registerLegacyStartupRetryTests } from "./build-pr-delivery-reconcile-startup.test-support";
@@ -89,12 +94,6 @@ function room(overrides: Record<string, unknown>) {
     updatedAt: new Date("2026-10-06T00:00:00Z"),
     ...overrides,
   };
-}
-
-function publicationIntentWorkspace() {
-  return writeBuildPrDeliveryState({}, { ...createBuildPrDeliveryState({
-    repository: "o/r", prNumber: 9, prUrl: "https://github.com/o/r/pull/9",
-  }), queueIntentHeadSha: "sha1" });
 }
 
 function observation(checks: Array<Record<string, unknown>>, mergeStateStatus = "BLOCKED") {
@@ -124,6 +123,7 @@ describe("runBuildPrDeliveryReconcile — every room with a PR, whichever client
     vi.unstubAllGlobals();
   });
 
+  registerAuthorReviewTests({ mocks, room, observation, runBuildPrDeliveryReconcile });
   registerQueueTransitionTests({ mocks, room, observation, runBuildPrDeliveryReconcile });
 
   it("persists and routes an exact-head hold without a provider write", async () => {

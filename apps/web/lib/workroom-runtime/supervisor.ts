@@ -1,4 +1,3 @@
-import type { PrRepairBinding } from "@/lib/build/pr-custody-contract";
 import { accountExecutionVersion } from "@/lib/routing/provider-account-candidates";
 import { runtimeAccountDriver } from "./runtime-account";
 // The Workroom runtime supervisor (BI-05715F4C, design
@@ -28,7 +27,8 @@ import { TERMINAL_WORKROOM_STATUSES } from "@/lib/work-management/standing-room-
 
 import { createEffectWorker, effectResultCommandId, RetireEffectError, type EffectReport } from "./effect-worker.server";
 import { createEnvelopeHeldRequestStore, type HeldRequestStore } from "./held-request-store";
-import { createRuntimeCommitter, PrRepairAuthorityChangedError, PrRepairReservationExpiredError, StaleEffectSettlementError, type RuntimeCommitter } from "./runtime-commit.server";
+import { RuntimeAdmissionRefused, type RuntimeCommandAdmission } from "./command-admission";
+import { createRuntimeCommitter, StaleEffectSettlementError, type RuntimeCommitter } from "./runtime-commit.server";
 import type { RoomMessageWakeWrite, RuntimeCommand } from "./runtime-decider";
 import { decideClaudeToolCall } from "./runtime-request-policy";
 import {
@@ -178,9 +178,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
   }
 
   async function commit(capsuleId: string, commandId: string, command: RuntimeCommand, actor: WorkCapsuleActor,
-    prRepair?: PrRepairBinding, expectedRuntimeGeneration?: string) {
+    admit?: RuntimeCommandAdmission, expectedRuntimeGeneration?: string) {
     const reply = await commitRuntime({ capsuleId, commandId, command, actor,
-      ...(prRepair ? { prRepair, expectedRuntimeGeneration } : {}) });
+      ...(admit ? { admit, expectedRuntimeGeneration } : {}) });
     worker.kick();
     return reply;
   }
@@ -299,7 +299,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
     report,
   });
 
-  async function start(input: { capsuleId: string; provider?: RuntimeProvider; connectionId?: string; actor: WorkCapsuleActor; prompt?: string; model?: string | null; cwd?: string; reattach?: boolean; prRepair?: PrRepairBinding; repairCommandId?: string }): Promise<RuntimeResult> {
+  async function start(input: { capsuleId: string; provider?: RuntimeProvider; connectionId?: string; actor: WorkCapsuleActor; prompt?: string; model?: string | null; cwd?: string; reattach?: boolean; admit?: RuntimeCommandAdmission; commandId?: string }): Promise<RuntimeResult> {
     if (live.has(input.capsuleId)) return refuse("already_running", `${input.capsuleId} already has a live runtime session; stop it first.`);
     const room = await loadRoom(input.capsuleId);
     if (!room) return refuse("not_found", `Workroom ${input.capsuleId} not found.`);
@@ -353,10 +353,10 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
         ? await deps.buildHandoff({ roomId: room.id, fromProvider: stored.provider, toProvider: provider, since: stored.openedAt || null })
         : null;
       const handoff = built && stored ? { ...built, fromProvider: stored.provider, fromThreadId: stored.threadId } : null;
-      const reply = await commit(input.capsuleId, input.repairCommandId ?? `session-open:${generation}`, {
+      const reply = await commit(input.capsuleId, input.commandId ?? `session-open:${generation}`, {
         type: "session.open", provider, connectionId, threadId, tokenId: token.tokenId, cwd, actor: supervisionActor(input.actor),
         addressedAs, generation, hostId, reattach: input.reattach === true, prompt: input.prompt?.trim() || null, handoff, at: at(),
-      }, input.actor, input.prRepair);
+      }, input.actor, input.admit);
       if (!reply) throw new Error(`Workroom ${input.capsuleId} not found`);
       releaseEvents();
       return { success: true, message: `${provider} runtime open on ${input.capsuleId}.`, data: { capsuleId: input.capsuleId, provider, threadId, addressedAs } };
@@ -365,21 +365,19 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
       live.delete(input.capsuleId);
       await session.close().catch(() => {});
       await deps.revokeTokens({ capsuleId: input.capsuleId, reason: "session failed to start", tokenId: token.tokenId });
-      if (error instanceof PrRepairReservationExpiredError) return refuse("repair_reservation_expired", error.message);
-      if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
+      if (error instanceof RuntimeAdmissionRefused) return refuse(error.code, error.message);
       return refuse("runtime_unavailable", `The ${provider} runtime could not open its thread: ${describe(error)}`);
     }
   }
 
-  async function turnCommand(capsuleId: string, command: RuntimeCommand, commandId?: string, prRepair?: PrRepairBinding): Promise<RuntimeResult> {
+  async function turnCommand(capsuleId: string, command: RuntimeCommand, commandId?: string, admit?: RuntimeCommandAdmission): Promise<RuntimeResult> {
     const entry = live.get(capsuleId);
     if (!entry) return refuse("no_session", `${capsuleId} has no live runtime session in this process; start one (it resumes the room's thread).`);
     let reply: Awaited<ReturnType<typeof commit>>;
     try {
-      reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, prRepair, entry.generation);
+      reply = await commit(capsuleId, commandId ?? `turn:${randomUUID()}`, command, entry.actor, admit, entry.generation);
     } catch (error) {
-      if (error instanceof PrRepairReservationExpiredError) return refuse("repair_reservation_expired", error.message);
-      if (error instanceof PrRepairAuthorityChangedError) return refuse("repair_authority_changed", error.message);
+      if (error instanceof RuntimeAdmissionRefused) return refuse(error.code, error.message);
       throw error;
     }
     if (!reply || reply["outcome"] === "no-session") return refuse("no_session", `${capsuleId} has no supervised runtime session.`);
@@ -395,9 +393,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps) {
   return {
     start,
 
-    turn(input: { capsuleId: string; prompt: string; steer?: boolean; commandId?: string; prRepair?: PrRepairBinding }): Promise<RuntimeResult> {
+    turn(input: { capsuleId: string; prompt: string; steer?: boolean; commandId?: string; admit?: RuntimeCommandAdmission }): Promise<RuntimeResult> {
       const supportsSteer = live.get(input.capsuleId)?.capabilities.steer ?? false;
-      return turnCommand(input.capsuleId, { type: "turn.request", prompt: input.prompt, steer: input.steer === true, supportsSteer }, input.commandId, input.prRepair);
+      return turnCommand(input.capsuleId, { type: "turn.request", prompt: input.prompt, steer: input.steer === true, supportsSteer }, input.commandId, input.admit);
     },
 
     /** True when this process holds the room's session: only then can a message become its turn. */

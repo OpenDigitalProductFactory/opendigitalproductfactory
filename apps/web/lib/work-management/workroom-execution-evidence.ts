@@ -1,3 +1,4 @@
+import { readBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 import { Prisma } from "@dpf/db";
 import { loadSemanticReviewRoomProjection, type ReviewerRoomClient } from "./semantic-review-room-projection";
 import { roomActivitiesFromCapsuleActivity } from "./room-activity";
@@ -46,7 +47,7 @@ async function loadRequirementEvidence(db: WorkroomExecutionClient, rooms: reado
 /** One bounded evidence lane for anchored and standalone rooms. No state is promoted to a verdict. */
 export async function loadWorkroomExecutionEvidence(
   db: WorkroomExecutionClient,
-  rooms: readonly InitiativeEvidenceRoom[],
+  rooms: readonly (InitiativeEvidenceRoom & { workspaceState?: unknown; status?: string })[],
   now: Date,
 ) {
   const identities = new Map(rooms.filter(room => room.id).map(room => [room.id!, room.capsuleId]));
@@ -68,6 +69,8 @@ export async function loadWorkroomExecutionEvidence(
   const requirementReceipts = required.rows
     .map(row => fromWorkCapsuleActivity(row, { capsuleId: identities.get(row.workCapsuleId), room: roomsById.get(row.workCapsuleId) }))
     .filter(receipt => receipt.processEvidence);
+  const missingAuthor = rooms.find(room => room.headSha && !["complete", "archived", "abandoned"].includes(room.status ?? "")
+    && readBuildPrDeliveryState(room.workspaceState)?.reviewAttentionHeadSha === room.headSha);
   return {
     reviewerRuns: reviewers.runs,
     activities: roomActivitiesFromCapsuleActivity(rows, identities),
@@ -77,7 +80,7 @@ export async function loadWorkroomExecutionEvidence(
       ...new Map([...journalReceipts, ...requirementReceipts].map(receipt => [receipt.receiptId, receipt])).values(),
     ],
     sourceRefs: reviewers.sourceRefs,
-    attentionReason: reviewers.attentionReason,
+    attentionReason: [reviewers.attentionReason, missingAuthor && `The author session must submit the missing Failure Readiness review for ${missingAuthor.capsuleId} at ${missingAuthor.headSha}.`].filter(Boolean).join(" · ") || null,
     partial: rooms.some(room => !room.id) || journal === null || journal.length > 20 || reviewers.partial || initiative.partial || required.partial,
   };
 }

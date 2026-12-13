@@ -1,6 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { createBuildPrDeliveryState, writeBuildPrDeliveryState } from "@/lib/build/build-pr-delivery-state";
 
+export function publicationIntentWorkspace() {
+  return writeBuildPrDeliveryState({}, { ...createBuildPrDeliveryState({
+    repository: "o/r", prNumber: 9, prUrl: "https://github.com/o/r/pull/9",
+  }), queueIntentHeadSha: "sha1" });
+}
+
 type QueueTransitionTestContext = {
   mocks: Record<"findMany" | "updateMany" | "observe" | "createIssue" | "fetch" | "publish" | "verdict", ReturnType<typeof vi.fn>>;
   room: (overrides: Record<string, unknown>) => unknown;

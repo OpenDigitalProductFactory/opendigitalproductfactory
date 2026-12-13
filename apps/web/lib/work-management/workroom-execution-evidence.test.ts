@@ -21,6 +21,17 @@ function evidenceQueries(requirementRows: Record<string, unknown>[] = []) {
 }
 
 describe("loadWorkroomExecutionEvidence", () => {
+  it("shows missing native review attention only for the current room head", async () => {
+    const headSha = "a".repeat(40);
+    const room = { ...rooms[0], headSha, workspaceState: { prDelivery: {
+      schemaVersion: 1, status: "checking", repository: "o/r", prNumber: 9, prUrl: "https://github.com/o/r/pull/9",
+      reviewAttentionHeadSha: headSha,
+    } } };
+    const db = { $queryRaw: evidenceQueries() };
+    expect((await loadWorkroomExecutionEvidence(db, [room], now)).attentionReason).toContain(headSha);
+    expect((await loadWorkroomExecutionEvidence(db, [{ ...room, headSha: "b".repeat(40) }], now)).attentionReason).toBeNull();
+  });
+
   it("retains current-source requirement evidence beyond the recent activity window", async () => {
     const room = { ...rooms[0], repositoryFullName: "org/repo", headSha: "a".repeat(40),
       scopeClaims: [{ workShape: "delivery-medium@1.0.0" }] };

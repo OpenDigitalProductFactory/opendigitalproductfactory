@@ -11,7 +11,8 @@ vi.mock("@dpf/db", () => ({ prisma: db }));
 import { decideClaudeToolCall, decideCodexRequest } from "./runtime-request-policy";
 import { createMemoryHeldRequestStore } from "./__fixtures__/memory-held-request-store";
 import { createMemoryRuntimeStore } from "./__fixtures__/memory-runtime-store";
-import { PrRepairAuthorityChangedError, type RuntimeCommitter } from "./runtime-commit.server";
+import type { RuntimeCommitter } from "./runtime-commit.server";
+import { RuntimeAdmissionRefused } from "./command-admission";
 import { createRuntimeSupervisor } from "./supervisor";
 import { createCodexSessionDriver as createCodexAdapter } from "@/lib/executor-drivers/codex/session";
 import { autoRespond, fakeProcess } from "./__fixtures__/fake-process";
@@ -167,18 +168,16 @@ describe("start", () => {
     expect(h.adapter.openSession).toHaveBeenCalledWith(expect.objectContaining({ resumeThreadId: "thr-old", cwd: "/workspace/app" }), expect.any(Function));
   });
 
-  it("returns a typed authority refusal for a repair start or turn rejected by the locked command", async () => {
+  it("preserves the admission refusal code for a start or turn rejected by the locked command", async () => {
+    const admit = vi.fn();
     const h = harness(input => {
-      if (input.prRepair) throw new PrRepairAuthorityChangedError("Room now advises only");
+      if (input.admit === admit) throw new RuntimeAdmissionRefused("repair_authority_changed", "Room now advises only");
       return store.commit(input);
     });
-    const prRepair = { headSha: "sha", prNumber: 42, prUrl: "https://github.com/o/r/pull/42",
-      repositoryFullName: "o/r", headBranch: "bot/deps", accountableOwnerPrincipalId: "owner",
-      expectedUpdatedAt: "2026-11-29T00:00:00.000Z" };
     const start = { capsuleId: "WC-1", provider: "codex" as const, actor };
-    await expect(h.runtime.start({ ...start, prRepair, prompt: "repair" })).resolves.toMatchObject({ error: "repair_authority_changed" });
+    await expect(h.runtime.start({ ...start, admit, prompt: "repair" })).resolves.toMatchObject({ error: "repair_authority_changed" });
     await expect(h.runtime.start(start)).resolves.toMatchObject({ success: true });
-    await expect(h.runtime.turn({ capsuleId: "WC-1", prRepair, prompt: "repair" }))
+    await expect(h.runtime.turn({ capsuleId: "WC-1", admit, prompt: "repair" }))
       .resolves.toMatchObject({ error: "repair_authority_changed" });
     expect(store.effectRows).toEqual([]);
   });
