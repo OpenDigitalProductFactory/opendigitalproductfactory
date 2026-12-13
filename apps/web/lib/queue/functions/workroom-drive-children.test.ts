@@ -63,6 +63,8 @@ function memoryDb() {
   const db: any = {
     state,
     failNext,
+    $queryRaw: async (_query: TemplateStringsArray, roomId: string) =>
+      state.workrooms.filter((room) => room.id === roomId).map(({ id }) => ({ id })),
     workroom: {
       findUnique: async ({ where, select }: Row) => {
         const row = state.workrooms.find((candidate) => match(candidate, where));
@@ -82,7 +84,11 @@ function memoryDb() {
       update: async ({ where, data }: Row) => {
         const row = state.workrooms.find((candidate) => match(candidate, where));
         if (!row) throw new Error("not found");
-        Object.assign(row, data);
+        const { coordinatorDecisionGeneration, ...other } = data;
+        Object.assign(row, other);
+        if (coordinatorDecisionGeneration) {
+          row.coordinatorDecisionGeneration = (row.coordinatorDecisionGeneration ?? 0) + coordinatorDecisionGeneration.increment;
+        }
         return { ...row };
       },
     },
@@ -115,7 +121,8 @@ function memoryDb() {
     async $transaction(fn: (tx: unknown) => Promise<unknown>) {
       const saved = JSON.parse(JSON.stringify(state));
       try {
-        return await fn(db);
+        const { $transaction: _outer, ...transaction } = db;
+        return await fn(transaction);
       } catch (error) {
         Object.assign(state, saved);
         throw error;
@@ -212,6 +219,7 @@ describe("sub-shape child rooms through the runner (PR-3c-5)", () => {
     const [child] = children(h);
     expect(children(h)).toHaveLength(1);
     expect(child).toMatchObject({
+      coordinatorDecisionGeneration: 1,
       idempotencyKey: `sub-shape:WC-PARENT:${cycleOf(SUB_SEQ)}:b:0`,
       source: "scheduled-steward",
       status: "working",

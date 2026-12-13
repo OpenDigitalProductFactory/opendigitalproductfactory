@@ -32,7 +32,11 @@ function participants(rows: Row[] = [], dir: Directory = {}) {
       create: vi.fn(async () => ({})),
       update: vi.fn(async () => ({})),
     },
-    workroom: { findUnique: vi.fn(async () => ({ portfolioRole: dir.portfolioRole ?? null })) },
+    $queryRaw: vi.fn(async () => [{ id: "room-1" }]),
+    workroom: {
+      findUnique: vi.fn(async () => ({ portfolioRole: dir.portfolioRole ?? null })),
+      update: vi.fn(async () => ({})),
+    },
     principalAlias: {
       findFirst: vi.fn(async ({ where }: { where: { principalId?: string; aliasValue?: string } }) => {
         if (where.principalId) return userOf[where.principalId] ? { aliasValue: userOf[where.principalId] } : null;
@@ -91,6 +95,10 @@ describe("establishRoomOwnership", () => {
       workroomId: "room-1", ownerPrincipalId: "HUMAN", assistantPrincipalId: "ASSISTANT",
     });
     expect(outcome).toMatchObject({ coordinatorPrincipalId: "HUMAN", ownerAppointed: true, assistantAdmitted: true });
+    expect(db.$queryRaw).toHaveBeenCalledBefore(db.workroomParticipant.findMany);
+    expect(db.workroom.update).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "room-1" }, data: { coordinatorDecisionGeneration: { increment: 1 } },
+    });
     expect(db.workroomParticipant.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       principalId: "HUMAN", roles: ["coordinator"], assignmentSource: "explicit", enteredReason: ROOM_OWNERSHIP_REASON,
     }) });
@@ -105,6 +113,7 @@ describe("establishRoomOwnership", () => {
       workroomId: "room-1", ownerPrincipalId: "HUMAN", assistantPrincipalId: "ASSISTANT",
     });
     expect(outcome).toMatchObject({ coordinatorPrincipalId: "SOMEONE", ownerAppointed: false, assistantAdmitted: true });
+    expect(db.workroom.update).not.toHaveBeenCalled();
     expect(db.workroomParticipant.create).toHaveBeenCalledTimes(1);
     expect(db.workroomParticipant.update).not.toHaveBeenCalled();
   });
@@ -115,6 +124,9 @@ describe("establishRoomOwnership", () => {
       workroomId: "room-1", ownerPrincipalId: "HUMAN", assistantPrincipalId: null,
     });
     expect(outcome.ownerAppointed).toBe(true);
+    expect(db.workroom.update).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "room-1" }, data: { coordinatorDecisionGeneration: { increment: 1 } },
+    });
     expect(db.workroomParticipant.update).toHaveBeenCalledWith({
       where: { id: "p1" }, data: { roles: ["contributor", "coordinator"] },
     });

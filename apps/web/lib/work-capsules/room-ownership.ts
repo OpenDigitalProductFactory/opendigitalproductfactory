@@ -50,8 +50,12 @@ export type RoomOwnershipDb = {
     create(args: unknown): Promise<unknown>;
     update(args: unknown): Promise<unknown>;
   };
-  /** Read to keep a handed-over account from owning the room. */
-  workroom: { findUnique(args: unknown): Promise<{ portfolioRole: string | null } | null> };
+  $queryRaw(query: TemplateStringsArray, ...values: unknown[]): Promise<unknown>;
+  workroom: {
+    /** Read to keep a handed-over account from owning the room. */
+    findUnique(args: unknown): Promise<{ portfolioRole: string | null } | null>;
+    update(args: unknown): Promise<unknown>;
+  };
   principalAlias: { findFirst(args: unknown): Promise<{ aliasValue?: string; principalId?: string } | null> };
   user: { findFirst(args: unknown): Promise<{ id: string; workHandedOverAt?: Date | null } | null> };
   portfolio: Pick<AccountableOwnerDb["portfolio"], "findUnique">;
@@ -138,10 +142,26 @@ export async function resolveRoomOwnershipPrincipals(
 
 const isActive = (row: ParticipantRow) => row.lifecycle === "active";
 
+type RoomOwnershipInput = RoomOwnershipPrincipals & { workroomId: string };
+
 export async function establishRoomOwnership(
   db: RoomOwnershipDb,
-  input: RoomOwnershipPrincipals & { workroomId: string },
+  input: RoomOwnershipInput,
 ): Promise<RoomOwnershipOutcome> {
+  // Creation can arrive on the root client. Claim, adopt and repair already
+  // supply a transaction. In both cases the roster and generation commit together.
+  const client = db as RoomOwnershipDb & {
+    $transaction?<T>(run: (tx: RoomOwnershipDb) => Promise<T>): Promise<T>;
+  };
+  return client.$transaction
+    ? client.$transaction((tx) => writeRoomOwnership(tx, input))
+    : writeRoomOwnership(db, input);
+}
+
+async function writeRoomOwnership(db: RoomOwnershipDb, input: RoomOwnershipInput): Promise<RoomOwnershipOutcome> {
+  // Check the roster under the same room-before-participant lock as appointment
+  // and activity ingestion, including when repairing a previously unowned room.
+  await db.$queryRaw`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${input.workroomId} FOR UPDATE`;
   const rows = await db.workroomParticipant.findMany({
     where: { workroomId: input.workroomId },
     select: { id: true, principalId: true, roles: true, lifecycle: true },
@@ -196,6 +216,13 @@ export async function establishRoomOwnership(
       outcome.ownerAppointed = true;
       outcome.coordinatorPrincipalId = owner;
     }
+  }
+
+  if (outcome.ownerAppointed) {
+    await db.workroom.update({
+      where: { id: input.workroomId },
+      data: { coordinatorDecisionGeneration: { increment: 1 } },
+    });
   }
 
   const assistant = input.assistantPrincipalId;

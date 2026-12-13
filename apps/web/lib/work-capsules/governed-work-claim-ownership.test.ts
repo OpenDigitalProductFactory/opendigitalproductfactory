@@ -23,7 +23,9 @@ const input = {
 
 function database(opts: { participantRows: Array<{ roles: string[] }>; headSha?: string } ) {
   const created: unknown[] = [];
-  const db = {
+  const tx = {
+    $queryRaw: vi.fn(async (query: TemplateStringsArray) =>
+      [{ id: query.join("").includes('"BacklogItem"') ? "row-bi" : "row-wc" }]),
     backlogItem: {
       findFirst: vi.fn().mockResolvedValue({
         id: "row-bi", itemId: "BI-ENTRY", type: "product", source: "user-request", workType: "bug",
@@ -64,8 +66,8 @@ function database(opts: { participantRows: Array<{ roles: string[] }>; headSha?:
       update: vi.fn().mockResolvedValue({}),
     },
     agentToolGrant: { findMany: vi.fn().mockResolvedValue([]) },
-    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
   };
+  const db = { ...tx, $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(tx)) };
   return { db: db as unknown as CapsuleDb, raw: db, created };
 }
 

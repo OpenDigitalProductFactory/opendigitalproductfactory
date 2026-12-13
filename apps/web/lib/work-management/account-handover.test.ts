@@ -22,7 +22,7 @@ function fakeDb(overrides: Partial<{ rooms: unknown[]; builds: unknown[]; tasks:
         : where.aliasValue === MARK.userId ? { principal: { id: MARK.principalRowId, principalId: MARK.principalRef } } : null) },
     portfolio: { findMany: vi.fn(async () => [{ id: "pf-found", slug: "foundational" }, { id: "pf-sold", slug: "products_and_services_sold" }]) },
     workroom: { findMany: vi.fn(async () => overrides.rooms ?? [
-      { id: "r1", capsuleId: "WC-1", portfolioRole: "foundational", participants: [{ principalId: ADMIN.principalRowId }] },
+      { id: "r1", capsuleId: "WC-1", portfolioRole: "foundational", coordinatorDecisionGeneration: 2, participants: [{ principalId: ADMIN.principalRowId }] },
       // Someone else also coordinates this room: not the absent account's alone, so untouched.
       { id: "r2", capsuleId: "WC-2", portfolioRole: "foundational", participants: [{ principalId: ADMIN.principalRowId }, { principalId: "p-other" }] },
     ]) },
@@ -117,6 +117,11 @@ describe("planAccountHandover", () => {
 });
 
 describe("handoverDigest", () => {
+  it("invalidates approval after a generation advance even if the owner is unchanged", () => {
+    const entry = { kind: "room" as const, id: "r1", ref: "WC-1", toUserId: "u", toPrincipalRef: "PRN-u",
+      source: "portfolio" as const, coordinatorGeneration: 8 };
+    expect(handoverDigest([entry], "s")).not.toBe(handoverDigest([{ ...entry, coordinatorGeneration: 9 }], "s"));
+  });
   it("does not depend on the order the items were read in", () => {
     const a = { kind: "room" as const, id: "r1", ref: "WC-1", toUserId: "u", toPrincipalRef: "PRN-u", source: "portfolio" as const };
     const b = { kind: "build" as const, id: "b1", ref: "FB-1", toUserId: "u", toPrincipalRef: "PRN-u", source: "portfolio" as const };
@@ -162,7 +167,9 @@ describe("applyAccountHandover", () => {
     if (!plan.ok) throw new Error("expected a plan");
     const result = await applyAccountHandover(db, { sourceAccount: "admin@dpf.local", digest: plan.data.digest, reason: "Absent account", actor });
     expect(result).toEqual({ ok: true, data: { rooms: 1, builds: 1, scheduledTasks: 1, failed: [] } });
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ capsuleId: "WC-1", principalRef: "PRN-mark", replaceExisting: true }));
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      capsuleId: "WC-1", principalRef: "PRN-mark", replaceExisting: true, expectedGeneration: 2,
+    }));
     expect(db.featureBuild.update).toHaveBeenCalledWith({ where: { id: "b1" }, data: { createdById: "u-mark" } });
     expect(db.buildActivity.create).toHaveBeenCalledWith({ data: expect.objectContaining({ buildId: "FB-1", tool: "apply_account_handover" }) });
     expect(db.scheduledAgentTask.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { ownerUserId: "u-mark" } });

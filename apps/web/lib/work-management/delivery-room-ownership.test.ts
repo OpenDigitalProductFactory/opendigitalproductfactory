@@ -84,8 +84,8 @@ describe("roomOwnerUserId", () => {
 
 describe("repairUnownedDeliveryRooms", () => {
   function repairDb(rows: Array<Record<string, unknown>>) {
-    const db = {
-      workroom: { findMany: vi.fn(async () => rows) },
+    const tx = {
+      workroom: { findMany: vi.fn(async () => rows), update: vi.fn(async () => ({})) },
       // No account here was handed over (BI-C66B6076 reads these before appointing).
       principalAlias: { findFirst: vi.fn(async () => null) },
       user: { findFirst: vi.fn(async () => null) },
@@ -97,8 +97,11 @@ describe("repairUnownedDeliveryRooms", () => {
       workroomActivity: { create: vi.fn(async () => ({})) },
       principal: { findFirst: vi.fn(async () => ({ id: "HUMAN-FROM-ACTIVITY" })) },
       $queryRaw: vi.fn(async () => [{ id: "delivery" }]),
-      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
     };
+    const db = { ...tx, $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { $transaction: _outer, ...transaction } = db;
+      return fn(transaction);
+    }) };
     return db;
   }
 

@@ -79,16 +79,25 @@ export async function persistWorkroomParticipantAssignment(
     select: { id: true },
   });
   if (!principal) return null;
+  await writeParticipantAssignment(db, parsed, principal.id);
+  return { workroomId: parsed.workroomId, principalId: principal.id };
+}
+
+async function writeParticipantAssignment(
+  db: AssignmentDb,
+  parsed: PersistedWorkroomParticipantAssignment,
+  principalId: string,
+): Promise<void> {
   await db.workroomParticipant.upsert({
     where: {
       workroomId_principalId: {
         workroomId: parsed.workroomId,
-        principalId: principal.id,
+        principalId,
       },
     },
     create: {
       workroomId: parsed.workroomId,
-      principalId: principal.id,
+      principalId,
       roles: parsed.roles,
       assignmentSource: parsed.assignmentSource,
       enteredReason: parsed.enteredReason,
@@ -105,7 +114,6 @@ export async function persistWorkroomParticipantAssignment(
       lifecycleReason: null,
     },
   });
-  return { workroomId: parsed.workroomId, principalId: principal.id };
 }
 
 export async function persistExplicitWorkroomAssignmentsForWorkItem(input: {
@@ -119,13 +127,35 @@ export async function persistExplicitWorkroomAssignmentsForWorkItem(input: {
     select: { id: true },
   });
   for (const room of rooms) {
-    await persistWorkroomParticipantAssignment({
+    const assignment = parsePersistedWorkroomParticipantAssignment({
       workroomId: room.id,
       principalRef: input.principalRef,
       roles: input.roles,
       assignmentSource: "explicit",
       enteredReason: input.enteredReason,
       currentWorkSummary: null,
+    });
+    await prisma.$transaction(async (tx) => {
+      const principal = await tx.principal.findFirst({
+        where: { principalId: assignment.principalRef, status: "active" }, select: { id: true },
+      });
+      if (!principal) return;
+      // Even a contributor-only update can remove an existing coordinator.
+      // Share the appointment writer's room lock before inspecting custody.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "WorkCapsule" WHERE "id" = ${room.id} FOR UPDATE`;
+      if (locked.length !== 1) return;
+      const previous = await tx.workroomParticipant.findUnique({
+        where: { workroomId_principalId: { workroomId: room.id, principalId: principal.id } },
+        select: { roles: true, lifecycle: true },
+      });
+      const wasCoordinator = previous?.lifecycle === "active" && previous.roles.includes("coordinator");
+      await writeParticipantAssignment(tx, assignment, principal.id);
+      if (wasCoordinator !== assignment.roles.includes("coordinator")) {
+        await tx.workroom.update({
+          where: { id: room.id },
+          data: { coordinatorDecisionGeneration: { increment: 1 } },
+        });
+      }
     });
   }
 }
