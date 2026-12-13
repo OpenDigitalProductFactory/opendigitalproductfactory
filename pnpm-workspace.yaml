@@ -19,9 +19,9 @@ packages:
 # docs/architecture/dependency-reduction-routine.md.
 catalog:
   "@axe-core/playwright": ^4.14.1
-  "@types/node": ^26.6.10
+  "@types/node": ^26.6.11
   "@types/pg": ^8.23.1
-  "@vitest/coverage-v8": ^5.1.1
+  "@vitest/coverage-v8": ^5.1.2
   bcryptjs: ^3.0.3
   dotenv: ^18.0.10
   net-snmp: ^3.29.3
@@ -31,7 +31,7 @@ catalog:
   typescript: ^6.0.3
   undici: ^8.12.4
   vite: ^8.3.8
-  vitest: ^5.1.1
+  vitest: ^5.1.2
   # yaml is the platform frontmatter parser (apps/web user guide and the
   # integration-test harness). One catalog range so the two declarations
   # cannot drift (plan 2026-09-08 S11).

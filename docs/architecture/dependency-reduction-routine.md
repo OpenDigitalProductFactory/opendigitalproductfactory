@@ -108,6 +108,19 @@ review of its pins. Mailparser and ImapFlow also pin shared MIME dependencies
 exactly, so update them together when a parser bump would retain both versions.
 Check the resulting graph against the existing SBOM budgets before publication.
 
+Inngest, MapLibre GL and Recharts receive individual version-update PRs
+(BI-9333E625, #7306). Inngest 4.27's resolution splits the OpenTelemetry
+generation, MapLibre GL 6.19 adds Zustand 5 alongside 4, and Recharts 3.11
+is the largest contributor to the web typecheck program's budget overage.
+Qualify each against the unchanged budgets before adoption. This is a
+grouping rule, not an ignore rule or a change to security updates.
+
+When a routine group first goes red, the supply-chain triage owner flags it
+within an hour of the failed check. Read the first failing gate before
+requesting a rebase. If the graph or TypeScript program is over budget, split
+the failing packages and record why. Regenerate the SBOM baseline and
+dependency-disposition matrix for the remaining batch, then re-run the guards.
+
 Inngest 4.26 allows auto-instrumentation `>=0.75 <1` while retaining SDK 2 and
 exporters below 0.300. Its parent-scoped pin to auto-instrumentation 0.81.2
 keeps those supported ranges on one telemetry generation. Narrow child pins

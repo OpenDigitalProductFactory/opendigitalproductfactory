@@ -31,6 +31,14 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+        # BI-9333E625: propose these separately so a failing budget cannot
+        # stall the routine batch. Inngest 4.27 splits the telemetry cohort;
+        # MapLibre 6.19 adds Zustand 5 beside 4; Recharts 3.11 grows the
+        # TypeScript dependency program and retains duplicate D3 packages.
+        exclude-patterns:
+          - "inngest"
+          - "maplibre-gl"
+          - "recharts"
     ignore:
       # Expo SDK is a lockstep upgrade: `expo` core and every `expo-*`
       # companion package must move together to the same SDK line.
