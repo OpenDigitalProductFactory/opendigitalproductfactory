@@ -856,3 +856,99 @@ reconciliation of possibly started effects; missing proof refuses it. Neither
 rollback nor a current verdict clears the historical incident.
 
 [October 23–24 upstream admission observations and historical plan clarification](../../history/2026-10-16-review-settlement-investigation.md#october-24-upstream-historical-plan-clarification) retain their immutable source, failed review and unchanged original request history separately from the present reassessment contract.
+
+## Bounded architecture and plan succession (BI-AB28E80D)
+
+This amendment extends present reassessment only. It does not settle an original
+TaskRun, grant a present assessment, or reclassify historical evidence. Existing
+v1–v3 authorization policies keep their original gate, source and limit rules.
+
+### Evidence and design choice
+
+On main `e5d13a17d6f43d79f731ae029360ff61ea17293d`,
+`backlog-pack-read-tools.ts` refuses a reassessment locator for both specialist
+gates, `mcp-task-review-reassessment.ts` accepts only the design writer and exact
+predecessor artifact, and the locked lineage collector expects the current key to
+already be present among the predecessors. Changing only the read-side enum
+cannot provide admission. The existing exhausted-plan alternate requires a proven
+terminal-writer refusal and excludes uncertainty. It is not the mechanism here.
+
+The scoped production read for BI-8E42D349 / WC-460BBB79 returned
+`original-review-not-safely-resumable`, `original-execution-proof-incomplete`,
+`capture-binding-mismatch` and `replayAllowed:false` for TaskRun ending
+`15A4C9C1A18D`. The saved request already targets the current design blob
+`86bb06895fbfb5e4e7f97c97e739e678d92e7c54`. A changed-blob-only route would
+leave that case held. The five observed dispatch attempts are not proof that any
+particular effect occurred or did not occur.
+
+WWMD DI-8E11367240FA selected the existing independently approved present
+reassessment owner over an implicit successor in ordinary issuance. WWMD
+DI-FA0F0C9E926C selected an explicit, fenced same-blob path in addition to a
+changed-blob path. Both decisions were autonomy-eligible and recorded. A same-blob
+assessment is not the default on retry. It requires a separate exact authorization
+that explicitly permits it, plus the same proof and fencing as a changed blob.
+
+### Scope and contract
+
+**OBJ-SUCCESSION:** A room with an unsafe original can obtain one independent
+assessment of the exact current architecture design or approved plan without
+resuming the original or treating its outcome as known.
+
+| Acceptance | Objectives | Statement |
+| --- | --- | --- |
+| AC-SUCCESSION-1 | OBJ-SUCCESSION | The ordinary route still refuses replay. The existing issuer can mint one distinct, exact current request for either specialist gate only from separately approved v4 policy. Changed and same-blob authorizations cannot substitute for one another. |
+| AC-SUCCESSION-2 | OBJ-SUCCESSION | Admission locks the original and current subject, reconciles existing receipts, and durably fences the original before the successor can execute. Late original writers and approval continuations refuse. Original uncertainty, observations, receipt history, attempts, deadline and accounting are retained. |
+| AC-SUCCESSION-3 | OBJ-SUCCESSION | Repeated, concurrent and cross-family requests cannot spend a second successor allocation for the original or the current requirement. Existing role, author separation, current authority, exact source, compatibility and budget checks still apply. |
+| AC-SUCCESSION-4 | OBJ-SUCCESSION | A genuine independent exact architecture pass satisfies readiness in a governed nonproduction run. Source tests do not attest this or claim that BI-8E42D349 is unblocked. |
+
+`CONTRACT-SUCCESSION` uses the existing immutable retained policy mechanism. v4
+admits exactly one named BI, gate, original request digest and current immutable
+artifact. The mode explicitly distinguishes changed-blob and same-blob succession.
+The current binding remains the issuer's canonical Workroom and gate source (for
+plan, baseline-validated plan coverage), not caller source. Match the trusted
+original readback by exact request digest, subject and gate. Require explicit
+persisted terminal uncertainty and an unsafe readback without a genuine receipt.
+Proof of old provider closure is not inferred. Current authority, independently
+approved retained policy and accountable evidence must expressly cover the new
+allocation with prior consumption unknown. Recorded exhaustion still refuses.
+
+`FLOW-SUCCESSION` keeps the ordinary issuer, OAuth request identity, existing
+TaskRun/BacklogItem lock order and canonical writers. For architecture the writer
+is `record_initiative_architecture_review`; for plan it remains
+`record_initiative_design_review`. Rebuild the request from current source during
+submission as today. Under the lineage mutex include both current and original
+artifact membership and already allocated successors. Stage the original hold in
+the same transaction as the durable successor reservation. Reuse the canonical
+quarantine check at writer, execution, and approval boundaries. Undo neither the
+hold nor allocation after a refusal, cancellation, timeout, or unknown result in
+the new task. Keep the existing execution qualification and seal ahead of review
+effects. Disable new v4 admission on rollback while retaining compatible fence
+and receipt readers. No new table, transport or provider route.
+
+### Ordered fix plan and coverage
+
+BI-AB28E80D owns the atomic delivery. The four steps are dependent, not separately
+shippable. An issuer without the transactional fence or a fence without an exact
+approved packet would not deliver the outcome safely.
+
+1. **Reproduce on main.** Extend the scoped `backlog-pack-read-tools` issuer
+   harness for architecture and plan. Run the red against the existing owner and
+   show its ordinary unsafe disposition. Apply the same facts to same-blob and
+   changed-blob policy tests. Record research evidence before implementation.
+2. **Bind the exact packet.** Extend `mcp-task-reassessment-policy`,
+   `mcp-task-review-contract`, `mcp-task-review-reassessment` and the backlog
+   read adapter. Test old policy compatibility, distinct issuer identity, refusal
+   for changed source/baseline, wrong mode, forged key and absent authority.
+3. **Reuse the locked admission and post-admission authority.** Extend
+   `mcp-task-reassessment-lineage`, `mcp-task-reassessment-admission` and
+   `mcp-task-reassessment-authority`. In the focused tests and the existing
+   PostgreSQL race harness verify one admission, predecessor fencing, unchanged
+   uncertainty and accounting, stale and ineligible refusal, and canonical
+   receipts winning the race. Keep bounded owner searches and overflow refusal
+   under EP-ABB3AC9D. No installation-wide scan is needed.
+4. **Verify and hand off.** Run `VERIFY-SUCCESSION` (red/green, affected suites,
+   style drift guard, package typecheck and governed pregate). Retain exact
+   source and evidence for cross-family review. After separately authorized
+   nonproduction deployment, exercise one genuine architecture pass and check
+   current gate readiness. Check the live consumer only when its own exact
+   policy and review are legitimately admitted.

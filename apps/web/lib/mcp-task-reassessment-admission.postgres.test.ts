@@ -11,7 +11,7 @@ import { reassessmentPolicyDigest } from "./mcp-task-reassessment-policy";
 import { lockInitiativeReviewCreationSubject, type ApprovedReassessmentPolicy, type AuthorizedReassessmentOriginal } from "./mcp-task-review-reassessment";
 import { createPresentReassessmentAdmission, sealPresentReassessmentExecution, type PresentReassessmentAdmissionInput } from "./mcp-task-reassessment-admission";
 import { withPersistedReassessmentQualification, type PersistedReassessmentExecutionInput } from "./mcp-task-reassessment-capture";
-import { captureTaskExecutionFence } from "./shared/task-execution-fence";
+import { captureTaskExecutionFence, taskExecutionEligible } from "./shared/task-execution-fence";
 import { promoteReassessmentExecution, runReassessmentQualificationRequest, runReassessmentEffect,
   withReassessmentTokenReservation, reassessmentTokenReservationFor } from "./routing/reassessment-execution-scope";
 import type { QualifiedReassessmentExecution } from "./routing/reassessment-phase-contract";
@@ -118,6 +118,65 @@ describe.skipIf(!url)("atomic production reassessment hooks on PostgreSQL", () =
       if (execute) await promoteReassessmentExecution(execute); return result;
     }, { database: fixture.db, validateExecutionAuthority: authority });
   }
+
+  async function setupSuccessor(mode: "same-blob" | "changed-blob", taskRunId = "TR-successor-one"): Promise<PresentReassessmentAdmissionInput> {
+    const fixtureSetup = await setup(true), { proof } = fixtureSetup;
+    const input = inputFor(fixtureSetup, taskRunId, "spec-approval");
+    const subject = proof.policy.subjectItemId, workroomId = "WC-AABB1122", gate = "architecture-review", writerToolName = "record_initiative_architecture_review";
+    const current = mode === "same-blob" ? artifactRef : { ...artifactRef, providerBlobId: "f".repeat(40), commitSha: "c".repeat(40) };
+    const raw = { itemId: subject, gate, writerToolName, artifactRef, expectedCurrentBaselineId: null, workroomRef: { ...workroomRef, workroomId } };
+    const parsed = parseRemoteTaskSubmitParams({ ...input.parsed,
+      initiativeReviewBinding: raw, idempotencyKey: "original-architecture-request",
+      authorityScope: [`backlog-item:${subject}`, "tool:read_source_at_version", `tool:${writerToolName}`] });
+    if (typeof parsed === "string") throw new Error(parsed);
+    const originalTaskRunId = "TR-fixture-original-architecture", requestDigest = remoteTaskRequestDigest(parsed);
+    const row = await fixture.db.taskRun.create({ data: { taskRunId: originalTaskRunId, userId: "fixture-owner", currentAgentId: parsed.agentId,
+      title: parsed.title, objective: parsed.objective, routeContext: parsed.routeContext, status: "input-required", authorityScope: json(parsed.authorityScope),
+      progressPayload: json(progress), a2aMetadata: json({ trigger: "external-mcp", requestDigestVersion: 2, requestDigest, requestedAgentId: parsed.agentId,
+        idempotencyKey: parsed.idempotencyKey, requestObjective: parsed.objective, riskClass: parsed.riskClass, initiativeReviewBinding: raw }) } });
+    await fixture.db.taskMessage.create({ data: { id: randomUUID(), messageId: randomUUID(), taskRunId: row.id, role: "user", parts: json([{ type: "message", text: parsed.prompt }]) } });
+    const original: AuthorizedReassessmentOriginal = { gate, taskRunId: originalTaskRunId, requestDigest,
+      readback: { schemaVersion: 1, taskRunId: originalTaskRunId, classification: "unknown", readOnly: true, replayAllowed: false, bounded: true,
+        reason: "Synthetic unsafe original", missingProof: ["settlement"], observations: [{ source: "TaskRun.progressPayload.executionUncertainty",
+          recordedAt: row.updatedAt.toISOString(), digest: hash(progress.executionUncertainty), facts: { settlement: "unknown" } }],
+        binding: { requestDigest, checkpointUpdatedAt: row.updatedAt.toISOString(), attempt: 1, dispatchAttempt: 1, writerAttempt: 1,
+          reviewerAgentId: parsed.agentId, itemId: subject, gate, writerToolName, artifactRef, workroomId } } };
+    input.originals = [original];
+    input.proof.policy = { ...proof.policy, schemaVersion: 4, maxAssessments: 1,
+      requirements: [{ gate, originalRequestDigest: requestDigest, maxAssessments: 1, mode,
+        currentArtifact: current, workroomId, expectedCurrentBaselineId: null }] };
+    input.proof.policyDigest = reassessmentPolicyDigest(input.proof.policy);
+    const present = { schemaVersion: 2 as const, mode, authorizationItemId: proof.authorizationItemId, baselineId: proof.baselineId, policyDigest: proof.policyDigest,
+      originalTaskRunId, originalRequestDigest: requestDigest, predecessorTaskRunIds: [originalTaskRunId], authorityArtifact: proof.authorityArtifact };
+    const binding = parseInitiativeReviewBinding({ ...raw, artifactRef: current, workroomRef: { ...raw.workroomRef, headSha: current.commitSha }, presentReassessment: present })!;
+    input.parsed = { ...parsed, initiativeReviewBinding: binding, idempotencyKey: `review-reassessment-v2-${hash({ itemId: subject, gate, artifactRef: current, present })}` };
+    return input;
+  }
+
+  it.each(["same-blob", "changed-blob"] as const)("locks one %s successor and irreversibly fences the prior callback at reservation", async mode => {
+    const first = await setupSuccessor(mode), second = { ...first, taskRunId: "TR-successor-two" };
+    const originalId = first.originals[0]!.taskRunId;
+    const results = await Promise.allSettled([admit(first), admit(second)]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    const winner = results[0]!.status === "fulfilled" ? first : second;
+    const loser = winner === first ? second : first;
+    await expect(admit(loser)).rejects.toMatchObject({ code: "reassessment-existing-assessment" });
+    const original = await fixture.db.taskRun.findUniqueOrThrow({ where: { taskRunId: originalId } });
+    expect(original.status).toBe("input-required");
+    expect(original.progressPayload).toEqual({ ...progress, reassessmentQuarantine: expect.objectContaining({
+      replayAllowed: false, successorTaskRunId: winner.taskRunId,
+    }) });
+    // A later callback carrying the old generation must fail even if another
+    // component tries to clear the uncertainty marker and move it to working.
+    const { executionUncertainty, ...otherwiseEligible } = original.progressPayload as typeof progress & { reassessmentQuarantine?: unknown };
+    expect(executionUncertainty).toEqual(progress.executionUncertainty);
+    const requestDigest = first.originals[0]!.requestDigest, executionFence = captureTaskExecutionFence(progress, requestDigest);
+    expect(taskExecutionEligible({ status: "working", progressPayload: otherwiseEligible, requestDigest, executionFence })).toBe(false);
+    expect(taskExecutionEligible({ status: "working", progressPayload: { attempt: progress.attempt, savedCeiling: progress.savedCeiling }, requestDigest, executionFence })).toBe(true);
+    expect(await fixture.db.taskArtifact.count({ where: { name: "reassessment-qualification-root-v2" } })).toBe(1);
+    expect(await fixture.db.taskArtifact.count({ where: { name: "reassessment-predecessor-quarantine-v2" } })).toBe(1);
+    expect(await fixture.db.toolExecution.count()).toBe(0);
+  });
 
   it("atomically creates one root marker, initial null fence and complete immutable user message", async () => {
     const f = await admit(inputFor(await setup(), "TR-fixture-present"));

@@ -1,10 +1,13 @@
-import { isSingleReassessmentPolicy, matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { hasOriginalSuccessionUncertainty, isSingleReassessmentPolicy, matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, matchesSuccessorSource,
+  reassessmentWriter, sameReassessmentBlob, validReassessmentPolicyShape, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "@dpf/integration-shared/canonical-json";
 import { prisma, type Prisma } from "@dpf/db";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
-import { collectReassessmentLineage, lockReassessmentLineage, revalidateReassessmentLineage } from "./mcp-task-reassessment-lineage";
+import { collectReassessmentLineage, lockReassessmentLineage, revalidateReassessmentLineage, sameSuccessorAllocation } from "./mcp-task-reassessment-lineage";
+import { hasExecutionUncertainty } from "./shared/execution-uncertainty";
+import { TASK_IN_FLIGHT_STATES } from "./tak/task-states";
 import { validateReassessmentRuntimeCompatibility } from "./shared/reassessment-owner-versions";
 import { validAuditedReassessmentNativeQualification } from "./shared/reassessment-native-composition";
 import { captureTaskExecutionFence, sameTaskExecutionFence, taskExecutionEligible } from "./shared/task-execution-fence";
@@ -45,14 +48,20 @@ function validatePacket(input: Pick<PresentReassessmentAdmissionInput, "parsed" 
   const { parsed, proof, originals } = input, binding = parsed.initiativeReviewBinding, relation = binding?.presentReassessment;
   const normalized = parseRemoteTaskSubmitParams(parsed as unknown as Record<string, unknown>);
   const original = originals.find(row => row.gate === binding?.gate);
+  const requirement = proof.policy.schemaVersion === 4 ? proof.policy.requirements[0] : null;
   if (typeof normalized === "string" || !equal(normalized, parsed) || !binding?.workroomRef || !relation || !original
-    || binding.itemId !== proof.policy.subjectItemId || binding.writerToolName !== "record_initiative_design_review"
+    || binding.itemId !== proof.policy.subjectItemId || binding.writerToolName !== reassessmentWriter(binding.gate)
     || !validReassessmentPolicyShape(proof.policy) || proof.policy.historicalConsumption !== "retain-unknown" || proof.policy.currentLimits !== "normal-recorded" || proof.policy.originalReplay !== false
     || originals.length !== proof.policy.requirements.length
     || proof.policy.requirements.some(requirement => requirement.maxAssessments !== 1 || !originals.some(row => row.gate === requirement.gate && row.requestDigest === requirement.originalRequestDigest))
     || originals.some(row => row.readback.replayAllowed !== false || row.readback.classification === "receipt-complete"
       || row.readback.binding?.requestDigest !== row.requestDigest || row.readback.binding.itemId !== binding.itemId || row.readback.binding.gate !== row.gate)
-    || !equal(binding.artifactRef, original.readback.binding?.artifactRef) || relation.originalTaskRunId !== original.taskRunId || relation.originalRequestDigest !== original.requestDigest
+    || (requirement
+      ? relation.schemaVersion !== 2 || relation.mode !== requirement.mode || !hasOriginalSuccessionUncertainty(original.readback)
+        || original.readback.binding?.writerToolName !== binding.writerToolName
+        || !matchesSuccessorSource(requirement, binding, original.readback.binding?.artifactRef)
+      : relation.schemaVersion !== 1 || !equal(binding.artifactRef, original.readback.binding?.artifactRef))
+    || relation.originalTaskRunId !== original.taskRunId || relation.originalRequestDigest !== original.requestDigest
     || relation.authorizationItemId !== proof.authorizationItemId || relation.baselineId !== proof.baselineId || relation.policyDigest !== proof.policyDigest
     || !equal(relation.authorityArtifact, proof.authorityArtifact)
     || (proof.policy.schemaVersion === 3 && (!matchesE2RetainedPolicy(proof.authorizationItemId, proof.authorityArtifact)
@@ -60,7 +69,7 @@ function validatePacket(input: Pick<PresentReassessmentAdmissionInput, "parsed" 
       || !matchesE2OriginalSource(binding.artifactRef, binding.workroomRef.workroomId, original.taskRunId)
       || !matchesE2OriginalSource(original.readback.binding?.artifactRef, original.readback.binding?.workroomId, original.taskRunId)))) return refuse("reassessment-policy-unproven");
   const key = hash({ itemId: binding.itemId, gate: binding.gate, artifactRef: binding.artifactRef, present: relation });
-  if (parsed.idempotencyKey !== `review-reassessment-v1-${key}`) refuse("reassessment-packet-changed");
+  if (parsed.idempotencyKey !== `review-reassessment-v${relation.schemaVersion}-${key}`) refuse("reassessment-packet-changed");
 }
 
 function validateCandidate(input: PresentReassessmentAdmissionInput): void {
@@ -87,13 +96,46 @@ async function lockedLineage(tx: Prisma.TransactionClient, parsed: RemoteTaskSub
 
 function existingAssessments(snapshot: ReassessmentLineageSnapshot, parsed: RemoteTaskSubmitParams, policy: ReassessmentPolicy, ownTaskRunId?: string): void {
   const binding = parsed.initiativeReviewBinding!;
-  const present = snapshot.rows.filter(row => row.binding.presentReassessment && row.taskRunId !== ownTaskRunId);
+  const present = snapshot.rows.filter(row => row.binding.presentReassessment && row.taskRunId !== ownTaskRunId
+    && (policy.schemaVersion !== 4 || sameSuccessorAllocation(binding, row.binding)));
   const matching = present.filter(row => isSingleReassessmentPolicy(policy)
     ? row.requestDigest === remoteTaskRequestDigest(parsed) && equal(row.binding, binding)
     : row.binding.gate === binding.gate && equal(row.binding.artifactRef, binding.artifactRef));
   if (matching.length > 1) refuse("reassessment-allocation-limit-exhausted");
   if (matching.length === 1) throw new ReassessmentAdmissionJoin(matching[0]!.taskRunId, matching[0]!.requestDigest);
   if (present.length >= policy.maxAssessments) refuse("reassessment-allocation-limit-exhausted");
+}
+
+function successorPredecessor(snapshot: ReassessmentLineageSnapshot, input: Pick<PresentReassessmentAdmissionInput, "parsed" | "originals">) {
+  const binding = input.parsed.initiativeReviewBinding!, relation = binding.presentReassessment!;
+  const readback = input.originals[0]?.readback;
+  const old = snapshot.rows.find(row => row.taskRunId === relation.originalTaskRunId);
+  const progress = old && object(old.progressPayload) ? old.progressPayload : null;
+  const uncertainty = progress?.executionUncertainty;
+  if (!old || !progress || old.binding.presentReassessment || old.requestDigest !== relation.originalRequestDigest
+    || old.binding.itemId !== binding.itemId || old.binding.gate !== binding.gate || old.binding.writerToolName !== binding.writerToolName
+    || old.binding.workroomRef?.workroomId !== readback?.binding?.workroomId || !equal(old.binding.artifactRef, readback?.binding?.artifactRef)
+    || !["input-required", "canceled"].includes(old.status)
+    || !object(uncertainty) || uncertainty.schemaVersion !== 1 || uncertainty.kind !== "execution-uncertain" || uncertainty.settlement !== "unknown"
+    || Object.hasOwn(progress, "executionUncertaintyResolution")) return refuse("reassessment-original-uncertainty-unproven");
+  return { old, progress };
+}
+
+/** The prior callback fence and the new allocation commit together. No
+ * qualification, writer or provider is run inside this transaction. */
+async function quarantineSuccessorPredecessor(tx: Prisma.TransactionClient, snapshot: ReassessmentLineageSnapshot,
+  input: PresentReassessmentAdmissionInput, requestDigest: string, recordedAt: string): Promise<void> {
+  const { old, progress } = successorPredecessor(snapshot, input);
+  if (Object.hasOwn(progress, "reassessmentQuarantine")) refuse("reassessment-original-already-fenced");
+  const marker = { schemaVersion: 1, kind: "present-reassessment-quarantine", replayAllowed: false,
+    successorTaskRunId: input.taskRunId, successorRequestDigest: requestDigest, recordedAt };
+  await tx.taskArtifact.create({ data: { id: randomUUID(), artifactId: `ta-reassessment-quarantine-${hash({ successor: input.taskRunId, predecessor: old.id })}`,
+    taskRunId: old.id, producerAgentId: input.parsed.agentId, name: "reassessment-predecessor-quarantine-v2",
+    parts: json([{ type: "reassessment-predecessor-quarantine-v2", mimeType: "application/json",
+      data: { taskRunId: old.taskRunId, requestDigest: old.requestDigest, priorStatus: old.status, priorProgressPayload: old.progressPayload, marker } }]) } });
+  const updated = await tx.taskRun.updateMany({ where: { id: old.id, status: old.status, a2aMetadata: { equals: json(old.a2aMetadata) },
+    progressPayload: { equals: json(progress) } }, data: { progressPayload: json({ ...progress, reassessmentQuarantine: marker }) } });
+  if (updated.count !== 1) refuse("reassessment-predecessor-changed");
 }
 
 /** The factory is server-only. Neither tool parameters nor a relation DTO can
@@ -109,6 +151,15 @@ export function createPresentReassessmentAdmission(input: PresentReassessmentAdm
       const snapshot = await lockedLineage(tx, input.parsed, input.proof, input.originals);
       await dependencies.validateAuthority(tx, { proof: input.proof, originals: input.originals, parsed: input.parsed, snapshot });
       existingAssessments(snapshot, input.parsed, input.proof.policy);
+      if (input.proof.policy.schemaVersion === 4) {
+        const { old } = successorPredecessor(snapshot, input);
+        const binding = input.parsed.initiativeReviewBinding!;
+        if (snapshot.rows.some(row => row.id !== old.id && !row.binding.presentReassessment && row.binding.gate === binding.gate
+          && (sameReassessmentBlob(row.binding.artifactRef, old.binding.artifactRef) || sameReassessmentBlob(row.binding.artifactRef, binding.artifactRef))
+          && ((TASK_IN_FLIGHT_STATES as readonly string[]).includes(row.status) || hasExecutionUncertainty(row.progressPayload)))) {
+          refuse("reassessment-competing-original-unproven");
+        }
+      }
       const now = Date.now(); prepared.set(tx, { snapshot, startedAt: new Date(now).toISOString(), deadlineAt: new Date(now + input.candidate.bounds.maxDurationMs).toISOString() });
     },
     afterTaskCreated: async (tx: Prisma.TransactionClient, run: { id: string; taskRunId: string; contextId: string | null }) => {
@@ -121,6 +172,9 @@ export function createPresentReassessmentAdmission(input: PresentReassessmentAdm
         || !metadata || metadata.trigger !== "external-mcp" || metadata.requestDigest !== requestDigest || !equal(metadata.initiativeReviewBinding, input.parsed.initiativeReviewBinding)
         || Object.hasOwn(metadata, "reassessmentExecution") || !fence || fence.reservation !== null || fence.dispatchClaim !== null || fence.authorityDigest !== null
         || !taskExecutionEligible({ status: row.status, progressPayload: row.progressPayload, requestDigest, executionFence: fence })) return refuse("reassessment-initial-generation-unproven");
+      if (input.proof.policy.schemaVersion === 4) {
+        await quarantineSuccessorPredecessor(tx, reserved.snapshot, input, requestDigest, reserved.startedAt);
+      }
       const root: ReassessmentQualificationManifestV2 = { schemaVersion: 2, phase: "qualification", taskRunId: run.taskRunId,
         userId: row.userId, agentId: input.parsed.agentId, requestDigest, executionFence: fence, binding: input.parsed.initiativeReviewBinding!,
         budgetConfiguration: input.candidate.budgetConfiguration, bounds: input.candidate.bounds, nativeObservationUrls: input.candidate.nativeObservationUrls,
@@ -159,6 +213,12 @@ export async function sealPresentReassessmentExecution(input: PresentReassessmen
     const member = snapshot.rows.find(row => row.id === execution.taskRunRecordId && row.taskRunId === execution.taskRunId);
     if (!member || member.requestDigest !== execution.requestDigest || !equal(member.binding, execution.binding)) return refuse("reassessment-lineage-unproven");
     existingAssessments(snapshot, input.parsed, input.proof.policy, execution.taskRunId);
+    if (input.proof.policy.schemaVersion === 4) {
+      const { progress } = successorPredecessor(snapshot, input);
+      const marker = progress.reassessmentQuarantine;
+      if (!object(marker) || marker.replayAllowed !== false || marker.successorTaskRunId !== execution.taskRunId
+        || marker.successorRequestDigest !== execution.requestDigest) return refuse("reassessment-original-fence-unproven");
+    }
     const row = await tx.taskRun.findUnique({ where: { taskRunId: execution.taskRunId } });
     const metadata = object(row?.a2aMetadata) ? row.a2aMetadata : null;
     const stored = await tx.taskArtifact.findUnique({ where: { artifactId: locator.manifestArtifactId } });
@@ -198,6 +258,7 @@ export async function sealPresentReassessmentExecution(input: PresentReassessmen
     await tx.taskArtifact.create({ data: { id: randomUUID(), artifactId: sealArtifactId, taskRunId: row.id, name: "reassessment-execution-seal-v2",
       producerAgentId: execution.agentId, parts: json([{ type: "reassessment-execution-seal-v2", mimeType: "application/json", data: seal }]),
       metadata: json({ schemaVersion: 2, root: locator, lineageFingerprint: snapshot.fingerprint }) } });
+    if (input.proof.policy.schemaVersion === 4) return seal;
     const binding = input.parsed.initiativeReviewBinding!;
     // The second authorized requirement shares allocation accounting, but its
     // current assessment is not a predecessor of this requirement.

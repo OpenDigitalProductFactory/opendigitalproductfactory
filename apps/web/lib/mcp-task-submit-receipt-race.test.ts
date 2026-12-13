@@ -10,11 +10,23 @@ vi.mock("@/lib/tak/autonomous-work-run", () => ({
   executeAutonomousWorkTool: vi.fn(), resolveAutonomousWorkAgent: vi.fn(), resolveAutonomousWorkTools: vi.fn(),
 }));
 import { submitRemoteCoworkerTask } from "./mcp-task-submit";
-import { persistedReviewCompletionData } from "./mcp-task-review-outcome";
+import { persistedReviewCompletionData, reconcilePersistedReviewStatus } from "./mcp-task-review-outcome";
 import { parseRemoteTaskSubmitParams } from "./mcp-task-submit-params";
 import { remoteTaskRequestDigest } from "./mcp-task-capacity-contract";
 
 beforeEach(() => vi.resetAllMocks());
+
+it("does not settle a late result against a fenced successor predecessor", async () => {
+  const progress = { executionUncertainty: { schemaVersion: 1, kind: "execution-uncertain", settlement: "unknown" },
+    reassessmentQuarantine: { schemaVersion: 1, kind: "present-reassessment-quarantine", replayAllowed: false,
+      successorTaskRunId: "TR-successor", successorRequestDigest: "b".repeat(64) } };
+  mocks.update.mockResolvedValue({ count: 1 });
+  await expect(reconcilePersistedReviewStatus("TR-original", progress, {
+    receiptId: "late-receipt", artifactRef: { kind: "repo-blob-at-commit" }, decision: "pass", summary: "Late",
+  } as never, { status: "input-required", updatedAt: new Date("2026-12-02T20:56:00.466Z") })).resolves.toBe(false);
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(progress.executionUncertainty.settlement).toBe("unknown");
+});
 
 it("a receipt CAS loser reads the winner's completed task without a live uncertainty hold or another execution", async () => {
   const artifactRef = { kind: "repo-blob-at-commit", repositoryFullName: "owner/repo", commitSha: "a".repeat(40),

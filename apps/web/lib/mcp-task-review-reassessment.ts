@@ -5,7 +5,8 @@ import { readDocumentBlob } from "./documents/blob-storage";
 import { validateInitiativeBaselineChainHead } from "./backlog/initiative-readiness/baseline-repository";
 import { validInitiativeGateReceipt } from "./backlog/initiative-readiness/receipt-validation";
 import { parseInitiativeReviewArtifactRef, parseInitiativeReviewBinding } from "./mcp-task-review-contract";
-import { matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, parseReassessmentPolicy, reassessmentPolicyDigest, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
+import { hasOriginalSuccessionUncertainty, matchesE2CurrentWorkroom, matchesE2OriginalSource, matchesE2RetainedPolicy, matchesSuccessorSource, parseReassessmentPolicy,
+  reassessmentPolicyDigest, reassessmentWriter, type PresentReassessmentRelation, type ReassessmentGate, type ReassessmentPolicy } from "./mcp-task-reassessment-policy";
 import type { InitiativeReviewBinding } from "./mcp-task-review-contract";
 import { readOriginalReviewResult, type OriginalReviewResult } from "./mcp-task-original-result";
 import { currentUserContext } from "./govern/current-user-context";
@@ -113,6 +114,7 @@ export async function readApprovedReassessmentPolicy(input: {
   try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return refuse(); }
   const policy = parseReassessmentPolicy(source);
   if (!policy || policy.subjectItemId !== subject.itemId
+    || (policy.schemaVersion === 4 && authorization.id === subject.id)
     || (policy.schemaVersion === 3 && !matchesE2RetainedPolicy(authorization.itemId, ref))) refuse();
   const evidence = await db.backlogItemActivity.findMany({ where: { id: { in: policy.operatorEvidenceActivityIds } },
     select: { id: true, kind: true, backlogItemId: true, recordedById: true } });
@@ -137,7 +139,7 @@ export async function revalidateApprovedReassessmentPolicy(tx: PolicyDatabase, p
 }
 
 export type AuthorizedReassessmentOriginal = {
-  gate: "design-spec" | "spec-approval"; taskRunId: string; requestDigest: string; readback: OriginalReviewResult;
+  gate: ReassessmentGate; taskRunId: string; requestDigest: string; readback: OriginalReviewResult;
 };
 
 /** Policy membership comes from the exact saved accepted requests, never
@@ -153,12 +155,15 @@ export async function readAuthorizedReassessmentOriginals(input: {
     if (rows.length !== 1) refuse("reassessment-lineage-unproven");
     const taskRunId = rows[0]!.taskRunId;
     const readback = await readOriginalReviewResult({ taskRunId, userId: input.userId, actingAgentId: input.actingAgentId,
-      tokenGrantScopes: input.tokenGrantScopes, expected: { requestDigest: requirement.originalRequestDigest } });
+      tokenGrantScopes: input.tokenGrantScopes, expected: { requestDigest: requirement.originalRequestDigest },
+      ...(input.proof.policy.schemaVersion === 4 ? { allowHistoricalRead: true as const } : {}) });
     const binding = readback?.binding;
     if (!readback || !binding || binding.requestDigest !== requirement.originalRequestDigest
       || binding.gate !== requirement.gate || binding.itemId !== input.proof.policy.subjectItemId
       || binding.artifactRef.kind !== "repo-blob-at-commit" || readback.replayAllowed !== false
       || readback.classification === "receipt-complete"
+      || (input.proof.policy.schemaVersion === 4 && (!hasOriginalSuccessionUncertainty(readback)
+        || binding.writerToolName !== reassessmentWriter(requirement.gate)))
       || (input.proof.policy.schemaVersion === 3 && !matchesE2OriginalSource(binding.artifactRef, binding.workroomId, taskRunId))) refuse("reassessment-original-readback-required");
     originals.push({ gate: requirement.gate, taskRunId, requestDigest: requirement.originalRequestDigest, readback });
   }
@@ -172,18 +177,28 @@ export function presentReassessmentPacket(input: {
 }): Record<string, unknown> {
   const binding = parseInitiativeReviewBinding(input.packet.initiativeReviewBinding);
   const original = input.originals.find(row => row.gate === binding?.gate);
-  if (!binding || binding.presentReassessment || binding.writerToolName !== "record_initiative_design_review"
+  const policy = input.proof.policy;
+  const requirement = policy.schemaVersion === 4 ? policy.requirements[0] : null;
+  if (!binding || binding.presentReassessment || binding.writerToolName !== reassessmentWriter(binding.gate)
     || binding.itemId !== input.proof.policy.subjectItemId || !binding.workroomRef || !original
-    || !equal(binding.artifactRef, original.readback.binding?.artifactRef)
+    || (requirement
+      ? original.requestDigest !== requirement.originalRequestDigest || !hasOriginalSuccessionUncertainty(original.readback)
+        || original.readback.binding?.writerToolName !== binding.writerToolName
+        || original.readback.binding.itemId !== binding.itemId || original.readback.binding.gate !== binding.gate
+        || !matchesSuccessorSource(requirement, binding, original.readback.binding?.artifactRef)
+      : binding.writerToolName !== "record_initiative_design_review" || !["design-spec", "spec-approval"].includes(binding.gate)
+        || !equal(binding.artifactRef, original.readback.binding?.artifactRef))
     || (input.proof.policy.schemaVersion === 3 && (!matchesE2CurrentWorkroom(binding.workroomRef)
       || !matchesE2OriginalSource(binding.artifactRef, binding.workroomRef.workroomId, original.taskRunId)))) refuse("reassessment-source-changed");
-  const present = { schemaVersion: 1 as const, authorizationItemId: input.proof.authorizationItemId,
+  const present: PresentReassessmentRelation = {
+    ...(requirement ? { schemaVersion: 2 as const, mode: requirement.mode } : { schemaVersion: 1 as const }),
+    authorizationItemId: input.proof.authorizationItemId,
     baselineId: input.proof.baselineId, policyDigest: input.proof.policyDigest,
     originalTaskRunId: original.taskRunId, originalRequestDigest: original.requestDigest,
     predecessorTaskRunIds: [original.taskRunId], authorityArtifact: input.proof.authorityArtifact };
   const key = createHash("sha256").update(canonicalJson({ itemId: binding.itemId, gate: binding.gate,
     artifactRef: binding.artifactRef, present })).digest("hex");
-  return { ...input.packet, requestKey: `review-reassessment-v1-${key}`,
+  return { ...input.packet, requestKey: `review-reassessment-v${present.schemaVersion}-${key}`,
     initiativeReviewBinding: { ...binding, presentReassessment: present } };
 }
 
@@ -192,7 +207,7 @@ export async function issuePresentReassessmentRequest(input: {
   tokenGrantScopes: readonly string[];
 }): Promise<Record<string, unknown>> {
   const binding = parseInitiativeReviewBinding(input.packet.initiativeReviewBinding);
-  if (!binding || !["design-spec", "spec-approval"].includes(binding.gate)) refuse("reassessment-policy-unproven");
+  if (!binding || binding.writerToolName !== reassessmentWriter(binding.gate)) refuse("reassessment-policy-unproven");
   const human = await currentUserContext(input.userId);
   const tokenGrants = expandGrants(input.tokenGrantScopes);
   const agent = await prisma.agent.findUnique({ where: { agentId: input.actingAgentId },
