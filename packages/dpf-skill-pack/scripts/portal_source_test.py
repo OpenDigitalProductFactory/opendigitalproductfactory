@@ -355,6 +355,41 @@ class FromPortalEndToEndTest(unittest.TestCase):
         self.assertEqual(Path(child[child.index("--skill-pack-path") + 1]).name, "pack")
         self.assertEqual(portal_source.read_pins(self.home), {self.portal.origin: device_of(SEED)})
 
+    def test_copy_only_refuses_missing_or_different_pins_before_fetch(self) -> None:
+        args = SimpleNamespace(from_portal=self.portal.origin, expect_installation=device_of(SEED),
+                               approve_identity_change=False, report_json=str(self.report),
+                               mcp_url=None, dry_run=False, claude_copy_only=True)
+        with patch.object(portal_source, "fetch_verified_pack") as fetch, patch("builtins.print"):
+            self.assertEqual(portal_source.run_from_portal(args, [], self.home, self.env), portal_source.EXIT_REFUSED)
+            self.assertEqual(self.refusal(), "not_paired")
+            self.assert_nothing_ran()
+            portal_source.record_pin(self.home, self.portal.origin, device_of(OTHER_SEED))
+            trust = portal_source.trust_store_path(self.home)
+            before = trust.read_bytes()
+            self.assertEqual(portal_source.run_from_portal(args, [], self.home, self.env), portal_source.EXIT_REFUSED)
+            self.assertEqual(self.refusal(), "identity_changed")
+            args.approve_identity_change = True
+            self.assertEqual(portal_source.run_from_portal(args, [], self.home, self.env), portal_source.EXIT_REFUSED)
+            self.assertEqual(self.refusal(), "copy_scope_conflict")
+            self.assertEqual(trust.read_bytes(), before)
+            fetch.assert_not_called()
+
+    def test_copy_only_checks_the_signed_pack_before_running_the_child(self) -> None:
+        portal_source.record_pin(self.home, self.portal.origin, device_of(SEED))
+        trust = portal_source.trust_store_path(self.home)
+        before = trust.read_bytes()
+        manifest = signed_manifest(self.unsigned)
+        manifest["packVersion"] = "9.9.9"
+        self.serve(manifest, self.archive)
+        args = SimpleNamespace(from_portal=self.portal.origin, expect_installation=device_of(SEED),
+                               approve_identity_change=False, report_json=str(self.report),
+                               mcp_url=None, dry_run=False, claude_copy_only=True)
+        with patch("builtins.print"), patch("subprocess.run") as runner:
+            self.assertEqual(portal_source.run_from_portal(args, [], self.home, self.env, runner), portal_source.EXIT_REFUSED)
+            runner.assert_not_called()
+        self.assertEqual(self.refusal(), "bad_signature")
+        self.assertEqual(trust.read_bytes(), before)
+
     def test_bad_signature_is_refused(self) -> None:
         manifest = signed_manifest(self.unsigned)
         manifest["packVersion"] = "9.9.9"

@@ -219,7 +219,9 @@ Source checklist also lives in `packages/dpf-skill-pack/README.md` (adapter chec
 
 ### Adding a client (the updater's adapter contract, BI-D43723D7)
 
-Clients change weekly, so the updater finds them on every run instead of using a list fixed at bootstrap. A binary on `PATH` or an app bundle counts as installed. A config folder alone does not, because one is often left behind after an uninstall. `DISCOVERY` in `packages/dpf-skill-pack/scripts/toolchain_convergence.py` lists where each known client shows itself. An installed client with no adapter is reported `unproven` in the run report, never skipped. So is an adapted client whose app is present without the CLI DPF converges it through.
+Clients change weekly, so the full updater finds them on every run instead of using a list fixed at bootstrap. A binary on `PATH` or an app bundle counts as installed. A config folder alone does not, because one is often left behind after an uninstall. `DISCOVERY` in `packages/dpf-skill-pack/scripts/toolchain_convergence.py` lists where each known client shows itself. An installed client with no adapter is reported `unproven` in the run report, never skipped. So is an adapted client whose app is present without the CLI DPF converges it through.
+
+**Signed Claude copy-only repair (BI-8DA00BE3).** The scoped repair requires an existing trusted portal and Claude marketplace. It previews or refreshes only stale shared DPF package bytes and existing Claude DPF registrations. It keeps the shared copy's connector descriptors and does not reconfigure user or project connectors, change pairing, refresh credentials, alter other providers or plugins, or change automatic SessionStart behavior.
 
 A client is adapted when it has all three of these:
 
