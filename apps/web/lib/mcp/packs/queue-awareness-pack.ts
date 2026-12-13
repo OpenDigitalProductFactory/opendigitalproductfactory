@@ -10,6 +10,7 @@
 
 import type { RegisteredToolDefinition, ToolResult } from "@/lib/mcp-tool-types";
 import type { ToolPack } from "../tool-pack";
+import { LOCAL_CI_ENVIRONMENT, LOCAL_CI_QUEUE_KEY } from "@/lib/nonprod/local-ci-observation-hold";
 
 const definitions: RegisteredToolDefinition[] = [
   {
@@ -22,7 +23,7 @@ const definitions: RegisteredToolDefinition[] = [
         queueKey: {
           type: "string",
           description:
-            "Optional stable queue key (e.g. 'cwq:triage-default', 'compute:sandbox-pool'). Omit to list every queue with a snapshot today, most-backed-up first.",
+            "Optional stable queue key (e.g. 'cwq:triage-default', 'compute:sandbox-pool'). Use 'compute:nonprod-local-integration-ci' for live local-CI admission holds. Omit to list queues with a snapshot today and active local-CI admission alarms.",
         },
         limit: { type: "number", description: "Max queues to return (default 50, max 200)." },
       },
@@ -59,28 +60,43 @@ function pct(v: number | null): string {
   return v == null ? "—" : `${Math.round(v * 100)}%`;
 }
 
+async function localCiAlarmRead() {
+  try {
+    const { readLocalCiQueueObservationAlarm } = await import("@/lib/nonprod/lease-queries");
+    return { alarm: await readLocalCiQueueObservationAlarm(), unavailable: false };
+  } catch {
+    return { alarm: null, unavailable: true };
+  }
+}
+
 async function getQueueStatusHandler(params: Record<string, unknown>): Promise<ToolResult> {
   const { readQueueSnapshots, assessQueueHealth } = await import(
     "@/lib/queue/queue-snapshot-service"
   );
-  const queueKey = typeof params["queueKey"] === "string" ? params["queueKey"].trim() : undefined;
+  const requestedKey = typeof params["queueKey"] === "string" ? params["queueKey"].trim() : undefined;
+  const queueKey = requestedKey === LOCAL_CI_ENVIRONMENT ? LOCAL_CI_QUEUE_KEY : requestedKey;
   const limit = typeof params["limit"] === "number" ? params["limit"] : undefined;
-  const snapshots = await readQueueSnapshots({ queueKey: queueKey || undefined, limit });
+  const [snapshots, { alarm, unavailable }] = await Promise.all([
+    readQueueSnapshots({ queueKey: queueKey || undefined, limit }),
+    !queueKey || queueKey === LOCAL_CI_QUEUE_KEY ? localCiAlarmRead() : { alarm: null, unavailable: false },
+  ]);
+  const alarmReadStatus = unavailable ? { localCiAdmissionAlarmUnavailable: true } : {};
   // BI-BC5C47D4: work a bounded retry gave up on, alongside the flow metrics.
   const { readDeadLetters } = await import("@/lib/queue/dead-letters");
   const deadLetters = (await readDeadLetters().catch(() => [])).filter((d) => d.count > 0);
 
-  if (snapshots.length === 0 && deadLetters.length === 0) {
+  if (snapshots.length === 0 && deadLetters.length === 0 && !alarm) {
     return {
       success: true,
-      message: queueKey
+      message: unavailable ? "The local-CI admission alarm could not be read. No flow-metric snapshots are available."
+        : queueKey
         ? `No flow-metric snapshot yet for queue ${queueKey} today. Either nothing has flowed through it, or the hourly rollup has not run since its first event.`
         : "No queue flow-metric snapshots for today yet.",
-      data: { queues: [] },
+      data: { queues: [], ...alarmReadStatus },
     };
   }
 
-  const queues = snapshots.map((s) => {
+  const flowQueues = snapshots.map((s) => {
     const { health, reasons } = assessQueueHealth(s);
     return {
       queueKey: s.queueKey,
@@ -101,8 +117,13 @@ async function getQueueStatusHandler(params: Record<string, unknown>): Promise<T
     };
   });
 
+  const snapshot = flowQueues.find((q) => q.queueKey === alarm?.queueKey);
+  const queues = alarm
+    ? [{ ...snapshot, ...alarm, reasons: [...alarm.reasons, ...(snapshot?.reasons ?? [])] },
+      ...flowQueues.filter((q) => q.queueKey !== alarm.queueKey)]
+    : flowQueues;
   const summary = queueKey && queues.length
-    ? `Queue ${queueKey}: ${queues[0]!.health}, depth ${queues[0]!.depth}, p95 wait ${queues[0]!.waitP95}, throughput ${queues[0]!.throughput}, first-pass yield ${queues[0]!.firstPassYield}.`
+    ? `Queue ${queueKey}: ${queues[0]!.health}, depth ${queues[0]!.depth}, p95 wait ${queues[0]!.waitP95 ?? "—"}, throughput ${queues[0]!.throughput ?? "—"}, first-pass yield ${queues[0]!.firstPassYield ?? "—"}.`
     : `${queues.length} queue(s) with activity today. ${
         queues.filter((q) => q.health === "at-risk").length
       } at-risk.`;
@@ -110,12 +131,15 @@ async function getQueueStatusHandler(params: Record<string, unknown>): Promise<T
   const deadLetterNote = deadLetters.length
     ? ` Dead letters: ${deadLetters.map((d) => `${d.count} ${d.label.toLowerCase()}`).join("; ")}.`
     : "";
-  return { success: true, message: `${summary}${deadLetterNote}`, data: { queues, deadLetters } };
+  const alarmNote = alarm ? ` ${alarm.reasons.join(". ")}.`
+    : unavailable ? " The local-CI admission alarm could not be read." : "";
+  return { success: true, message: `${summary}${alarmNote}${deadLetterNote}`, data: { queues, deadLetters, ...alarmReadStatus } };
 }
 
 async function listAtRiskQueuesHandler(): Promise<ToolResult> {
   const { readAtRiskQueues } = await import("@/lib/queue/queue-snapshot-service");
-  const atRisk = await readAtRiskQueues();
+  const [atRisk, { alarm, unavailable }] = await Promise.all([readAtRiskQueues(), localCiAlarmRead()]);
+  const alarmReadStatus = unavailable ? { localCiAdmissionAlarmUnavailable: true } : {};
   const { readDeadLetters } = await import("@/lib/queue/dead-letters");
   const deadLetters = (await readDeadLetters().catch(() => [])).filter((d) => d.count > 0);
   const deadLetterQueues = deadLetters.map((d) => ({
@@ -123,8 +147,10 @@ async function listAtRiskQueuesHandler(): Promise<ToolResult> {
     reasons: [`dead letters: ${d.count} ${d.label.toLowerCase()}`],
     latest: d.latest,
   }));
-  if (atRisk.length === 0 && deadLetterQueues.length === 0) {
-    return { success: true, message: "No queues are at-risk right now.", data: { queues: [] } };
+  if (atRisk.length === 0 && deadLetterQueues.length === 0 && !alarm) {
+    return { success: true, message: unavailable
+      ? "No at-risk queues were found in flow metrics. The local-CI admission alarm could not be read."
+      : "No queues are at-risk right now.", data: { queues: [], ...alarmReadStatus } };
   }
   const flowQueues = atRisk.map(({ snapshot, assessment }) => ({
     queueKey: snapshot.queueKey,
@@ -134,11 +160,13 @@ async function listAtRiskQueuesHandler(): Promise<ToolResult> {
     firstPassYield: pct(snapshot.firstPassYield),
     slaAttainment: pct(snapshot.slaAttainment),
   }));
-  const queues = [...flowQueues, ...deadLetterQueues];
+  const queues = alarm
+    ? [alarm, ...flowQueues.filter((q) => q.queueKey !== alarm.queueKey), ...deadLetterQueues]
+    : [...flowQueues, ...deadLetterQueues];
   return {
     success: true,
     message: `${queues.length} at-risk queue(s): ${queues.map((q) => q.queueKey).join(", ")}.`,
-    data: { queues },
+    data: { queues, ...alarmReadStatus },
   };
 }
 
