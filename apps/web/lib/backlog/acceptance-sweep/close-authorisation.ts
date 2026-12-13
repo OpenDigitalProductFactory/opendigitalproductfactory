@@ -18,6 +18,7 @@ import { isRecord } from "@/lib/shared/coerce";
 
 export const CLOSE_AUTHORISATION_CONFIG_KEY = "acceptance-sweep.close-authorisation";
 export const CLOSE_AUTHORISATION_SCOPE = "close-when-gate-allows";
+export const BOUNDED_CLOSE_AUTHORISATION_SCOPE = "close-allowlisted-items";
 /**
  * Closures per run when the authorisation names no bound. Raised from 25 to
  * the maximum (BI-C899BB40) so the delivered-but-open pool drains in days once
@@ -29,9 +30,22 @@ export const MAX_CLOSE_LIMIT = 100;
 /** The tool whose grant mapping decides whether a coworker may perform the completion transition. */
 export const COMPLETION_TRANSITION_TOOL = "update_backlog_item_status";
 
-export type CloseAuthorisationRecord = {
+export type BoundedCloseScope = {
+  scope: typeof BOUNDED_CLOSE_AUTHORISATION_SCOPE;
+  allowedItemIds: string[];
+  authorizingDecisionId: string;
+};
+
+type LegacyCloseScope = { scope: typeof CLOSE_AUTHORISATION_SCOPE };
+
+export type CloseScopeInput = {
+  scope?: string;
+  allowedItemIds?: readonly string[];
+  authorizingDecisionId?: string;
+};
+
+export type CloseAuthorisationRecord = (LegacyCloseScope | BoundedCloseScope) & {
   schemaVersion: 1;
-  scope: typeof CLOSE_AUTHORISATION_SCOPE;
   enabled: boolean;
   setByUserId: string;
   setAt: string;
@@ -52,16 +66,18 @@ export type CloseDisabledReason =
   /** The authorisation or the authority behind it could not be read this run. */
   | "unavailable";
 
+export type EnabledCloseAuthorisation = ({
+  state: "enabled";
+  setByUserId: string;
+  setAt: string;
+  reason: string;
+  limit: number;
+  /** The grant that satisfied the completion transition's mapping. */
+  agentGrant: string;
+} & ({ scope?: typeof CLOSE_AUTHORISATION_SCOPE } | BoundedCloseScope));
+
 export type CloseAuthorisation =
-  | {
-      state: "enabled";
-      setByUserId: string;
-      setAt: string;
-      reason: string;
-      limit: number;
-      /** The grant that satisfied the completion transition's mapping, cited in the authority snapshot. */
-      agentGrant: string;
-    }
+  | EnabledCloseAuthorisation
   | { state: "disabled"; reason: CloseDisabledReason; because: string };
 
 function text(value: unknown): string | null {
@@ -73,17 +89,61 @@ export function clampCloseLimit(value: unknown): number {
   return Math.min(value, MAX_CLOSE_LIMIT);
 }
 
-/** Parse the stored value. Anything that is not a complete record reads as null. */
-export function parseCloseAuthorisation(value: unknown): CloseAuthorisationRecord | null {
-  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.enabled !== "boolean") return null;
+/** Normalize the order, never the identity, of an exact set. */
+export function exactCloseItemIds(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.length) return null;
+  const ids = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== "string" || id !== id.trim() || !/^BI-[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(id) || ids.has(id)) return null;
+    ids.add(id);
+  }
+  return [...ids].sort();
+}
+
+export function readCloseScope(
+  input: { scope?: unknown; allowedItemIds?: unknown; authorizingDecisionId?: unknown },
+): { scope: BoundedCloseScope | LegacyCloseScope } | { problem: "out-of-scope" | "malformed"; because: string } {
+  if (input.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE) {
+    const allowedItemIds = exactCloseItemIds(input.allowedItemIds);
+    if (!allowedItemIds) {
+      return { problem: "malformed", because: "The exact allowlist must contain at least one backlog item ID, with no invalid or duplicate IDs." };
+    }
+    const authorizingDecisionId = input.authorizingDecisionId;
+    if (typeof authorizingDecisionId !== "string" || authorizingDecisionId !== authorizingDecisionId.trim() || !/^DI-[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(authorizingDecisionId)) {
+      return { problem: "malformed", because: "The exact allowlist needs a valid authorizing decision ID." };
+    }
+    return { scope: { scope: BOUNDED_CLOSE_AUTHORISATION_SCOPE, allowedItemIds, authorizingDecisionId } };
+  }
+  if (input.scope !== undefined && input.scope !== CLOSE_AUTHORISATION_SCOPE) {
+    return { problem: "out-of-scope", because: "The recorded pre-authorisation has an unrecognized scope." };
+  }
+  if (input.allowedItemIds !== undefined || input.authorizingDecisionId !== undefined) {
+    return { problem: "malformed", because: "Exact item IDs and the authorizing decision require the bounded close scope." };
+  }
+  return { scope: { scope: CLOSE_AUTHORISATION_SCOPE } };
+}
+
+export function inspectStoredCloseAuthorisation(value: unknown):
+  | { record: CloseAuthorisationRecord }
+  | { problem: "malformed" | "out-of-scope"; because: string } {
+  const malformed = {
+    problem: "malformed",
+    because: `The recorded pre-authorisation (${CLOSE_AUTHORISATION_CONFIG_KEY}) is incomplete: it must say who set it, when, why and its scope.`,
+  } as const;
+  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.enabled !== "boolean") return malformed;
   const setByUserId = text(value.setByUserId);
   const setAt = text(value.setAt);
   const reason = text(value.reason);
-  const scope = text(value.scope);
-  if (!setByUserId || !setAt || !reason || !scope || Number.isNaN(Date.parse(setAt))) return null;
-  return {
+  if (!setByUserId || !setAt || !reason || !text(value.scope) || Number.isNaN(Date.parse(setAt))) return malformed;
+  const scoped = readCloseScope(value);
+  if ("problem" in scoped) return scoped;
+  if (scoped.scope.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE
+    && value.maxClosuresPerRun !== clampCloseLimit(value.maxClosuresPerRun)) {
+    return { problem: "malformed", because: "The exact allowlist needs a valid per-run closure limit." };
+  }
+  return { record: {
+    ...scoped.scope,
     schemaVersion: 1,
-    scope: scope as typeof CLOSE_AUTHORISATION_SCOPE,
     enabled: value.enabled,
     setByUserId,
     setAt,
@@ -92,7 +152,12 @@ export function parseCloseAuthorisation(value: unknown): CloseAuthorisationRecor
     ...(text(value.revokedByUserId) ? { revokedByUserId: text(value.revokedByUserId)! } : {}),
     ...(text(value.revokedAt) ? { revokedAt: text(value.revokedAt)! } : {}),
     ...(text(value.revokeReason) ? { revokeReason: text(value.revokeReason)! } : {}),
-  };
+  } };
+}
+
+export function parseCloseAuthorisation(value: unknown): CloseAuthorisationRecord | null {
+  const parsed = inspectStoredCloseAuthorisation(value);
+  return "record" in parsed ? parsed.record : null;
 }
 
 export type CloseAuthorisationPorts = {
@@ -115,21 +180,9 @@ export async function resolveCloseAuthorisation(
       because: `No operator pre-authorisation is recorded (${CLOSE_AUTHORISATION_CONFIG_KEY}); the sweep closes nothing.`,
     };
   }
-  const record = parseCloseAuthorisation(raw);
-  if (!record) {
-    return {
-      state: "disabled",
-      reason: "malformed",
-      because: `The recorded pre-authorisation (${CLOSE_AUTHORISATION_CONFIG_KEY}) is incomplete: it must say who set it, when, why and its scope.`,
-    };
-  }
-  if (record.scope !== CLOSE_AUTHORISATION_SCOPE) {
-    return {
-      state: "disabled",
-      reason: "out-of-scope",
-      because: `The recorded pre-authorisation has scope "${record.scope}", not "${CLOSE_AUTHORISATION_SCOPE}".`,
-    };
-  }
+  const parsed = inspectStoredCloseAuthorisation(raw);
+  if ("problem" in parsed) return { state: "disabled", reason: parsed.problem, because: parsed.because };
+  const { record } = parsed;
   if (!record.enabled) {
     const who = record.revokedByUserId ?? record.setByUserId;
     const when = record.revokedAt ?? record.setAt;
@@ -154,14 +207,17 @@ export async function resolveCloseAuthorisation(
       because: `${agentId} holds no grant that permits ${COMPLETION_TRANSITION_TOOL}; nothing is closed and no grant is assumed.`,
     };
   }
-  return {
-    state: "enabled",
+  const enabled = {
+    state: "enabled" as const,
     setByUserId: record.setByUserId,
     setAt: record.setAt,
     reason: record.reason,
     limit: record.maxClosuresPerRun,
     agentGrant,
   };
+  return record.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE
+    ? { ...enabled, scope: record.scope, allowedItemIds: record.allowedItemIds, authorizingDecisionId: record.authorizingDecisionId }
+    : enabled;
 }
 
 /** The record an operator grant writes. */
@@ -170,10 +226,10 @@ export function grantCloseAuthorisationRecord(input: {
   reason: string;
   now: Date;
   maxClosuresPerRun?: number;
-}): CloseAuthorisationRecord {
+}, scope: BoundedCloseScope | LegacyCloseScope = { scope: CLOSE_AUTHORISATION_SCOPE }): CloseAuthorisationRecord {
   return {
+    ...scope,
     schemaVersion: 1,
-    scope: CLOSE_AUTHORISATION_SCOPE,
     enabled: true,
     setByUserId: input.userId,
     setAt: input.now.toISOString(),

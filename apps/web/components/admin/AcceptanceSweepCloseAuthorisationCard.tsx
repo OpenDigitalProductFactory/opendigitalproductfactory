@@ -73,6 +73,14 @@ function Provenance({ t, view, on }: { t: T; view: CloseAuthorisationView; on: b
       </dd>
       <dt className={term}>{t("closeAuthorisation.reason")}</dt>
       <dd className={detail}>{view.grant.reason}</dd>
+      {view.grant.allowedItemIds && view.grant.authorizingDecisionId && (
+        <>
+          <dt className={term}>{t("closeAuthorisation.allowedItems")}</dt>
+          <dd className={`${detail} break-words`}>{view.grant.allowedItemIds.join(", ")}</dd>
+          <dt className={term}>{t("closeAuthorisation.authorizingDecision")}</dt>
+          <dd className={`${detail} break-words`}>{view.grant.authorizingDecisionId}</dd>
+        </>
+      )}
       {on && (
         <>
           <dt className={term}>{t("closeAuthorisation.limit")}</dt>

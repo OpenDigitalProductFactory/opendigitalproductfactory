@@ -2,10 +2,10 @@ import { isRecord } from "@/lib/shared/coerce";
 
 import {
   CLOSE_AUTHORISATION_CONFIG_KEY,
-  CLOSE_AUTHORISATION_SCOPE,
+  BOUNDED_CLOSE_AUTHORISATION_SCOPE,
   DEFAULT_CLOSE_LIMIT,
   MAX_CLOSE_LIMIT,
-  parseCloseAuthorisation,
+  inspectStoredCloseAuthorisation,
 } from "./close-authorisation";
 import { MIN_REASON_LENGTH } from "./close-authorisation-writer";
 
@@ -32,7 +32,7 @@ export type LastSweepClosing = {
 
 export type CloseAuthorisationView = {
   state: "on" | "off";
-  grant: { by: string; at: string; reason: string } | null;
+  grant: { by: string; at: string; reason: string; allowedItemIds?: string[]; authorizingDecisionId?: string } | null;
   revocation: { by: string; at: string; reason: string | null } | null;
   /** Set when a record exists but cannot be acted on. */
   recordProblem: "malformed" | "out-of-scope" | null;
@@ -81,10 +81,9 @@ export function parseLastSweepClosing(payload: unknown): LastSweepClosing | null
 
 export async function loadCloseAuthorisationView(db: CloseAuthorisationViewDb): Promise<CloseAuthorisationView> {
   const raw = (await db.platformConfig.findUnique({ where: { key: CLOSE_AUTHORISATION_CONFIG_KEY }, select: { value: true } }))?.value;
-  const record = raw === null || raw === undefined ? null : parseCloseAuthorisation(raw);
-  const recordProblem = raw === null || raw === undefined
-    ? null
-    : !record ? "malformed" : record.scope !== CLOSE_AUTHORISATION_SCOPE ? "out-of-scope" : null;
+  const parsed = raw === null || raw === undefined ? null : inspectStoredCloseAuthorisation(raw);
+  const record = parsed && "record" in parsed ? parsed.record : null;
+  const recordProblem = parsed && "problem" in parsed ? parsed.problem : null;
 
   const ids = [record?.setByUserId, record?.revokedByUserId].filter((id): id is string => Boolean(id));
   const users = ids.length > 0
@@ -101,10 +100,15 @@ export async function loadCloseAuthorisationView(db: CloseAuthorisationViewDb): 
       })
     : null;
 
-  const usable = record && !recordProblem ? record : null;
+  const usable = record;
   return {
     state: usable?.enabled ? "on" : "off",
-    grant: usable ? { by: who(usable.setByUserId), at: usable.setAt, reason: usable.reason } : null,
+    grant: usable ? {
+      by: who(usable.setByUserId), at: usable.setAt, reason: usable.reason,
+      ...(usable.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE
+        ? { allowedItemIds: usable.allowedItemIds, authorizingDecisionId: usable.authorizingDecisionId }
+        : {}),
+    } : null,
     revocation: usable && !usable.enabled && usable.revokedByUserId && usable.revokedAt
       ? { by: who(usable.revokedByUserId), at: usable.revokedAt, reason: usable.revokeReason ?? null }
       : null,

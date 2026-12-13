@@ -35,11 +35,15 @@ import { issueAcceptanceObjectiveMappingPacket, type IssuePacketDb } from "./iss
 import { rebindStaleAcceptanceVerifier, type RebindVerifierDb } from "./rebind-stale-verifier";
 import { routeAgedItems, type AcceptanceRouteDb, type RouteOutcome } from "./route-aged-item";
 import {
+  BOUNDED_CLOSE_AUTHORISATION_SCOPE,
+  CLOSE_AUTHORISATION_CONFIG_KEY,
+  CLOSE_AUTHORISATION_SCOPE,
   COMPLETION_TRANSITION_TOOL,
+  parseCloseAuthorisation,
   resolveCloseAuthorisation,
-  type CloseAuthorisation,
   type CloseAuthorisationPorts,
 } from "./close-authorisation";
+import { isRecord } from "@/lib/shared/coerce";
 import { recordOwedAcceptanceSnapshot, type OwedSnapshotDb } from "./owed-snapshot";
 
 /** Stable identity of the standing Acceptance steward room. */
@@ -223,11 +227,14 @@ export function productionCloseAuthorisationPorts(db: PlatformConfigDb): CloseAu
   };
 }
 
+class CloseGrantChangedError extends Error {}
+
 export function productionAcceptanceSweepPorts(db: SweepDb, now: Date, agentId: string, taskId: string, claim: SweepClaim): AcceptanceSweepPorts {
   const evaluateDeps = productionSweepEvaluateDeps(db);
   const leaseDb = db as unknown as SweepFenceDb<SweepDb & SweepLeaseClient>;
   const write = <T>(callback: (tx: SweepDb & SweepLeaseClient) => Promise<T>) =>
     withAcceptanceSweepWrite(leaseDb, taskId, claim, callback);
+  const resolveCurrentCloseGrant = () => resolveCloseAuthorisation(agentId, productionCloseAuthorisationPorts(db));
   return {
     now,
     loadPoolAges: () => loadAcceptancePoolAges(db, now),
@@ -251,21 +258,43 @@ export function productionAcceptanceSweepPorts(db: SweepDb, now: Date, agentId: 
       const { advanceSubmitterConfirmation } = await import("./submitter-confirmation");
       return advanceSubmitterConfirmation(item, productionSubmitterConfirmationPorts(db, now, agentId, write));
     },
-    resolveCloseAuthorisation: (): Promise<CloseAuthorisation> =>
-      resolveCloseAuthorisation(agentId, productionCloseAuthorisationPorts(db)),
-    close: async (item, decision, authorisation) => {
+    resolveCloseAuthorisation: resolveCurrentCloseGrant,
+    close: async (item, decision, authorisation, attemptNumber) => {
       const { completeBacklogItemTransition } = await import("@/lib/backlog/initiative-readiness/backlog-terminal-transition");
       const { prepareSweepCompletionSignals } = await import("./prepare-completion-signals");
       const prepared = await prepareSweepCompletionSignals(db as unknown as Parameters<typeof prepareSweepCompletionSignals>[0], item.id);
-      return closeAllowedAcceptanceItem({ item, decision, authorisation, agentId, now, db,
+      // Keep a legacy run from taking up a different scope halfway through.
+      const runGrant = authorisation.scope === undefined ? { ...authorisation, scope: CLOSE_AUTHORISATION_SCOPE } as const : authorisation;
+      return closeAllowedAcceptanceItem({ item, decision, authorisation: runGrant, agentId, now, db, attemptNumber,
+        resolveCloseAuthorisation: resolveCurrentCloseGrant,
         complete: args => completeBacklogItemTransition({ ...args, dependencies: prepared.dependencies, db: {
           // Normal mutation AND CAS-conflict audit retry revalidate the owner
           // and signal inputs. No Git, network or global-client read under lock.
           $transaction: callback => write(async tx => {
             await prepared.assertCurrent(tx as unknown as Parameters<typeof prepared.assertCurrent>[0]);
+            // The task lock comes first. A shared lock on this install's grant
+            // serializes a revocation or replacement with the terminal write.
+            const rows = await tx.$queryRawUnsafe(
+              'SELECT "value" FROM "PlatformConfig" WHERE "key" = $1 FOR SHARE',
+              CLOSE_AUTHORISATION_CONFIG_KEY,
+            ) as Array<{ value: unknown }>;
+            const grant = parseCloseAuthorisation(rows[0]?.value);
+            const expected = args.authority.rationale.preAuthorisation;
+            if (!grant?.enabled || !isRecord(expected)
+              || grant.scope !== expected.scope || grant.setAt !== expected.setAt
+              || grant.setByUserId !== expected.setByUserId || grant.reason !== expected.reason
+              || grant.maxClosuresPerRun !== expected.maxClosuresPerRun
+              || (grant.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE
+                && (grant.authorizingDecisionId !== expected.authorizingDecisionId
+                  || !grant.allowedItemIds.includes(args.itemId)))) {
+              throw new CloseGrantChangedError("The acceptance sweep close grant changed before the transition.");
+            }
             return callback(tx);
           }),
         } }),
+      }).catch((error: unknown) => {
+        if (error instanceof CloseGrantChangedError) return { outcome: "refused", code: "CLOSE_AUTHORISATION_CHANGED" } as const;
+        throw error;
       });
     },
   };

@@ -229,6 +229,46 @@ recognition may therefore read `input-required` on the sweep and not be closed;
 whether the live count falls (AC-5) is to be measured on the install after
 enabling, not assumed.
 
+### 3.6.1 Bounded close grants (proposed, BI-F9A4CB56)
+
+A bounded grant uses the existing `acceptance-sweep.close-authorisation` record,
+with the distinct scope `close-allowlisted-items`. It stores a nonempty set of
+exact canonical backlog IDs (`allowedItemIds`) and the authorizing decision ID
+(`authorizingDecisionId`). Neither field is editable on a grant. Replacing the
+set requires a new grant, and revocation preserves both fields for readback.
+At write time an empty set, duplicate IDs, a blank or unknown decision ID, or
+a set that differs from the decision's set is refused without replacing the
+record. A malformed persisted bounded grant cannot run. An empty persisted
+set is reported as malformed with a reason that identifies the empty allowlist.
+Older readers must also refuse the unrecognized scope. No such grant falls back to
+`close-when-gate-allows`.
+
+The governed grant path reads the decision from its owning store and verifies
+the approved action's exact set for the current installation and actor. Set
+equality is independent of order. A subset, superset or differently named
+item does not match. A caller-supplied ID or the text of a ruling is not
+authority (BI-27701D0B). The grant action test uses a synthetic
+`outcomePayload.acceptanceSweepClose` binding. That fixture does not show
+that any live ruling, including DI-7E7AF27395D3, carries the binding.
+
+The sweep refuses a gate-allowed candidate outside the set before spending a
+closure attempt. Immediately before each governed transition, the close path
+re-reads the persisted grant or checks its exact version at the write
+boundary. A run-start snapshot is not sufficient. A revocation stops further
+closures, and a replacement cannot let the run close any ID that the current
+grant no longer allows. An unavailable or unprovable grant stops the transition.
+The adapter cites the authorizing decision separately from the item's
+completion decision. Existing operator and coworker authority and the
+transactional completion gate still apply. Each run keeps its own per-run
+counter, including overlapping runs. Refreshing a grant does not reset that
+counter or add authority to the running sweep.
+
+The existing capability-gated Admin readback shows the persisted exact set and
+decision ID, including on a revoked grant. A scope failure leaves the candidate
+open and appears in the sweep's refusal summary. The legacy scope remains
+distinct and cannot be used to apply a bounded decision. This design neither
+activates a grant nor changes the status of any item.
+
 ## 4. Research and benchmarking
 
 | System | Mechanism | DPF adopts | DPF rejects |

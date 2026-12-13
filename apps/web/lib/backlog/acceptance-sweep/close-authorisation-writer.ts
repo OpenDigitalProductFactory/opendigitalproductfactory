@@ -4,8 +4,10 @@ import {
   CLOSE_AUTHORISATION_CONFIG_KEY,
   grantCloseAuthorisationRecord,
   parseCloseAuthorisation,
+  readCloseScope,
   revokeCloseAuthorisationRecord,
   type CloseAuthorisationRecord,
+  type CloseScopeInput,
 } from "./close-authorisation";
 
 // The governed writer for the acceptance sweep's close pre-authorisation
@@ -33,7 +35,7 @@ export type CloseAuthorisationWriterDb = {
 export async function writeCloseAuthorisation(
   db: CloseAuthorisationWriterDb,
   input:
-    | { action: "grant"; userId: string; reason: string; now: Date; maxClosuresPerRun?: number }
+    | ({ action: "grant"; userId: string; reason: string; now: Date; maxClosuresPerRun?: number } & CloseScopeInput)
     | { action: "revoke"; userId: string; reason: string; now: Date },
 ): Promise<ActionResult<CloseAuthorisationRecord>> {
   if (input.reason.trim().length < MIN_REASON_LENGTH) {
@@ -41,7 +43,9 @@ export async function writeCloseAuthorisation(
   }
   let record: CloseAuthorisationRecord;
   if (input.action === "grant") {
-    record = grantCloseAuthorisationRecord(input);
+    const scoped = readCloseScope(input);
+    if ("problem" in scoped) return err(scoped.because);
+    record = grantCloseAuthorisationRecord(input, scoped.scope);
   } else {
     const current = parseCloseAuthorisation(
       (await db.platformConfig.findUnique({ where: { key: CLOSE_AUTHORISATION_CONFIG_KEY }, select: { value: true } }))?.value,

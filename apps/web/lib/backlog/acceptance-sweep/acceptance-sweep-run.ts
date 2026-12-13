@@ -3,7 +3,7 @@ import type { InitiativeReadinessDecision } from "@/lib/backlog/initiative-readi
 
 import type { OwedAcceptance } from "./owed-acceptance";
 import type { CloseOutcome } from "./acceptance-sweep-close";
-import type { CloseAuthorisation, CloseDisabledReason } from "./close-authorisation";
+import { BOUNDED_CLOSE_AUTHORISATION_SCOPE, type CloseAuthorisation, type CloseDisabledReason } from "./close-authorisation";
 import { summarizePoolAge, type AcceptancePoolAges, type AcceptancePoolAgeSummary } from "./acceptance-pool-age";
 import type { AcceptanceSweepPage, AcceptanceSweepPageItem } from "./acceptance-sweep-page";
 import {
@@ -68,6 +68,7 @@ export type AcceptanceSweepPorts = {
     item: AcceptanceSweepPageItem,
     decision: InitiativeReadinessDecision,
     authorisation: Extract<CloseAuthorisation, { state: "enabled" }>,
+    attemptNumber?: number,
   ): Promise<CloseOutcome>;
   recordSnapshot(item: AcceptanceSweepPageItem, projection: OwedAcceptance): Promise<{ written: boolean }>;
   /**
@@ -349,13 +350,20 @@ async function closeIfAuthorised(
   if (authorisation.state !== "enabled") return;
   const decision = evaluation.decision;
   if (!evaluation.closable || decision?.verdict !== "allowed") return;
+  const bounded = authorisation.scope === BOUNDED_CLOSE_AUTHORISATION_SCOPE;
+  if (bounded && !authorisation.allowedItemIds.includes(item.itemId)) {
+    closing.refused.push({ itemId: item.itemId, code: "CLOSE_ID_OUT_OF_SCOPE" });
+    return;
+  }
   if (closing.attempted >= closing.limit) {
     closing.deferredByLimit.push(item.itemId);
     return;
   }
   closing.attempted += 1;
   try {
-    const outcome = await ports.close(item, decision, authorisation);
+    const outcome = await (bounded
+      ? ports.close(item, decision, authorisation, closing.attempted)
+      : ports.close(item, decision, authorisation));
     if (outcome.outcome === "closed") closing.closed.push(item.itemId);
     else if (outcome.outcome === "refused") closing.refused.push({ itemId: item.itemId, code: outcome.code });
     else closing.skipped.push({ itemId: item.itemId, reason: outcome.reason });
