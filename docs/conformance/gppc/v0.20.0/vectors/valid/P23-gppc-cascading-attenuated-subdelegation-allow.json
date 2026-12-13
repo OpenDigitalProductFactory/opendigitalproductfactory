@@ -1,0 +1,157 @@
+{
+  "id": "P23",
+  "category": "valid",
+  "title": "Delegating AI coworker compiles strictly attenuated child prose permit for subordinate",
+  "specRef": "GPPC v0.20 §3.2, §4.2, gppc-central-ledger-permit.schema.json",
+  "operationKind": "gppc-ledger-compile-prose",
+  "proseCompileRequest": {
+    "requestId": "req:p23:compile-child",
+    "companyId": "company:example",
+    "issuerActorId": "coworker:release-coord",
+    "issuerKind": "ai-coworker",
+    "recipientActorId": "coworker:deploy-worker",
+    "recipientKind": "ai-coworker",
+    "parentPermitId": "permit:gppc:p23:parent",
+    "allowedScopes": [
+      "release.verify.staging"
+    ],
+    "explicitExclusions": [
+      "release.drop.tables",
+      "release.deploy.production"
+    ],
+    "hardFloors": [
+      "verified-artifact-sha256-required"
+    ],
+    "dadsBinding": {
+      "dadsCeiling": "internal",
+      "permittedDestinations": [
+        "local-only"
+      ],
+      "transformationPolicy": "local-only-no-egress"
+    },
+    "proseGrantExcerpt": "Sub-delegate staging verification only for 2 hours, local-only, max 3 uses.",
+    "issuedAt": "2026-12-12T09:00:00.000Z",
+    "expiresAt": "2026-12-12T11:00:00.000Z",
+    "maxUses": 3
+  },
+  "state": {
+    "now": "2026-12-12T09:00:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:p23:parent",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": true,
+          "allowedScopes": [
+            "release.deploy.production",
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [
+            "release.drop.tables"
+          ],
+          "hardFloors": [
+            "verified-artifact-sha256-required"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ],
+            "transformationPolicy": "redact-before-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Permission to deploy verified releases to production for 10 hours with delegable staging verification.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T18:00:00.000Z",
+          "maxUses": 10,
+          "usedCount": 2,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:592fe5d54a73c04ce9749d86b22c5a2c99ae3f8a0afeb77fa2aa66db239dc323"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "allow",
+    "code": "admitted"
+  }
+}

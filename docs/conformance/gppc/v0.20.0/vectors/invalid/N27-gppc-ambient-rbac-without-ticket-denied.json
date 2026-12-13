@@ -1,0 +1,79 @@
+{
+  "id": "N27",
+  "category": "invalid",
+  "title": "Ambient RBAC executive role without an active GPPC ticket fails closed with gppc-ticket-required",
+  "specRef": "GPPC v0.20 §3.1",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n27:ambient-rbac-no-ticket",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": null,
+    "actorId": "human:vp-eng",
+    "scope": "release.deploy.production",
+    "payloadSensitivity": "internal",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:20:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:20:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "issuingSystemId": "sys:prod-control-plane",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:ephemeral-migrator",
+          "actorKind": "ai-coworker",
+          "actorLifecycle": "ephemeral-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": []
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "gppc-ticket-required"
+  }
+}

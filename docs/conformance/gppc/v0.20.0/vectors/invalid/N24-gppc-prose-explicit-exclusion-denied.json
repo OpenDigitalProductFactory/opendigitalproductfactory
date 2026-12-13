@@ -1,0 +1,136 @@
+{
+  "id": "N24",
+  "category": "invalid",
+  "title": "Prose-compiled standing permit fails closed on explicitly excluded scope",
+  "specRef": "GPPC v0.20 §3.2",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n24:excluded-scope",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:n24:prose-excl",
+    "actorId": "coworker:release-coord",
+    "scope": "release.drop.tables",
+    "payloadSensitivity": "internal",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T10:00:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T10:00:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n24:prose-excl",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.deploy.production"
+          ],
+          "explicitExclusions": [
+            "release.drop.tables"
+          ],
+          "hardFloors": [
+            "no-schema-drop"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Permission to deploy verified releases to production for 10 hours; explicitly exclude table drops.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T18:00:00.000Z",
+          "maxUses": 5,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:d92616a7884f5f74860a6694c67f1ce5c6d7b605497a4166ef03910c3224adb2"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "prose-scope-excluded"
+  }
+}

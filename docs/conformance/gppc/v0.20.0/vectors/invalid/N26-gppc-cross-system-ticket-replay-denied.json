@@ -1,0 +1,121 @@
+{
+  "id": "N26",
+  "category": "invalid",
+  "title": "Cross-system GPPC ticket replay fails closed with issuing-system-mismatch when dev/lab permit targets production",
+  "specRef": "GPPC v0.20 §3.1, gppc-central-ledger-permit.schema.json",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n26:cross-system-replay",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:n26:dev-ticket",
+    "actorId": "coworker:ephemeral-migrator",
+    "scope": "release.verify.staging",
+    "payloadSensitivity": "internal",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:15:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:15:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "issuingSystemId": "sys:prod-control-plane",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:ephemeral-migrator",
+          "actorKind": "ai-coworker",
+          "actorLifecycle": "ephemeral-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n26:dev-ticket",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:dev-lab-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "ephemeral-coworker",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:ephemeral-migrator",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Dev/lab ticket valid only on sys:dev-lab-control-plane.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T10:00:00.000Z",
+          "maxUses": 4,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:5b751260adce05053f24bd18f2fdc35a557a7738f8d614e20567364ae579d137"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "issuing-system-mismatch"
+  }
+}

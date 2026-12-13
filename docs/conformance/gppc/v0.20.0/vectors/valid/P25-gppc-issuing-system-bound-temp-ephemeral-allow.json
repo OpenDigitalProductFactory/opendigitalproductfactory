@@ -1,0 +1,126 @@
+{
+  "id": "P25",
+  "category": "valid",
+  "title": "Issuing-system-bound time-windowed GPPC ticket admits ephemeral coworker execution on matching control plane",
+  "specRef": "GPPC v0.20 §2.1, §3.1, §4.4, gppc-central-ledger-permit.schema.json",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:p25:ephemeral-ticket-allow",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:p25:ephemeral",
+    "actorId": "coworker:ephemeral-migrator",
+    "scope": "release.verify.staging",
+    "payloadSensitivity": "internal",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:15:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:15:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "issuingSystemId": "sys:prod-control-plane",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:ephemeral-migrator",
+          "actorKind": "ai-coworker",
+          "actorLifecycle": "ephemeral-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:p25:ephemeral",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "ephemeral-coworker",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:ephemeral-migrator",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [
+            "release.deploy.production"
+          ],
+          "hardFloors": [
+            "zero-external-egress",
+            "auto-revoke-on-retirement"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Ephemeral migration coworker authorized for 2-hour staging verification on prod control plane.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T10:00:00.000Z",
+          "maxUses": 4,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:0034aa671f2649a71347f2f73868073138d0d008d9d27679c8b0eed5bc2f4905"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "verdict": "allow",
+    "code": "admitted"
+  }
+}

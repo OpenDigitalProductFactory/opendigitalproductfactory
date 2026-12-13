@@ -67,6 +67,8 @@ Domain-specific operating guides (admin, AI workforce, build studio, compliance,
 - [Decision Vectors by Business Type](architecture/decision-vectors-by-archetype.md) — how axis emphasis, hard gates, and craft axes shift across industry archetypes.
 - [Vector Decisioning for JSI — Mathematical Foundations](architecture/vector-decisioning-and-jsi.md) — Simple Additive Weighting, GRADE evidence discounting, JSI three-timescale weight fluidity, and external prior art.
 - [Gated Permissions Process (GPP)](architecture/gated-permissions-process.md) — the modeling standard binding scoped decision gates (WWMD/WWWD/WSID) to stage capability envelopes.
+- [Gated Permission Process Control (GPPC)](architecture/gppc.md) — closed-loop central permit ledger, issuing-system-bound tickets, cascading attenuated delegation, and DADS ceiling interlocks (with a planned informative custody warrant profile).
+- [Why GPPC? Explainer Paper](architecture/gppc-explainer.md) — implementation-agnostic executive and engineering explainer of GPPC.
 - [Trustworthy AI Agent Standards Family](architecture/agent-standards-family.md) — the ownership and composition map for TAK, GAID, and TAK-JSI.
 - [Trusted AI Kernel (markdown)](architecture/trusted-ai-kernel.md) / [(Word)](architecture/Trusted-AI-Kernel-Architecture.docx) — the layered runtime harness, authority, oversight, autonomy, evidence, and immutable-directive standard.
 - [Global AI Agent Identification and Governance](architecture/GAID.md) — enduring identity, operating-profile state, assurance claims, badges, receipts, and lifecycle.

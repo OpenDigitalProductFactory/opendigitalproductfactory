@@ -1,0 +1,139 @@
+{
+  "id": "P22",
+  "category": "valid",
+  "title": "Prose-compiled 10-hour standing permit from authorized human executes cleanly within bounds",
+  "specRef": "GPPC v0.20 §3.2, gppc-central-ledger-permit.schema.json",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:p22:prose-exec",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:p22:prose-10h",
+    "actorId": "coworker:release-coord",
+    "scope": "release.deploy.production",
+    "payloadSensitivity": "internal",
+    "destination": "company-private-vpc",
+    "evaluatedAt": "2026-12-12T15:30:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T15:30:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:p22:prose-10h",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": true,
+          "allowedScopes": [
+            "release.deploy.production"
+          ],
+          "explicitExclusions": [
+            "release.drop.tables",
+            "secrets.export"
+          ],
+          "hardFloors": [
+            "tests-must-pass",
+            "no-schema-drop"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ],
+            "transformationPolicy": "redact-before-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Permission to deploy verified releases to production for 10 hours; never drop tables or export secrets.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T18:00:00.000Z",
+          "maxUses": 10,
+          "usedCount": 2,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:e671c04b9f8aae10539f3cf293d811b09e893e79d0152e1993504c7b75070a3e"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "allow",
+    "code": "admitted"
+  }
+}

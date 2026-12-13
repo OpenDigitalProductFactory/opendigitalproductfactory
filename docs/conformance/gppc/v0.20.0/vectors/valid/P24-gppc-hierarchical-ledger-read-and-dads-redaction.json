@@ -1,0 +1,179 @@
+{
+  "id": "P24",
+  "category": "valid",
+  "title": "company-read-all oversight principal reads all company permits while redacting permits above caller DADS clearance",
+  "specRef": "GPPC v0.20 §5.2, §5.3",
+  "operationKind": "gppc-ledger-read",
+  "ledgerReadRequest": {
+    "requestId": "req:p24:oversight-read",
+    "companyId": "company:example",
+    "callerActorId": "human:vp-eng",
+    "evaluatedAt": "2026-12-12T09:00:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:00:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:p24:internal",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "transactional",
+          "actorLifecycle": "permanent",
+          "issuancePath": "durable-policy-transactional",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:deploy-worker",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [
+            "verified-artifact-sha256-required"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": "wwwd:policy:staging:v1",
+          "proseGrantExcerpt": null,
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T18:00:00.000Z",
+          "maxUses": 5,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:5903ef3187473398bda2a49e503e0243d67bb4b57aa9e113197e0a81e425ba27"
+        },
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:p24:restricted",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "human:vp-eng",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:peer-qa",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "audit.read"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [
+            "local-only-audit"
+          ],
+          "dadsBinding": {
+            "dadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Restricted security audit read window for 4 hours.",
+          "issuedAt": "2026-12-12T08:30:00.000Z",
+          "expiresAt": "2026-12-12T12:30:00.000Z",
+          "maxUses": 2,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": "sha256:5903ef3187473398bda2a49e503e0243d67bb4b57aa9e113197e0a81e425ba27",
+          "recordHash": "sha256:9473ea6a39970720501092e946ac86c7dc1ec1afb323b989a0be5464dffb557a"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "allow",
+    "code": "admitted",
+    "visiblePermitIds": [
+      "permit:gppc:p24:internal",
+      "permit:gppc:p24:restricted"
+    ],
+    "redactedPermitIds": [
+      "permit:gppc:p24:restricted"
+    ]
+  }
+}

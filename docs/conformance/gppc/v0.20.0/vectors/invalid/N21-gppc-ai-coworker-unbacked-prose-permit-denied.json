@@ -1,0 +1,104 @@
+{
+  "id": "N21",
+  "category": "invalid",
+  "title": "AI coworker attempting to compile a root prose permit without an active delegable parent permit fails closed",
+  "specRef": "GPPC v0.20 §3.2",
+  "operationKind": "gppc-ledger-compile-prose",
+  "proseCompileRequest": {
+    "requestId": "req:n21:unbacked-ai",
+    "companyId": "company:example",
+    "issuerActorId": "coworker:release-coord",
+    "issuerKind": "ai-coworker",
+    "recipientActorId": "coworker:deploy-worker",
+    "recipientKind": "ai-coworker",
+    "parentPermitId": null,
+    "allowedScopes": [
+      "release.deploy.production"
+    ],
+    "explicitExclusions": [],
+    "hardFloors": [],
+    "dadsBinding": {
+      "dadsCeiling": "internal",
+      "permittedDestinations": [
+        "local-only"
+      ],
+      "transformationPolicy": "local-only-no-egress"
+    },
+    "proseGrantExcerpt": "Self-issued permission to deploy to production for 10 hours.",
+    "issuedAt": "2026-12-12T09:00:00.000Z",
+    "expiresAt": "2026-12-12T19:00:00.000Z",
+    "maxUses": 5
+  },
+  "state": {
+    "now": "2026-12-12T09:00:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "prose-issuer-unbacked"
+  }
+}
