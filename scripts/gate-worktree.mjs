@@ -108,7 +108,7 @@ import {
   writeLocalCiGateState,
 } from "./lib/local-ci-gate-state.mjs";
 import {
-  sampleLocalCiHostPressure,
+  sampleLocalCiWorktreeHostPressure,
   summarizeLocalCiPressureSamples,
 } from "./lib/local-ci-host-pressure.mjs";
 import {
@@ -295,21 +295,7 @@ async function observeLocalCiHostPressure(input) {
   ) {
     return JSON.parse(process.env.DPF_LOCAL_CI_HOST_PRESSURE_JSON);
   }
-  const manifests = LOCAL_CI_SLOT_KEYS.map((slotKey) =>
-    createLocalCiSlotManifest({ ...input, slotKey }));
-  return sampleLocalCiHostPressure({
-    rootPath: input.rootClone,
-    dpf2LockPath: dpf2ReservationPath(),
-    convergenceLockPaths: manifests.map(
-      (manifest) => manifest.dependencies.convergenceLock,
-    ),
-    fencePaths: manifests.map((manifest) => manifest.fence.path),
-    // Phase 2's manifest/cleanup/evidence contract is mechanically tested.
-    // A later schema version must earn this assertion again.
-    evidenceIsolationHealthy: manifests.every(
-      (manifest) => manifest.schemaVersion === 1,
-    ),
-  });
+  return sampleLocalCiWorktreeHostPressure(input);
 }
 
 /**

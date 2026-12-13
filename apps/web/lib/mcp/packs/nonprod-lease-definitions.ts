@@ -141,7 +141,7 @@ export const nonprodLeaseDefinitions: RegisteredToolDefinition[] = [
         productionBuild: { type: "string", enum: ["local", "delegated"], description: "\"delegated\": the merge queue's required build owns the production build, so admission reserves no builder memory (BI-3A14308C). Omit for \"local\"." },
         hostPressure: {
           ...hostPressureSchema,
-          description: "Recent fail-closed host observation used only to decide whether slot-1 may admit.",
+          description: "Required for local-integration-ci, including slot-0. Submit a fresh measurable physical-host sample from the governed holder, such as pnpm run pregate for code gates. Missing, incomplete, or stale evidence is refused before queuing.",
         },
         resourceClass: { type: "string", enum: [...HEAVY_RESOURCE_CLASSES] },
         expectedMemoryBytes: { type: "number" },

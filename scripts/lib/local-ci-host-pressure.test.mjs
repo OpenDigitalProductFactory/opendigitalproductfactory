@@ -7,8 +7,27 @@ import test from "node:test";
 import {
   cpuPercentBetween,
   sampleLocalCiHostPressure,
+  sampleLocalCiWorktreeHostPressure,
   summarizeLocalCiPressureSamples,
 } from "./local-ci-host-pressure.mjs";
+import { createLocalCiSlotManifest, LOCAL_CI_SLOT_KEYS } from "./local-ci-slot-manifest.mjs";
+
+test("the shared worktree sampler uses every declared slot fence and convergence path", () => {
+  const rootClone = join(tmpdir(), "fixture-dpf");
+  const gitCommonDir = join(rootClone, ".git");
+  const candidateGitDir = join(gitCommonDir, "worktrees", "fix-x");
+  const reservation = join(tmpdir(), "fixture-dpf2-reservation");
+  const context = { rootClone, gitCommonDir, candidateGitDir, env: { DPF2_CI_SLOT_LOCK: reservation } };
+  const manifests = LOCAL_CI_SLOT_KEYS.map((slotKey) => createLocalCiSlotManifest({ ...context, slotKey }));
+  const result = sampleLocalCiWorktreeHostPressure(context, (args) => args);
+  assert.deepEqual(result, {
+    rootPath: rootClone,
+    dpf2LockPath: reservation,
+    convergenceLockPaths: manifests.map((manifest) => manifest.dependencies.convergenceLock),
+    fencePaths: manifests.map((manifest) => manifest.fence.path),
+    evidenceIsolationHealthy: true,
+  });
+});
 
 test("a live foreign reservation contracts host pressure even with no DPF convergence", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "dpf2-pressure-"));
