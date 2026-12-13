@@ -1,0 +1,173 @@
+{
+  "id": "N23",
+  "category": "invalid",
+  "title": "Revoked parent permit immediately invalidates descendant cascaded child permit",
+  "specRef": "GPPC v0.20 §4.3",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n23:child-after-parent-revoke",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:n23:child",
+    "actorId": "coworker:deploy-worker",
+    "scope": "release.verify.staging",
+    "payloadSensitivity": "internal",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:30:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:30:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n23:parent",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "revoked",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": true,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Delegable staging verification window for 6 hours.",
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T14:00:00.000Z",
+          "maxUses": 6,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": "2026-12-12T09:15:00.000Z",
+          "revokedBy": "human:ops-lead",
+          "revokedReason": "Deployment window closed early.",
+          "previousRecordHash": null,
+          "recordHash": "sha256:940aa515aa6ed1a9d3f4f7450b2f20df59852a4ab7dff10b6d4460f259365931"
+        },
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n23:child",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "time-windowed",
+          "actorLifecycle": "permanent",
+          "issuancePath": "prose-compiled-standing",
+          "status": "active",
+          "issuerActorId": "coworker:release-coord",
+          "issuerKind": "ai-coworker",
+          "recipientActorId": "coworker:deploy-worker",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": "permit:gppc:n23:parent",
+          "delegationDepth": 1,
+          "delegable": false,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": null,
+          "proseGrantExcerpt": "Sub-delegated staging verification for 2 hours.",
+          "issuedAt": "2026-12-12T08:30:00.000Z",
+          "expiresAt": "2026-12-12T10:30:00.000Z",
+          "maxUses": 2,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": "sha256:940aa515aa6ed1a9d3f4f7450b2f20df59852a4ab7dff10b6d4460f259365931",
+          "recordHash": "sha256:4a323803065655ab0211553535706d293c72ee92aa4f81d2b79279a1cadd4e67"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "ancestor-permit-revoked"
+  }
+}

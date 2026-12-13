@@ -1,0 +1,685 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opendigitalproductfactory.com/schemas/gpp/v0.20.0/common.schema.json",
+  "title": "GPPC Common Primitives",
+  "description": "Shared normative primitive types for Gated Permission Process Control (GPPC v0.20.0).",
+  "$defs": {
+    "UtcTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+      "description": "ISO-8601 / RFC-3339 UTC timestamp without calendar rollover."
+    },
+    "Sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Lowercase hex SHA-256 digest over RFC-8785 canonical JSON."
+    },
+    "PlainId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,159}$",
+      "description": "Bounded stable identifier without leading/trailing whitespace."
+    },
+    "PrincipalUri": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 180,
+      "pattern": "^(human|coworker|external|system|gaid):[A-Za-z0-9][A-Za-z0-9._:@/-]{0,159}$",
+      "description": "Namespaced principal URI identifying an actor or subject."
+    },
+    "HumanPrincipalUri": {
+      "type": "string",
+      "minLength": 7,
+      "maxLength": 180,
+      "pattern": "^human:[A-Za-z0-9][A-Za-z0-9._:@/-]{0,159}$",
+      "description": "Accountable human principal URI."
+    },
+    "CurrencyCode": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "Uppercase ISO 4217 three-letter currency code."
+    },
+    "AuthorityScope": {
+      "type": "string",
+      "enum": [
+        "WWMD",
+        "WWWD",
+        "WSID"
+      ],
+      "description": "Owning decision scope: platform (WWMD), organization (WWWD), or profession (WSID)."
+    },
+    "EnvironmentClass": {
+      "type": "string",
+      "enum": [
+        "development",
+        "staging",
+        "production",
+        "unattested"
+      ],
+      "description": "Attested runtime environment class."
+    },
+    "ProtocolProfile": {
+      "type": "string",
+      "enum": [
+        "native",
+        "mcp",
+        "a2a",
+        "csp"
+      ],
+      "description": "Interoperability profile carrying the operation request."
+    },
+    "EnforcementMode": {
+      "type": "string",
+      "enum": [
+        "enforced",
+        "shadow",
+        "off"
+      ],
+      "description": "Observed enforcement mode of a binding."
+    },
+    "GateResolutionMode": {
+      "type": "string",
+      "enum": [
+        "doctrine",
+        "accountable-human",
+        "doctrine-then-human"
+      ],
+      "description": "Declared resolution mode of a Gated Permission gate."
+    },
+    "ConsequenceFlags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "touchesProduction",
+        "touchesRealCredentials",
+        "touchesMoney",
+        "touchesOutwardComms",
+        "touchesRegulatedData",
+        "irreversible"
+      ],
+      "properties": {
+        "touchesProduction": {
+          "type": "boolean"
+        },
+        "touchesRealCredentials": {
+          "type": "boolean"
+        },
+        "touchesMoney": {
+          "type": "boolean"
+        },
+        "touchesOutwardComms": {
+          "type": "boolean"
+        },
+        "touchesRegulatedData": {
+          "type": "boolean"
+        },
+        "irreversible": {
+          "type": "boolean"
+        }
+      }
+    },
+    "CapabilityEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "untrustedInput",
+        "sensitiveAccess",
+        "stateChange"
+      ],
+      "properties": {
+        "untrustedInput": {
+          "type": "boolean"
+        },
+        "sensitiveAccess": {
+          "type": "boolean"
+        },
+        "stateChange": {
+          "type": "boolean"
+        },
+        "outward": {
+          "type": "boolean"
+        }
+      }
+    },
+    "EnvelopeSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "envelope"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "envelope": {
+          "$ref": "#/$defs/CapabilityEnvelope"
+        }
+      }
+    },
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "id": {
+          "$ref": "#/$defs/PlainId"
+        }
+      }
+    },
+    "SubjectScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scopeId",
+        "roomId",
+        "entityRefs"
+      ],
+      "properties": {
+        "scopeId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "roomId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "entityRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "maxItems": 64
+        }
+      }
+    },
+    "BoundOccurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roomId",
+        "scopeId",
+        "cycle",
+        "stageId",
+        "iteration",
+        "actorId",
+        "profileId",
+        "profileVersion",
+        "shapeId",
+        "shapeVersion",
+        "policyId",
+        "policyVersion",
+        "policyEpoch",
+        "bindingId",
+        "bindingVersion",
+        "epoch"
+      ],
+      "properties": {
+        "roomId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "scopeId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "cycle": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "stageId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "iteration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "actorId": {
+          "$ref": "#/$defs/PrincipalUri"
+        },
+        "profileId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "profileVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shapeId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "shapeVersion": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "policyId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "policyVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "policyEpoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "policyInterpretationIdentity": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "bindingVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "RegulatoryRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "regimeId",
+        "revision"
+      ],
+      "properties": {
+        "regimeId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "revision": {
+          "$ref": "#/$defs/PlainId"
+        }
+      }
+    },
+    "RegulationScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "legalEntity",
+        "market",
+        "location"
+      ],
+      "properties": {
+        "legalEntity": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "market": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "location": {
+          "$ref": "#/$defs/PlainId"
+        }
+      }
+    },
+    "SituationalTrigger": {
+      "type": "string",
+      "enum": [
+        "financial_threshold",
+        "life_or_safety",
+        "irreversible_business_consequence",
+        "regulation_change"
+      ]
+    },
+    "FinancialThreshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "currency",
+        "limitMinorUnits"
+      ],
+      "properties": {
+        "currency": {
+          "$ref": "#/$defs/CurrencyCode"
+        },
+        "limitMinorUnits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nearThresholdBasisPoints": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "strictAtEquality": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SituationalBounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "financialThreshold": {
+          "$ref": "#/$defs/FinancialThreshold"
+        },
+        "regulatoryBaseline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RegulatoryRevision"
+          },
+          "maxItems": 64
+        },
+        "regulationScope": {
+          "$ref": "#/$defs/RegulationScope"
+        }
+      }
+    },
+    "ActionSituation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monetary",
+        "lifeOrSafety",
+        "irreversibleBusinessConsequence",
+        "currentRegulatoryRevisions"
+      ],
+      "properties": {
+        "monetary": {
+          "type": "boolean"
+        },
+        "amountMinorUnits": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16
+        },
+        "lifeOrSafety": {
+          "type": "boolean"
+        },
+        "irreversibleBusinessConsequence": {
+          "type": "boolean"
+        },
+        "currentRegulatoryRevisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RegulatoryRevision"
+          },
+          "maxItems": 64
+        },
+        "regulationScope": {
+          "$ref": "#/$defs/RegulationScope"
+        }
+      }
+    },
+    "SemanticToolRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "operation",
+        "bindingId",
+        "bindingVersion"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operation": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "bindingVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "RetrievalEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "coverageRatio",
+        "staleEntries",
+        "degraded"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "semantic-vector",
+            "structured-exact",
+            "degraded-lexical"
+          ]
+        },
+        "coverageRatio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "staleEntries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlainId"
+          },
+          "maxItems": 128
+        },
+        "degraded": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SignatureEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "keyId",
+        "signedAt",
+        "userVerified",
+        "signature"
+      ],
+      "properties": {
+        "algorithm": {
+          "type": "string",
+          "enum": [
+            "Ed25519",
+            "ES256",
+            "HMAC-SHA256"
+          ]
+        },
+        "keyId": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "signedAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "userVerified": {
+          "type": "boolean"
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_+/=-]+$"
+        }
+      }
+    },
+    "AuthorityKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceInstallationRef",
+        "receiverHostRef",
+        "authorityKind",
+        "authorityScopeRef"
+      ],
+      "properties": {
+        "sourceInstallationRef": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "receiverHostRef": {
+          "$ref": "#/$defs/PlainId"
+        },
+        "authorityKind": {
+          "type": "string",
+          "enum": [
+            "qualification-epoch",
+            "subject-binding"
+          ]
+        },
+        "authorityScopeRef": {
+          "$ref": "#/$defs/PlainId"
+        }
+      }
+    },
+    "AuthorityRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "revision"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/AuthorityKey"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "DadsSensitivityCeiling": {
+      "type": "string",
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "restricted"
+      ],
+      "description": "Ordered DADS data-sensitivity ceiling bound to a GPPC permit (public < internal < confidential < restricted)."
+    },
+    "DadsTransformationPolicy": {
+      "type": "string",
+      "enum": [
+        "none",
+        "redact-before-egress",
+        "tokenize-before-egress",
+        "local-only-no-egress"
+      ],
+      "description": "Required DADS payload transformation floor before data may leave the local boundary."
+    },
+    "DadsPermitBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dadsCeiling",
+        "permittedDestinations",
+        "transformationPolicy"
+      ],
+      "properties": {
+        "dadsCeiling": {
+          "$ref": "#/$defs/DadsSensitivityCeiling"
+        },
+        "permittedDestinations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/PlainId"
+          }
+        },
+        "transformationPolicy": {
+          "$ref": "#/$defs/DadsTransformationPolicy"
+        }
+      }
+    },
+    "LedgerActorKind": {
+      "type": "string",
+      "enum": [
+        "person",
+        "ai-coworker"
+      ],
+      "description": "Actor kind participating in the company reporting hierarchy and central GPPC ledger."
+    },
+    "LedgerActorLifecycle": {
+      "type": "string",
+      "enum": [
+        "permanent",
+        "temp-employee",
+        "ephemeral-coworker"
+      ],
+      "description": "Elastic workforce lifecycle class governing onboarding, shift-window execution, and post-retirement audit retention."
+    },
+    "GppcBindingMode": {
+      "type": "string",
+      "enum": [
+        "transactional",
+        "time-windowed"
+      ],
+      "description": "Whether a GPPC ticket binds a single policy transaction or a finite shift/operational time window."
+    },
+    "VerdictCode": {
+      "type": "string",
+      "enum": [
+        "admitted",
+        "effect-replayed",
+        "schema-validation-failed",
+        "stale-permit",
+        "authority-revoked",
+        "authority-floor-stale",
+        "permit-not-yet-valid",
+        "permit-expired",
+        "effect-limit-exhausted",
+        "param-digest-mismatch",
+        "binding-version-widened",
+        "signer-not-accountable-human",
+        "grant-revoked",
+        "revocation-actor-not-grantor",
+        "outside-delegation-envelope",
+        "tool-not-in-session-scope",
+        "unadmitted-craft-capability",
+        "tool-release-gate-unmet",
+        "permit-already-used",
+        "receipt-integrity-invalid",
+        "gpp-full-combination",
+        "session-class-decision-required",
+        "financial-threshold",
+        "life-or-safety",
+        "irreversible-business-consequence",
+        "regulation-change",
+        "unattested-environment",
+        "uncertain-effect",
+        "uncertain-effect-blocks-progress",
+        "degraded-retrieval-context",
+        "dads-ceiling-exceeded",
+        "dads-destination-disallowed",
+        "prose-scope-excluded",
+        "prose-scope-not-allowed",
+        "prose-issuer-unbacked",
+        "delegation-attenuation-violated",
+        "delegation-parent-not-delegable",
+        "ancestor-permit-revoked",
+        "ledger-read-unauthorized",
+        "cross-company-isolated",
+        "issuing-system-mismatch",
+        "gppc-ticket-required",
+        "actor-retired",
+        "hierarchy-cycle-rejected",
+        "ledger-chain-tampered"
+      ]
+    }
+  }
+}

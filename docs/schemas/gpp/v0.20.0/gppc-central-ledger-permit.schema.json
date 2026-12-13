@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opendigitalproductfactory.com/schemas/gpp/v0.20.0/gppc-central-ledger-permit.schema.json",
+  "title": "GPPC Central Ledger Permit",
+  "description": "Canonical single-company GPPC v0.20 central ledger permit supporting durable policy transactional issuance, prose-compiled time-bounded standing permits, monotonic subordinate delegation cascade, and tight GPPC x DADS data-sensitivity binding.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "permitId",
+    "companyId",
+    "issuingSystemId",
+    "bindingMode",
+    "actorLifecycle",
+    "issuancePath",
+    "status",
+    "issuerActorId",
+    "issuerKind",
+    "recipientActorId",
+    "recipientKind",
+    "parentPermitId",
+    "delegationDepth",
+    "delegable",
+    "allowedScopes",
+    "explicitExclusions",
+    "hardFloors",
+    "dadsBinding",
+    "policyDecisionRef",
+    "proseGrantExcerpt",
+    "issuedAt",
+    "expiresAt",
+    "maxUses",
+    "usedCount",
+    "revocable",
+    "previousRecordHash",
+    "recordHash"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "gppc.central-ledger-permit/0.20.0"
+    },
+    "permitId": {
+      "$ref": "./common.schema.json#/$defs/PlainId"
+    },
+    "companyId": {
+      "$ref": "./common.schema.json#/$defs/PlainId"
+    },
+    "issuingSystemId": {
+      "$ref": "./common.schema.json#/$defs/PlainId",
+      "description": "Immutable control-plane authority identifier bound to the permit; execution against any target system with systemId !== issuingSystemId MUST fail closed."
+    },
+    "bindingMode": {
+      "$ref": "./common.schema.json#/$defs/GppcBindingMode"
+    },
+    "actorLifecycle": {
+      "$ref": "./common.schema.json#/$defs/LedgerActorLifecycle"
+    },
+    "issuancePath": {
+      "type": "string",
+      "enum": [
+        "durable-policy-transactional",
+        "prose-compiled-standing"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "revoked",
+        "expired",
+        "exhausted"
+      ]
+    },
+    "issuerActorId": {
+      "$ref": "./common.schema.json#/$defs/PrincipalUri"
+    },
+    "issuerKind": {
+      "$ref": "./common.schema.json#/$defs/LedgerActorKind"
+    },
+    "recipientActorId": {
+      "$ref": "./common.schema.json#/$defs/PrincipalUri"
+    },
+    "recipientKind": {
+      "$ref": "./common.schema.json#/$defs/LedgerActorKind"
+    },
+    "parentPermitId": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/PlainId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Mandatory non-null active delegable parent permit reference whenever issuerKind is ai-coworker or when sub-delegating down the reporting hierarchy."
+    },
+    "delegationDepth": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16
+    },
+    "delegable": {
+      "type": "boolean",
+      "description": "When true, recipient may compile strictly attenuated child permits for direct or transitive subordinates."
+    },
+    "allowedScopes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "./common.schema.json#/$defs/PlainId"
+      }
+    },
+    "explicitExclusions": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "./common.schema.json#/$defs/PlainId"
+      }
+    },
+    "hardFloors": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      }
+    },
+    "dadsBinding": {
+      "$ref": "./common.schema.json#/$defs/DadsPermitBinding"
+    },
+    "policyDecisionRef": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/PlainId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Canonical WWMD/WWWD/WSID policy decision reference for durable-policy-transactional issuance."
+    },
+    "proseGrantExcerpt": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Verbatim plain-English grant text captured when issuancePath is prose-compiled-standing."
+    },
+    "issuedAt": {
+      "$ref": "./common.schema.json#/$defs/UtcTimestamp"
+    },
+    "expiresAt": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/UtcTimestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Fail-closed expiry instant (now >= expiresAt is expired). Required non-null for prose-compiled-standing permits."
+    },
+    "maxUses": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "usedCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revocable": {
+      "const": true
+    },
+    "revokedAt": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/UtcTimestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revokedBy": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/PrincipalUri"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revokedReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "previousRecordHash": {
+      "oneOf": [
+        {
+          "$ref": "./common.schema.json#/$defs/Sha256Digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "recordHash": {
+      "$ref": "./common.schema.json#/$defs/Sha256Digest"
+    }
+  }
+}

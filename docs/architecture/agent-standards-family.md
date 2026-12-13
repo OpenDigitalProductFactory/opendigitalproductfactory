@@ -21,6 +21,7 @@ added or retired here first.
 | Context Economy Design Constraint (`CEDC`) — working draft | [context-economy-design-constraint.md](context-economy-design-constraint.md) | Is this job shaped so that an AI coworker can actually hold it, within its model's finite context, and does the organization change its structure when a job no longer fits? | The economy envelope per coworker job (context, corpus and tool budgets, session bound, roll rule), coordinator span and delegation depth, the session lifecycle, harness-enforcement obligations, measures, and the split and merge triggers routed to staffing. Owns no runtime control, identity, qualification or permission. |
 | Systemic Oversight And Progression (`SOAP`) — working draft | [systemic-oversight-and-progression.md](systemic-oversight-and-progression.md) | Is committed work moving, who owns it, what is it waiting on, and how does the organization consolidate what it learned today? | Oversight boundaries, the oversight job profile, typed holds and the ownership invariant, affected wake, the work graph and its anomalies, environment authority and the bootstrap rule, event-driven coordination, roles, and the daily consolidation cycle. Owns no execution, permission, identity or qualification. |
 | Distributed Agentic Decisioning System (`DADS`) — working draft | [distributed-agentic-decisioning-system.md](distributed-agentic-decisioning-system.md) | Which owning scope's recorded judgment applies to this decision, in this job and work-shape stage, how current is it, and how does it improve? | Decision scopes and precedence, the doctrine, ruling and precedent record and its lifecycle, attachment of judgment to jobs and work-shape stages, risk and governance decision inputs, stakes thresholds, and true, false and maybe calibration. Owns no runtime control, permission, identity or qualification. |
+| Gated Permission Process Control (`GPPC`) — working draft v0.20 | [gppc.md](gppc.md) ([Plain-English Explainer](gppc-explainer.md)) | Which active, issuing-system-bound permit in the tamper-evident central ledger admits this action within its data-sensitivity ceiling and delegation lineage? | Closed-loop central append-only permit ledger, hash-chain integrity, prose and transactional ticket issuance, monotonically attenuated sub-delegation, atomic cascading revocation, and `DADS` ceiling interlocks (plus a planned, informative custody warrant companion profile). `GPPC` owns permit-record and admission semantics; execution-time enforcement remains `TAK`. Strictly narrowing-only; never substitutes for `GAID`, `TAK-JSI`, or `TAK`. |
 
 `CEDC`, `SOAP` and `DADS` are working drafts. They carry no conformance claim, and no implementation,
 including DPF, claims any of their profiles yet.
@@ -51,7 +52,9 @@ The standards compose around one governed action:
 
 1. `GAID` resolves the enduring AI Coworker identity and the versioned operating profile.
 2. `GPP` resolves the envelope: the satisfied Gated Permissions for the actor's Workroom and
-   work-shape stage, each traceable to a gate decision in its owning scope.
+   work-shape stage, each traceable to a gate decision in its owning scope; `GPPC` binds that
+   authority into an active, issuing-system-bound central-ledger permit and data-sensitivity
+   ceiling (with a planned, optional custody warrant companion profile at protected executors).
 3. `TAK-JSI` determines whether that profile is qualified for the requested job/activity scope.
 4. `TAK` intersects the principal's authority, the coworker's grants, the GPP envelope (the
    route/workflow term of TAK §7.2), the data constraints, and the applicable
@@ -77,6 +80,7 @@ No document widens another document's authority:
 - a `TAK-JSI` qualification is not permission to act
 - a `TAK` permission is not evidence of job competence
 - a `GPP` binding is not a grant; it can only narrow what `TAK` would otherwise allow
+- a `GPPC` central-ledger permit is strictly narrowing-only; it can only narrow the effective intersection admitted by `TAK` and never substitutes for `GAID` identity, `TAK-JSI` qualification, or `TAK` runtime confinement
 - a `CEDC` envelope is not a grant; it can only narrow what a session is given, or refuse an
   admission
 - a `SOAP` oversight finding can trigger a request, never an entitlement
@@ -121,7 +125,9 @@ publishing the amended text.
 Per-call approval fails in practice because people stop reading prompts, and blanket approval
 fails because it removes the decision altogether. `GPP` places the decision at the class of work:
 one recorded decision by the owning scope admits a bounded capability set for a work-shape stage,
-and `TAK` enforces it on every call. The evidence and market context are in the informative
+`GPPC` operationalizes that decision as a revocable, system-bound permit in a hash-chained central
+ledger (see the [GPPC Plain-English Explainer](gppc-explainer.md)), and `TAK` enforces the
+effective intersection on every call. The evidence and market context are in the informative
 [market and thought-leadership landscape](agent-governance-market-landscape-2026.md).
 
 ## Adjacent DPF concepts
@@ -175,7 +181,9 @@ Normative requirements belong in exactly one standard:
 - identity and claim-envelope controls go in `GAID`
 - job qualification controls go in `TAK-JSI`
 - the gate-to-capability binding model, its vocabulary, completeness checks and efficacy
-  measures go in `GPP`
+  measures go in `GPP`; `GPPC` owns permit-record and admission semantics (central permit ledger,
+  cascading attenuation, revocation, and `DADS` ceiling interlocks, plus the planned informative
+  custody warrant profile), while execution-time enforcement remains `TAK`
 - coworker job and session sizing, coordinator span and depth, roll before compaction, and the
   split trigger go in `CEDC`; per-call prompt and tool economy stays with the implementation's
   context-engineering standard, which serves as CEDC's per-call layer

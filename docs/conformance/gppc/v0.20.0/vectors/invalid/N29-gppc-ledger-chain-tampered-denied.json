@@ -1,0 +1,99 @@
+{
+  "id": "N29",
+  "category": "invalid",
+  "title": "Tampered central GPPC ledger permit hash chain fails closed with ledger-chain-tampered",
+  "specRef": "GPPC v0.20 §2.2, gppc-central-ledger-permit.schema.json",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n29:chain-tampered",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:n29:tampered",
+    "actorId": "coworker:release-coord",
+    "scope": "release.verify.staging",
+    "payloadSensitivity": "restricted",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:15:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:15:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "issuingSystemId": "sys:prod-control-plane",
+      "hierarchy": [
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": null,
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n29:tampered",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "transactional",
+          "actorLifecycle": "permanent",
+          "issuancePath": "durable-policy-transactional",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.verify.staging"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [],
+          "dadsBinding": {
+            "dadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": "wwwd:policy:staging:v1",
+          "proseGrantExcerpt": null,
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T12:00:00.000Z",
+          "maxUses": 2,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "ledger-chain-tampered"
+  }
+}

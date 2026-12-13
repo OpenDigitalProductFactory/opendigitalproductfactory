@@ -1,0 +1,43 @@
+{
+  "id": "N30",
+  "category": "invalid",
+  "title": "Cyclic company reporting hierarchy fails closed with hierarchy-cycle-rejected on ledger read",
+  "specRef": "GPPC v0.20 §4.1",
+  "operationKind": "gppc-ledger-read",
+  "ledgerReadRequest": {
+    "requestId": "req:n30:hierarchy-cycle",
+    "companyId": "company:example",
+    "callerActorId": "human:ops-a",
+    "evaluatedAt": "2026-12-12T09:15:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:15:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "issuingSystemId": "sys:prod-control-plane",
+      "hierarchy": [
+        {
+          "actorId": "human:ops-a",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:ops-b",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential"
+        },
+        {
+          "actorId": "human:ops-b",
+          "actorKind": "person",
+          "actorLifecycle": "permanent",
+          "managerActorId": "human:ops-a",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential"
+        }
+      ],
+      "permits": []
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "hierarchy-cycle-rejected"
+  }
+}

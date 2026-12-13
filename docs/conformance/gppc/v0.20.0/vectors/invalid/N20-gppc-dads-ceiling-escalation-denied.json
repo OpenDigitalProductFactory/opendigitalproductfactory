@@ -1,0 +1,132 @@
+{
+  "id": "N20",
+  "category": "invalid",
+  "title": "Valid GPPC action permit fails closed when payload sensitivity exceeds permit dadsCeiling",
+  "specRef": "GPPC v0.20 §5.1",
+  "operationKind": "gppc-ledger-execute",
+  "ledgerRequest": {
+    "requestId": "req:n20:dads-escalate",
+    "companyId": "company:example",
+    "targetSystemId": "sys:prod-control-plane",
+    "permitId": "permit:gppc:n20:internal-only",
+    "actorId": "coworker:release-coord",
+    "scope": "release.deploy.production",
+    "payloadSensitivity": "restricted",
+    "destination": "local-only",
+    "evaluatedAt": "2026-12-12T09:00:00.000Z"
+  },
+  "state": {
+    "now": "2026-12-12T09:00:00.000Z",
+    "centralLedger": {
+      "companyId": "company:example",
+      "hierarchy": [
+        {
+          "actorId": "human:vp-eng",
+          "actorKind": "person",
+          "managerActorId": null,
+          "ledgerOversightRole": "company-read-all",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.rollback.production",
+              "audit.read"
+            ],
+            "maxDadsCeiling": "restricted",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "human:ops-lead",
+          "actorKind": "person",
+          "managerActorId": "human:vp-eng",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "confidential",
+          "authorityEnvelope": {
+            "allowedScopes": [
+              "release.deploy.production",
+              "release.verify.staging"
+            ],
+            "maxDadsCeiling": "confidential",
+            "permittedDestinations": [
+              "local-only",
+              "company-private-vpc"
+            ]
+          }
+        },
+        {
+          "actorId": "coworker:release-coord",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:deploy-worker",
+          "actorKind": "ai-coworker",
+          "managerActorId": "coworker:release-coord",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        },
+        {
+          "actorId": "coworker:peer-qa",
+          "actorKind": "ai-coworker",
+          "managerActorId": "human:ops-lead",
+          "ledgerOversightRole": "standard",
+          "dadsClearance": "internal"
+        }
+      ],
+      "permits": [
+        {
+          "schemaVersion": "gppc.central-ledger-permit/0.20.0",
+          "permitId": "permit:gppc:n20:internal-only",
+          "companyId": "company:example",
+          "issuingSystemId": "sys:prod-control-plane",
+          "bindingMode": "transactional",
+          "actorLifecycle": "permanent",
+          "issuancePath": "durable-policy-transactional",
+          "status": "active",
+          "issuerActorId": "human:ops-lead",
+          "issuerKind": "person",
+          "recipientActorId": "coworker:release-coord",
+          "recipientKind": "ai-coworker",
+          "parentPermitId": null,
+          "delegationDepth": 0,
+          "delegable": false,
+          "allowedScopes": [
+            "release.deploy.production"
+          ],
+          "explicitExclusions": [],
+          "hardFloors": [],
+          "dadsBinding": {
+            "dadsCeiling": "internal",
+            "permittedDestinations": [
+              "local-only"
+            ],
+            "transformationPolicy": "local-only-no-egress"
+          },
+          "policyDecisionRef": "wwwd:policy:deploy:v2",
+          "proseGrantExcerpt": null,
+          "issuedAt": "2026-12-12T08:00:00.000Z",
+          "expiresAt": "2026-12-12T18:00:00.000Z",
+          "maxUses": 5,
+          "usedCount": 0,
+          "revocable": true,
+          "revokedAt": null,
+          "revokedBy": null,
+          "revokedReason": null,
+          "previousRecordHash": null,
+          "recordHash": "sha256:ea9e613b0e271ed2aec983d7b0ea6b48eee47e43b3569be6b8c1dd8455bd6dea"
+        }
+      ],
+      "issuingSystemId": "sys:prod-control-plane"
+    }
+  },
+  "expect": {
+    "verdict": "deny",
+    "code": "dads-ceiling-exceeded"
+  }
+}
