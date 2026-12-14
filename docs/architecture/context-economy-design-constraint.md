@@ -286,6 +286,9 @@ depth. A coordinator role that nobody owns is an orphan under `SOAP`.
    an envelope breach (§12) and counted toward the split trigger. Successful work after compaction
    does not erase the breach.
 
+Annex C (informative) explains why rolling at a planned boundary is preferred to compaction, in
+cost as well as in fidelity.
+
 ## 10. Harness enforcement
 
 The harness enforces the envelope, and the agent works within it. A `CEDC-Enforced` harness:
@@ -425,8 +428,170 @@ No DPF component claims any CEDC profile at this draft.
 4. What observation window and minimum sample make a split proposal trustworthy without delaying
    relief for an overloaded job?
 
+## Annex C (informative): shift rotation rationale
+
+This annex explains why §9 rolls a session at a planned boundary instead of letting it compact. It
+adds no requirement. Where it appears to differ from §9 or §10, those clauses govern.
+
+### C.1 The two options
+
+When a session approaches its context limit, there are two ways to continue the work:
+
+- **Endless session, reactive compaction.** The session runs until the harness or provider
+  summarizes, truncates or drops earlier context so that it can continue.
+- **Planned shift rotation.** The session is closed at a declared boundary, a curated and verified
+  handoff is recorded, and a fresh session starts from a packet and re-reads the live system.
+
+Organizations that operate around the clock already know the answer in human form. An operations
+center does not keep one operator awake for three days and ask them to write themselves a note
+whenever their memory starts to slip. It rotates shifts. CEDC applies the same practice to AI
+coworkers.
+
+### C.2 Why compaction alone falls short
+
+1. **It fires late.** Compaction happens near the window limit, after the session has re-read a
+   large context on every turn for a long time.
+2. **Recall degrades before the window is full.** Published long-context evaluations show that
+   models use information less reliably as input grows, and least reliably when it sits in the
+   middle of a long context. Constraints stated early and not repeated are the first to fade.
+3. **The summary is written by the degraded session.** What the session had already stopped
+   attending to is the most likely to be dropped, and nothing records what was lost.
+4. **The summary cannot be verified.** It is prose. It carries no record identities or revisions,
+   so a later turn cannot tell a stale sentence from current truth.
+5. **It preserves stale beliefs.** Whatever the session believed about its tools, role, policy and
+   ownership survives into the summary, even if the live system has changed.
+
+### C.3 Cache economics
+
+Provider prompt caches bill a re-read prefix at a discount. They make long sessions affordable,
+but not free. The figures below are illustrative multiples of the base input-token price, chosen
+to match the structure most providers publish. Actual prices and cache lifetimes differ by
+provider, model, tier and retention option, and an implementation reads them from current provider
+evidence (§10), never from this annex.
+
+| Component | Illustrative price | Paid when |
+|---|---|---|
+| Cache read | 0.1 x base input per cached token | Every turn while the prefix is warm |
+| Cache write | 1.25 x base input per written token | When a prefix is first cached, or re-cached after it changes or expires |
+
+**A large cached prefix is still expensive.** Cache-read cost grows in step with the prefix:
+
+| Cached prefix per turn | Cache-read cost per turn (base-input equivalents) | Relative to 100K |
+|---|---|---|
+| 100,000 tokens | 10,000 | 1x |
+| 400,000 tokens | 40,000 | 4x |
+| 500,000 tokens | 50,000 | 5x |
+
+A session carrying 400K to 500K cached tokens pays roughly four to five times as much per turn as
+one carrying 100K, on every turn, while its recall is worse. The discount lowers the slope. It
+does not remove it.
+
+**Compaction pays the cost of a rotation without its benefits.** Compaction rewrites the prefix,
+so the next turn misses the cache and pays one cache write on the shorter prefix. Later turns are
+cheaper. A fresh session has the same cost profile, but its prefix is a curated, verified packet
+rather than an unverified summary.
+
+**Cache expiry is a free rotation boundary.** When a session sits idle longer than the provider's
+cache lifetime, its next turn rewrites the whole accumulated prefix at the cache-write price:
+
+| First turn after an idle gap longer than the cache lifetime | Illustrative cost (base-input equivalents) |
+|---|---|
+| Resume the old 500K-token session | 500,000 x 1.25 = 625,000 |
+| Roll to a fresh session from a 20K-token packet | 20,000 x 1.25 = 25,000 |
+
+Once the cache is cold, staying in the old session has no economic advantage left. The cold write
+is paid either way, and paying it on a small, current packet is far cheaper than paying it on
+stale history. Expiry is therefore a moment at which rolling costs nothing extra and restores full
+fidelity. Cache lifetimes vary and change, so an unknown lifetime is treated as unknown (§10). An
+implementation holds rather than guessing whether the cache is still warm.
+
+### C.4 The shift change
+
+A good shift change has two halves, and a CEDC roll has the same two.
+
+**A curated, verified handoff.** The outgoing session hands over a short, deliberate packet rather
+than a replay of everything that happened (§9 step 4):
+
+- active commitments, with their owners and next due events
+- exact record identities and revisions the work depends on, so that the successor can check they
+  are still current
+- unresolved effects: anything dispatched whose outcome is uncertain, held for reconciliation and
+  never replayed
+- the next bounded action
+
+The handoff is committed so that the outgoing session can no longer decide or dispatch before the
+successor claims it. There is never a moment with two holders of the same work.
+
+**Fresh re-grounding against the living system.** An incoming operator does not rely on the
+briefing alone. They walk the floor and read the boards. A fresh session likewise re-reads, at its
+start, the current state rather than any summary of it:
+
+- the current work graph: open items, owners, holds and blockers
+- the live governing decisions and permission bindings, in their owning scopes
+- the coworker's current job profile and qualification
+- the tools actually admitted now, including read-only tools added or upgraded since the previous
+  session started
+- current capacity and cache telemetry
+
+This is the half that compaction can never provide. A compacted session keeps the tools, policy
+and beliefs it started with. A fresh session picks up whatever improved or changed while the
+previous one ran. Rotation is how a long-lived role benefits from a living system.
+
+The previous session's transcript is archived and remains searchable. It is not deleted, and it
+is not revived as working state (§9 step 3). Late reports for the previous session are forwarded
+unchanged to the new holder.
+
+### C.5 Delegated workers start fresh
+
+Rotation matters most for coordinators, whose roles are long-lived and whose open sets never close
+(§8.2). Workers (§8.1) follow a simpler pattern. Each delegated task, such as a bounded coding,
+review or research task, starts from a fresh context with no accumulated history, receives a
+bounded packet, completes one outcome, reports it and ends. Its whole context budget goes to that
+outcome. It cannot inherit the coordinator's stale beliefs, because it never sees the
+coordinator's session. The coordinator's context grows by the worker's result, not by the worker's
+working.
+
+### C.6 Comparison
+
+| Dimension | Endless session, reactive compaction | Planned shift rotation |
+|---|---|---|
+| When it happens | Near the window limit, after recall has degraded | At a declared boundary below the limit, or when the cache expires |
+| Cost per turn beforehand | Grows with the cached prefix (4x to 5x at 400K to 500K against 100K) | Bounded by the roll rule |
+| Cost of the event | One cache write on an unverified summary | One cache write on a small packet, in effect free at cache expiry |
+| Resume after an idle gap | Rewrites the whole stale history | Rewrites only the fresh packet |
+| What carries forward | An unverifiable summary written by a degraded session | Commitments, exact revisions, unresolved effects and the next action, through a committed handoff |
+| Truth afterwards | Stale beliefs about tools, policy, role and ownership survive | Re-read from the live work graph, decisions, job profile, tools and telemetry |
+| Loss accounting | Silent | Explicit in the handoff packet, and measured as rework after roll (§12) |
+| Unknown telemetry | Ignored; compaction fires regardless | Held; nothing is guessed |
+
+An implementation's roll rule can be read as one advisory decision with four outcomes, evaluated in
+order, first match wins:
+
+1. **Hold on unknown telemetry** when a required measurement, the provider's cache lifetime or the
+   time of the last provider call is unknown or contradictory, or when a roll is due but the
+   handoff packet cannot be built from current records.
+2. **Roll before compaction** when any session bound reaches the roll threshold. This outranks a
+   cold cache, because compaction is lossy.
+3. **Roll on cold cache** when the session has been idle at least as long as the actual cache
+   lifetime.
+4. **Continue** otherwise.
+
+The decision is advice to the harness. It grants nothing. The roll itself follows §9.
+
+### C.7 Limits of this annex
+
+The prices in C.3 are illustrative, not any provider's current rates. The degree of recall
+degradation for a given model and task is an empirical question for the §12 measures. Rolling
+reduces handoff loss but does not remove it, which is why rework after roll is measured.
+
+Informative sources: N. F. Liu et al., *Lost in the Middle: How Language Models Use Long
+Contexts*, Transactions of the Association for Computational Linguistics, 2024; Chroma Research,
+*Context Rot: How Increasing Input Tokens Impacts LLM Performance*, 2025; and the current
+prompt-caching documentation of the provider in use.
+
 ## Revision history
 
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-02 | First working draft. |
+| 0.1 | 2026-12-13 | Added Annex C (informative): shift rotation rationale. No normative change. |

@@ -1419,6 +1419,14 @@
         "14-security-and-privacy-considerations",
         "annex-a-informative-dpf-realization-status",
         "annex-b-informative-open-questions",
+        "annex-c-informative-shift-rotation-rationale",
+        "c1-the-two-options",
+        "c2-why-compaction-alone-falls-short",
+        "c3-cache-economics",
+        "c4-the-shift-change",
+        "c5-delegated-workers-start-fresh",
+        "c6-comparison",
+        "c7-limits-of-this-annex",
         "revision-history"
       ]
     },
