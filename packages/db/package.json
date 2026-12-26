@@ -135,7 +135,7 @@
     "@prisma/client": "^7.10.0",
     "bcryptjs": "catalog:",
     "dotenv": "catalog:",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "i18n-iso-countries": "^7.14.0",
     "net-snmp": "catalog:",
     "pg": "catalog:",
