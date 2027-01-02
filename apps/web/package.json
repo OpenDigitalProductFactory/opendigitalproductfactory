@@ -48,7 +48,7 @@
     "@opendigitalproductfactory/dpf-workroom": "file:../../packages/validators/vendor/opendigitalproductfactory-dpf-workroom-0.1.0-candidate.5.tgz",
     "@opentelemetry/api": "1.10.0",
     "@ricky0123/vad-web": "^0.0.31",
-    "@xyflow/react": "^12.12.1",
+    "@xyflow/react": "^13.1.0",
     "axe-core": "4.14.1",
     "bcryptjs": "catalog:",
     "elkjs": "^0.12.1",
